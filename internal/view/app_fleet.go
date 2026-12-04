@@ -53,6 +53,10 @@ type fleetState struct {
 	restartFn func()
 	// mesh holds what the Istio features keep.
 	mesh meshState
+	// confirmFn asks the user to agree to a change. Tests replace it.
+	confirmFn func(title, msg string, ok func())
+	// fleetNote says what a fleet adjustment did, to head the next summary.
+	fleetNote string
 }
 
 // Fleet returns the clusters the app is connected to. The primary connection
@@ -285,6 +289,23 @@ func (a *App) flashLater(l model.FlashLevel, msg string) {
 	})
 }
 
+func (a *App) setFleetNote(note string) {
+	a.fleetMx.Lock()
+	a.fleetNote = note
+	a.fleetMx.Unlock()
+}
+
+// takeFleetNote returns what the last adjustment of the fleet did, once.
+func (a *App) takeFleetNote() string {
+	a.fleetMx.Lock()
+	defer a.fleetMx.Unlock()
+
+	note := a.fleetNote
+	a.fleetNote = ""
+
+	return note
+}
+
 func fleetLabel(sel config.FleetSelection) string {
 	if sel.Name == "" {
 		return "ad-hoc"
@@ -296,6 +317,9 @@ func fleetLabel(sel config.FleetSelection) string {
 func (a *App) plainFleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg string) {
 	total, ready := len(sel.Contexts), len(a.fleet.Ready())
 	msg = fmt.Sprintf("Fleet %s: %d/%d clusters ready", fleetLabel(sel), ready, total)
+	if note := a.takeFleetNote(); note != "" {
+		msg = note + " | " + msg
+	}
 	if ready >= total {
 		return model.FlashInfo, msg
 	}

@@ -28,7 +28,7 @@ const (
 
 var (
 	customViewers MetaViewers
-	contextRX     = regexp.MustCompile(`\s+@([\w-]+)`)
+	contextRX     = regexp.MustCompile(`\s+@\S+`)
 )
 
 // Command represents a user command.
@@ -297,6 +297,10 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 		}
 	case p.IsContextCmd():
 		if err := c.contextCmd(p, pushCmd); err != nil {
+			c.app.Flash().Err(err)
+		}
+	case p.IsFleetCmd():
+		if err := c.app.fleetCmd(p); err != nil {
 			c.app.Flash().Err(err)
 		}
 	case p.IsNamespaceCmd():
