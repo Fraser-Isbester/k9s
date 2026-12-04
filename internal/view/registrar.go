@@ -66,6 +66,9 @@ func miscViewers(vv MetaViewers) {
 	vv[client.CtGVR] = MetaViewer{
 		viewerFn: NewContext,
 	}
+	vv[client.FlGVR] = MetaViewer{
+		viewerFn: NewFleets,
+	}
 	vv[client.CoGVR] = MetaViewer{
 		viewerFn: NewContainer,
 	}

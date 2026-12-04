@@ -258,7 +258,7 @@ func TestLogsFleetKey(t *testing.T) {
 
 		aa := ui.NewKeyActions()
 		lx.bindKeys(aa)
-		ka, ok := aa.Get(ui.KeyShiftL)
+		ka, ok := aa.Get(ui.KeyShiftM)
 		require.True(t, ok, gvr.String())
 		assert.Equal(t, "Logs Fleet", ka.Description)
 		assert.True(t, ka.Opts.Visible)
@@ -285,7 +285,7 @@ func TestLogsFleetKeyNotBoundForOneCluster(t *testing.T) {
 
 	aa := ui.NewKeyActions()
 	lx.bindKeys(aa)
-	_, ok := aa.Get(ui.KeyShiftL)
+	_, ok := aa.Get(ui.KeyShiftM)
 	assert.False(t, ok)
 	_, ok = aa.Get(ui.KeyL)
 	assert.True(t, ok)
