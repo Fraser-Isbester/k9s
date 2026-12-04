@@ -50,6 +50,9 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if c.serveProxy(w, r, segs) {
+		return
+	}
 	switch {
 	case len(segs) == 1 && segs[0] == "version":
 		reply(w, http.StatusOK, version.Info{Major: "1", Minor: "30", GitVersion: "v1.30.0", Platform: "linux/amd64"})

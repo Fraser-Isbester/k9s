@@ -49,6 +49,8 @@ type Config struct {
 	flags *genericclioptions.ConfigFlags
 	mx    sync.RWMutex
 	proxy func(*http.Request) (*url.URL, error)
+
+	metrics *MetricsSpec
 }
 
 // NewConfig returns a new k8s config or an error if the flags are invalid.
@@ -99,6 +101,25 @@ func (c *Config) Flags() *genericclioptions.ConfigFlags {
 	return c.flags
 }
 
+// SetMetricsSpec sets how this config's context gets its metrics. nil means metrics-server.
+func (c *Config) SetMetricsSpec(s *MetricsSpec) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	c.metrics = s
+}
+
+// MetricsSpec returns how this config's context gets its metrics. nil means metrics-server.
+func (c *Config) MetricsSpec() *MetricsSpec {
+	if c == nil {
+		return nil
+	}
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+
+	return c.metrics
+}
+
 func (c *Config) getProxy() func(*http.Request) (*url.URL, error) {
 	c.mx.RLock()
 	defer c.mx.RUnlock()
@@ -133,7 +154,9 @@ func (c *Config) pin(name string) error {
 
 // ForContext returns a new Config pinned to the named context. The receiver is
 // left untouched. The kubeconfig location, namespace, timeout, impersonation,
-// TLS and token overrides as well as the proxy are carried over.
+// TLS and token overrides as well as the proxy are carried over. The metrics
+// spec is not: it belongs to a context, like the proxy that fleets and context
+// switches set again.
 func (c *Config) ForContext(name string) (*Config, error) {
 	ct, err := c.GetContext(name)
 	if err != nil {

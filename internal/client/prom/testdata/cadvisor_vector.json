@@ -1,0 +1,5 @@
+{"status":"success","data":{"resultType":"vector","result":[
+{"metric":{"namespace":"team-a","pod":"api-7d9f8c6b5-x2x4k","container":"api"},"value":[1735689600.123,"0.0123456789"]},
+{"metric":{"namespace":"team-a","pod":"api-7d9f8c6b5-x2x4k","container":"sidecar"},"value":[1735689600.123,"0.002"]},
+{"metric":{"namespace":"team-b","pod":"db-0","container":"postgres"},"value":[1735689600.123,"1.5"]}
+]}}

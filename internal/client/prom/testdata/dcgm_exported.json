@@ -1,0 +1,5 @@
+{"status":"success","data":{"resultType":"vector","result":[
+{"metric":{"__name__":"DCGM_FI_DEV_GPU_UTIL","Hostname":"dcgm-exporter-x1","kubernetes_node":"gpu-node-1","UUID":"GPU-aaaa","gpu":"0","modelName":"NVIDIA A100-SXM4-40GB","namespace":"gpu-operator","pod":"nvidia-dcgm-exporter-abcde","exported_namespace":"ml","exported_pod":"train-1","exported_container":"trainer"},"value":[1735689600,"73"]},
+{"metric":{"__name__":"DCGM_FI_DEV_FB_USED","Hostname":"dcgm-exporter-x1","kubernetes_node":"gpu-node-1","UUID":"GPU-aaaa","gpu":"0","modelName":"NVIDIA A100-SXM4-40GB","namespace":"gpu-operator","pod":"nvidia-dcgm-exporter-abcde","exported_namespace":"ml","exported_pod":"train-1","exported_container":"trainer"},"value":[1735689600,"10240"]},
+{"metric":{"__name__":"DCGM_FI_DEV_FB_FREE","Hostname":"dcgm-exporter-x1","kubernetes_node":"gpu-node-1","UUID":"GPU-aaaa","gpu":"0","modelName":"NVIDIA A100-SXM4-40GB","namespace":"gpu-operator","pod":"nvidia-dcgm-exporter-abcde","exported_namespace":"ml","exported_pod":"train-1","exported_container":"trainer"},"value":[1735689600,"30720"]}
+]}}
