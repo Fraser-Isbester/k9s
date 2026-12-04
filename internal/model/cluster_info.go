@@ -30,6 +30,9 @@ const (
 	fleetFetchTimeout = 2 * time.Second
 	// fleetFetchers is the number of members queried at once.
 	fleetFetchers = 4
+	// fleetSettle bounds how long the load of the fleet waits for the members
+	// that have not told their usage yet: it is not a figure before they do.
+	fleetSettle = 5 * time.Second
 
 	k9sGitURL       = "https://api.github.com/repos/derailed/k9s/releases/latest"
 	cacheSize       = 10
@@ -244,6 +247,11 @@ type ClusterInfo struct {
 	versions map[string]string
 	loads    map[string]client.ClusterMetrics
 	gpus     map[string]gpu.Summary
+	// answered holds the members that told their usage, or why not, since they
+	// are ready. settleFrom is when the load of the fleet started to wait on
+	// the others.
+	answered   map[string]struct{}
+	settleFrom time.Time
 	// fetchTimeout bounds the wait for the members of a fleet.
 	fetchTimeout time.Duration
 }
@@ -318,10 +326,14 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 	if c.gpus == nil {
 		c.gpus = make(map[string]gpu.Summary)
 	}
+	if c.answered == nil {
+		c.answered = make(map[string]struct{})
+	}
 	for _, m := range v.Members {
 		if m.Load == nil || m.Health != fleet.Ready {
 			// What can't be measured now doesn't count in the fleet's load.
 			delete(c.loads, m.Name)
+			delete(c.answered, m.Name)
 		}
 		if m.GPU == nil || m.Health != fleet.Ready {
 			delete(c.gpus, m.Name)
@@ -351,6 +363,10 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 			if m.Load != nil && m.Health == fleet.Ready {
 				mx, err := m.Load(ctx)
 				c.mx.Lock()
+				if ctx.Err() == nil {
+					// Not having answered in time is not an answer.
+					c.answered[m.Name] = struct{}{}
+				}
 				if err != nil {
 					delete(c.loads, m.Name)
 				} else {
@@ -391,6 +407,16 @@ wait:
 		})
 	}
 
+	c.setLoad(v, meta)
+
+	sum := c.gpuTotal()
+	meta.GPU = newGPUMeta(sum, len(c.gpus))
+
+	return meta
+}
+
+// setLoad tells the load of the fleet in its meta. The lock is held.
+func (c *ClusterInfo) setLoad(v *FleetView, meta *FleetMeta) {
 	// The load of a fleet is its total usage over its total capacity, not the
 	// mean of its clusters' percentages: big clusters weigh more.
 	var mx client.ClusterMetrics
@@ -400,11 +426,45 @@ wait:
 	}
 	meta.Measured = len(c.loads)
 	meta.Cpu, meta.Mem = client.ToPercentage(mx.UsedCPU, mx.AllocCPU), client.ToPercentage(mx.UsedMEM, mx.AllocMEM)
+	if c.settling(v) {
+		// A figure over the members that answered first is not the fleet's.
+		meta.Measured, meta.Cpu, meta.Mem = 0, 0, 0
+		if p := c.prevFleet(); p != nil {
+			meta.Measured, meta.Cpu, meta.Mem = p.Measured, p.Cpu, p.Mem
+		}
+	}
+}
 
-	sum := c.gpuTotal()
-	meta.GPU = newGPUMeta(sum, len(c.gpus))
+// prevFleet returns what the last refresh told of the fleet, nil if nothing.
+// The lock is held.
+func (c *ClusterInfo) prevFleet() *FleetMeta {
+	if c.data == nil {
+		return nil
+	}
 
-	return meta
+	return c.data.Fleet
+}
+
+// settling tells if a member that is ready and has a usage to tell has not
+// told it yet, or one is still connecting and may have one, for no longer than
+// fleetSettle. The lock is held.
+func (c *ClusterInfo) settling(v *FleetView) bool {
+	for _, m := range v.Members {
+		_, answered := c.answered[m.Name]
+		switch {
+		case m.Health == fleet.Connecting:
+		case m.Load == nil || m.Health != fleet.Ready || answered:
+			continue
+		}
+		if c.settleFrom.IsZero() {
+			c.settleFrom = time.Now()
+		}
+
+		return time.Since(c.settleFrom) < fleetSettle
+	}
+	c.settleFrom = time.Time{}
+
+	return false
 }
 
 // fetchGPU keeps what the GPUs of a member add up to, or forgets it if they

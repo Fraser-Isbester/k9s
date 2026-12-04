@@ -6,10 +6,10 @@
                                                                                                                                                                                        \/           \/
 
 ┌──────────────────────────────────────────────────────────────────────────────────────────── mesh(all)[3] ────────────────────────────────────────────────────────────────────────────────────────────┐
-│ CLUSTER↑             CONTEXT             HEALTH            MESH-ID             NETWORK                  REGION                      ISTIO                         PEERS             EW               │
-│ alpha                alpha               ready             alpha               net-alpha                us-east-1                   1.22.3 (default)              0                 ok               │
-│ bravo                bravo               ready             bravo               net-bravo                eu-west-1                   1.22.3 (default)              0                 ok               │
-│ charlie              charlie             ready             charlie             net-charlie              ap-southeast-2              1.22.3 (default)              0                 ok               │
+│ CLUSTER↑                   HEALTH                  EW                   PEERS                  NETWORK                        ISTIO                               REGION                             │
+│ alpha                      ready                   ok                   0                      net-alpha                      1.22.3 (default)                    us-east-1                          │
+│ bravo                      ready                   ok                   0                      net-bravo                      1.22.3 (default)                    eu-west-1                          │
+│ charlie                    ready                   ok                   0                      net-charlie                    1.22.3 (default)                    ap-southeast-2                     │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │

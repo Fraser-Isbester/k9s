@@ -178,6 +178,9 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 		if h[c].Align == tview.AlignLeft {
 			field = formatCell(field, v.pads[c])
 		}
+		if h[c].Clusters && !marked {
+			field = t.colorClusters(field)
+		}
 
 		cell := tview.NewTableCell(field)
 		cell.SetExpansion(1)

@@ -34,6 +34,7 @@ func NewFleets(gvr *client.GVR) ResourceViewer {
 func (f *Fleets) bindKeys(aa *ui.KeyActions) {
 	// A fleet is defined from the contexts of a session, not from here.
 	aa.Delete(ui.KeyShiftA)
+	hintEnter(aa, "Use")
 	aa.Add(tcell.KeyCtrlD, ui.NewKeyAction("Delete", f.deleteCmd, true))
 }
 
@@ -62,4 +63,13 @@ func (f *Fleets) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	}
 
 	return nil
+}
+
+// hintEnter tells what enter does on the rows of a view that opens them, which
+// the menu leaves out for the views that list resources.
+func hintEnter(aa *ui.KeyActions, what string) {
+	if a, ok := aa.Get(tcell.KeyEnter); ok {
+		a.Description, a.Opts.Visible = what, true
+		aa.Add(tcell.KeyEnter, a)
+	}
 }

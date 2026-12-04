@@ -178,3 +178,91 @@ func TestFleetMetaLoadIsSumOverSum(t *testing.T) {
 	assert.Equal(t, 1, meta.Measured)
 	assert.Equal(t, 90, meta.Cpu)
 }
+
+// The load of a fleet is not told over the members that answered first: it
+// waits for those that are ready and have a usage, up to a bound.
+func TestFleetMetaLoadWaitsForEveryMember(t *testing.T) {
+	c := newFleetInfo(100 * time.Millisecond)
+	ver := func(context.Context) (string, error) { return "v1.30.1", nil }
+	load := func(used, alloc int64) func(context.Context) (client.ClusterMetrics, error) {
+		return func(context.Context) (client.ClusterMetrics, error) {
+			return client.ClusterMetrics{UsedCPU: used, AllocCPU: alloc, UsedMEM: used, AllocMEM: alloc}, nil
+		}
+	}
+	release := make(chan struct{})
+	slow := func(ctx context.Context) (client.ClusterMetrics, error) {
+		select {
+		case <-release:
+			return load(100, 1000)(ctx)
+		case <-ctx.Done():
+			return client.ClusterMetrics{}, ctx.Err()
+		}
+	}
+	view := &FleetView{Members: []FleetRef{
+		{Name: "fast", Health: fleet.Ready, Version: ver, Load: load(900, 1000)},
+		{Name: "slow", Health: fleet.Ready, Version: ver, Load: slow},
+	}}
+
+	meta := c.fleetMeta(view)
+	assert.Zero(t, meta.Measured, "the slow member has not answered: no figure")
+	assert.Zero(t, meta.Cpu)
+	assert.Equal(t, 100*time.Millisecond, c.fetchTimeout)
+
+	close(release)
+	require.Eventually(t, func() bool {
+		meta = c.fleetMeta(view)
+		return meta.Measured == 2
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, 50, meta.Cpu)
+}
+
+// A member that is still connecting may have a usage to tell: the figure waits.
+func TestFleetMetaLoadWaitsForConnectingMember(t *testing.T) {
+	c := newFleetInfo(time.Second)
+	ver := func(context.Context) (string, error) { return "v1.30.1", nil }
+	fast := func(context.Context) (client.ClusterMetrics, error) {
+		return client.ClusterMetrics{UsedCPU: 900, AllocCPU: 1000, UsedMEM: 900, AllocMEM: 1000}, nil
+	}
+	view := &FleetView{Members: []FleetRef{
+		{Name: "fast", Health: fleet.Ready, Version: ver, Load: fast},
+		{Name: "late", Health: fleet.Connecting},
+	}}
+
+	assert.Zero(t, c.fleetMeta(view).Measured)
+
+	view.Members[1] = FleetRef{Name: "late", Health: fleet.Ready, Version: ver, Load: fast}
+	assert.Equal(t, 2, c.fleetMeta(view).Measured)
+
+	// A fleet that had a figure keeps it while a member comes back.
+	view.Members[1] = FleetRef{Name: "late", Health: fleet.Connecting}
+	c.data = &ClusterMeta{Fleet: &FleetMeta{Measured: 2, Cpu: 90, Mem: 90}}
+	meta := c.fleetMeta(view)
+	assert.Equal(t, 2, meta.Measured)
+	assert.Equal(t, 90, meta.Cpu)
+}
+
+// A member that never answers does not hold the figure back for ever.
+func TestFleetMetaLoadSettlesWithoutAnAnswer(t *testing.T) {
+	c := newFleetInfo(50 * time.Millisecond)
+	ver := func(context.Context) (string, error) { return "v1.30.1", nil }
+	fast := func(context.Context) (client.ClusterMetrics, error) {
+		return client.ClusterMetrics{UsedCPU: 900, AllocCPU: 1000, UsedMEM: 900, AllocMEM: 1000}, nil
+	}
+	stuck := func(ctx context.Context) (client.ClusterMetrics, error) {
+		<-ctx.Done()
+		return client.ClusterMetrics{}, ctx.Err()
+	}
+	view := &FleetView{Members: []FleetRef{
+		{Name: "fast", Health: fleet.Ready, Version: ver, Load: fast},
+		{Name: "stuck", Health: fleet.Ready, Version: ver, Load: stuck},
+	}}
+
+	assert.Zero(t, c.fleetMeta(view).Measured)
+
+	c.mx.Lock()
+	c.settleFrom = time.Now().Add(-time.Hour)
+	c.mx.Unlock()
+	meta := c.fleetMeta(view)
+	assert.Equal(t, 1, meta.Measured, "past the bound, what answered is the figure")
+	assert.Equal(t, 90, meta.Cpu)
+}

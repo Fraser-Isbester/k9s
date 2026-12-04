@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/derailed/k9s/internal"
@@ -23,7 +24,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 )
 
-const maxTruncate = 50
+const (
+	maxTruncate = 50
+	// maxClusterCell is how much of a cluster's alias a cell of the traffic
+	// view holds.
+	maxClusterCell = 12
+)
 
 type (
 	// ColorerFunc represents a row colorer.
@@ -215,6 +221,48 @@ func (t *Table) clusterColor(cluster string) (tcell.Color, bool) {
 	c, ok := t.colors[cluster]
 
 	return c, ok
+}
+
+// colorClusters shows the clusters a cell names in their colors. What is not a
+// cluster with a color, or comes after its name in brackets, is left as it is.
+func (t *Table) colorClusters(field string) string {
+	t.mx.RLock()
+	colors, aliases := t.colors, t.aliases
+	t.mx.RUnlock()
+	if len(colors) == 0 {
+		return field
+	}
+
+	byName := make(map[string]tcell.Color, len(colors))
+	for name, c := range colors {
+		byName[name] = c
+		shown, ok := aliases[name]
+		if !ok {
+			continue
+		}
+		byName[shown] = c
+		// A cell can hold no more of a long alias than this.
+		if r := []rune(shown); len(r) > maxClusterCell {
+			byName[string(r[:maxClusterCell-1])+"…"] = c
+		}
+	}
+
+	parts := strings.Split(field, "|")
+	for i, p := range parts {
+		core := strings.TrimSpace(p)
+		name, rest, _ := strings.Cut(core, "(")
+		c, ok := byName[name]
+		if !ok || core == "" {
+			continue
+		}
+		if rest != "" {
+			rest = "(" + rest
+		}
+		lead, tail, _ := strings.Cut(p, core)
+		parts[i] = fmt.Sprintf("%s[#%06x::]%s[-::-]%s%s", lead, c.Hex(), tview.Escape(name), tview.Escape(rest), tail)
+	}
+
+	return strings.Join(parts, "|")
 }
 
 func (t *Table) clusterAliases() map[string]string {

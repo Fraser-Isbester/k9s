@@ -54,6 +54,7 @@ func (t *Traffic) Init(ctx context.Context) error {
 
 func (t *Traffic) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftA)
+	hintEnter(aa, "Services")
 	aa.Bulk(ui.KeyMap{
 		ui.KeyD: ui.NewKeyAction("Diff", t.diffCmd, true),
 		ui.KeyT: ui.NewKeyAction("Toggle Flagged Only", t.toggleCmd, true),

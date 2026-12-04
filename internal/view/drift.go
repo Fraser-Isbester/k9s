@@ -64,6 +64,7 @@ func (d *Drift) Init(ctx context.Context) error {
 
 func (d *Drift) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftA)
+	hintEnter(aa, "Workloads")
 	aa.Bulk(ui.KeyMap{
 		ui.KeyD: ui.NewKeyAction("Diff", d.diffCmd, true),
 		ui.KeyT: ui.NewKeyAction("Toggle Drifted Only", d.toggleCmd, true),

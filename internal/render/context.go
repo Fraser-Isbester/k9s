@@ -36,7 +36,7 @@ func (Context) ColorerFunc() model1.ColorerFunc {
 // Header returns a header row.
 func (Context) Header(string) model1.Header {
 	return model1.Header{
-		model1.HeaderColumn{Name: colName},
+		model1.HeaderColumn{Name: colName, Attrs: model1.Attrs{Clusters: true}},
 		model1.HeaderColumn{Name: "CLUSTER"},
 		model1.HeaderColumn{Name: "AUTHINFO"},
 		model1.HeaderColumn{Name: colNamespace},

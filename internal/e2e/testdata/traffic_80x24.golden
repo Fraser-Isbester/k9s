@@ -1,0 +1,23 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all
+ Primary: alpha                                    <1> shop
+ K9s Rev: ~ver                                     <2> default
+ CPU:     n/a
+ MEM:     n/a
+
+
+┌───────────────────────────── traffic(shop)[2/3] ─────────────────────────────┐
+│ NAME   CLUSTERS             ENDPOINTS    FAILOVER                FLAGS↓      │
+│ db     alpha|-    |-        1/1|  -|  -  none                    single-clus │
+│ web    alpha|bravo|charlie  3/3|2/3|0/1  locality|locality|none  no-endpoint │
+│ cache  alpha|bravo|charlie  2/2|2/2|2/2  none                                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+  <traffic>

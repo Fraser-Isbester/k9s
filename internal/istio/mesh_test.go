@@ -88,10 +88,10 @@ func TestMeshList(t *testing.T) {
 		row := new(model1.Row)
 		require.NoError(t, r.Render(ee[1], "", row))
 		assert.Equal(t, "euw1", row.ID)
-		assert.Equal(t, "1!", row.Fields[7], "the disagreement shows")
+		assert.Equal(t, "1!", row.Fields[3], "the disagreement shows")
 		require.NoError(t, r.Render(ee[0], "", row))
-		assert.Equal(t, "2", row.Fields[7])
-		assert.Equal(t, []string{"CLUSTER", "CONTEXT", "HEALTH", "MESH-ID", "NETWORK", "REGION", "ISTIO", "PEERS", "EW"}, r.Header("").ColumnNames(true))
+		assert.Equal(t, "2", row.Fields[3])
+		assert.Equal(t, []string{"CLUSTER", "HEALTH", "EW", "PEERS", "NETWORK", "ISTIO", "REGION", "CONTEXT", "MESH-ID"}, r.Header("").ColumnNames(true))
 	})
 }
 

@@ -41,6 +41,9 @@ const (
 	clusterRetryMax  = 2 * time.Minute
 	clusterInfoWidth = 50
 	clusterInfoPad   = 15
+	// minMenuWidth is the room the menu needs for the logo to stay: two
+	// columns of hints.
+	minMenuWidth = 40
 )
 
 // App represents an application view.
@@ -57,6 +60,9 @@ type App struct {
 	showHeader    bool
 	showLogo      bool
 	showCrumbs    bool
+	header        *tview.Flex
+	infoWidth     int
+	logoWidth     int
 	fleetState
 	agentState
 }
@@ -73,6 +79,7 @@ func NewApp(cfg *config.Config) *App {
 
 	a.Views()["statusIndicator"] = ui.NewStatusIndicator(a.App, a.Styles)
 	a.Views()["clusterInfo"] = NewClusterInfo(&a)
+	a.OnWidth(a.fitHeader)
 
 	return &a
 }
@@ -342,10 +349,28 @@ func (a *App) buildHeader() tview.Primitive {
 	}
 	header.AddItem(a.clusterInfo(), clWidth, 1, false)
 	header.AddItem(a.Menu(), 0, 1, false)
+	a.header, a.infoWidth, a.logoWidth = header, clWidth, 0
 	if a.showLogo {
 		header.AddItem(a.Logo(), ui.LogoWidth, 0, false)
+		a.logoWidth = ui.LogoWidth
 	}
 	return header
+}
+
+// fitHeader gives the logo up where the screen is too narrow for it and for a
+// menu to read: the key hints are worth more than the art.
+func (a *App) fitHeader(width int) {
+	if a.header == nil || !a.showHeader || !a.showLogo || a.header.ItemAt(2) == nil {
+		return
+	}
+	logo := 0
+	if width >= a.infoWidth+ui.LogoWidth+minMenuWidth {
+		logo = ui.LogoWidth
+	}
+	if logo != a.logoWidth {
+		a.header.ResizeItem(a.Logo(), logo, 0)
+		a.logoWidth = logo
+	}
 }
 
 // Halt stop the application event loop.
