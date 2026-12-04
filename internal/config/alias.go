@@ -198,6 +198,7 @@ func (a *Aliases) loadDefaultAliases() {
 	a.declare(client.WkGVR, "workload", "wk")
 	a.declare(client.MeshGVR, "istio")
 	a.declare(client.DriftGVR)
+	a.declare(client.TrafficGVR, "tf")
 }
 
 // Save alias to disk.

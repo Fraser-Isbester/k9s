@@ -30,6 +30,9 @@ type MeshEntry struct {
 	Peers string
 	// PeersDiffer flags a cluster whose peer count disagrees with the others'.
 	PeersDiffer bool
+	// EW tells if the cluster has a working east-west gateway: "ok" or "-". It
+	// is blank if it could not be told.
+	EW string
 }
 
 // GetObjectKind returns a schema object.
@@ -55,6 +58,11 @@ func (Mesh) ColorerFunc() model1.ColorerFunc {
 				return model1.ErrColor
 			}
 		}
+		if i, ok := h.IndexOf("EW", true); ok && i < len(re.Row.Fields) {
+			if strings.TrimSpace(re.Row.Fields[i]) == "-" {
+				return model1.PendingColor
+			}
+		}
 		if i, ok := h.IndexOf("PEERS", true); ok && i < len(re.Row.Fields) {
 			if strings.HasSuffix(strings.TrimSpace(re.Row.Fields[i]), "!") {
 				return model1.PendingColor
@@ -76,6 +84,7 @@ func (Mesh) Header(string) model1.Header {
 		model1.HeaderColumn{Name: "REGION"},
 		model1.HeaderColumn{Name: "ISTIO"},
 		model1.HeaderColumn{Name: "PEERS"},
+		model1.HeaderColumn{Name: "EW"},
 	}
 }
 
@@ -100,6 +109,7 @@ func (Mesh) Render(o any, _ string, r *model1.Row) error {
 		e.Region,
 		e.Istio,
 		peers,
+		e.EW,
 	}
 
 	return nil
