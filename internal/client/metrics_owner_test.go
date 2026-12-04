@@ -26,7 +26,8 @@ func TestDialMetricsPerConnection(t *testing.T) {
 func TestDialMetricsNonOwningConnection(t *testing.T) {
 	// A connection that doesn't own a server gets a fresh one.
 	var c Connection = struct{ Connection }{NewTestAPIClient()}
-	assert.NotSame(t, DialMetrics(c), DialMetrics(c))
+	m1, m2 := DialMetrics(c), DialMetrics(c)
+	assert.NotSame(t, m1, m2)
 }
 
 func TestMetricsCacheIsolation(t *testing.T) {

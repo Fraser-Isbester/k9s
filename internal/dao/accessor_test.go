@@ -30,7 +30,7 @@ func TestAccessorForConcurrent(t *testing.T) {
 		res := make([]result, 2*n)
 
 		var wg sync.WaitGroup
-		for i := 0; i < n; i++ {
+		for i := range n {
 			for j, f := range []Factory{fa, fb} {
 				wg.Add(1)
 				go func(idx int, f Factory) {

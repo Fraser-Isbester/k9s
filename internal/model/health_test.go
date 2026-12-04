@@ -64,11 +64,11 @@ func TestHealthString(t *testing.T) {
 func TestHealthTrackerConcurrent(t *testing.T) {
 	h := model.NewHealthTracker(5)
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 200; j++ {
+			for j := range 200 {
 				h.Observe((i+j)%3 != 0)
 				_ = h.State()
 			}

@@ -408,7 +408,7 @@ func (a *App) refreshCluster(context.Context) error {
 	switch state {
 	case model.Ready:
 		if prev == model.Degraded || prev == model.Failed {
-			slog.Info("K8s connectivity restored", "previous", prev.String())
+			slog.Info("K8s connectivity restored", slogs.State, prev.String())
 			a.Status(model.FlashInfo, "K8s connectivity OK")
 			a.Flash().Info("K8s connectivity restored")
 			if c != nil {

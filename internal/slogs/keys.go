@@ -100,6 +100,9 @@ const (
 	// Retry tracks a retry logger key.
 	Retry = "retry"
 
+	// State tracks a state logger key.
+	State = "state"
+
 	// Message tracks a message logger key.
 	Message = "message"
 
