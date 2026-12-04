@@ -99,11 +99,36 @@ func (k *K9s) getContextSwitch() bool {
 	return k.contextSwitch
 }
 
-func (k *K9s) resetConnection(conn client.Connection) {
+func (k *K9s) resetConnection(conn client.Connection, ks data.KubeSettings) {
 	k.mx.Lock()
 	defer k.mx.Unlock()
 
-	k.conn = conn
+	k.conn, k.ks = conn, ks
+}
+
+// ContextProxy returns the proxy configured for a given context, or nil if
+// the context has none.
+func (k *K9s) ContextProxy(contextName string) (func(*http.Request) (*url.URL, error), error) {
+	ct, err := k.ks.GetContext(contextName)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := k.dir.Load(contextName, ct)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Context == nil || cfg.Context.Proxy == nil {
+		return nil, nil
+	}
+
+	return proxyFunc(cfg.Context.Proxy.Address), nil
+}
+
+func proxyFunc(address string) func(*http.Request) (*url.URL, error) {
+	return func(*http.Request) (*url.URL, error) {
+		slog.Debug("Using proxy address", slogs.Address, address)
+		return url.Parse(address)
+	}
 }
 
 // Save saves the k9s config to disk.
@@ -270,19 +295,13 @@ func (k *K9s) ActivateContext(contextName string) (*data.Context, error) {
 	k.setActiveConfig(cfg)
 
 	if cfg.Context.Proxy != nil {
-		k.ks.SetProxy(func(*http.Request) (*url.URL, error) {
-			slog.Debug("Using proxy address", slogs.Address, cfg.Context.Proxy.Address)
-			return url.Parse(cfg.Context.Proxy.Address)
-		})
+		k.ks.SetProxy(proxyFunc(cfg.Context.Proxy.Address))
 
 		if k.conn != nil && k.conn.Config() != nil {
 			// We get on this branch when the user switches the context and k9s
 			// already has an API connection object so we just set the proxy to
 			// avoid recreation using client.InitConnection
-			k.conn.Config().SetProxy(func(*http.Request) (*url.URL, error) {
-				slog.Debug("Setting proxy address", slogs.Address, cfg.Context.Proxy.Address)
-				return url.Parse(cfg.Context.Proxy.Address)
-			})
+			k.conn.Config().SetProxy(proxyFunc(cfg.Context.Proxy.Address))
 
 			if !k.conn.CheckConnectivity() {
 				return nil, fmt.Errorf("unable to connect to context %q", contextName)

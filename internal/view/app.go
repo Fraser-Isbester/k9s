@@ -475,8 +475,7 @@ func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
 	a.Halt()
 	defer a.Resume()
 	{
-		a.Config.Reset()
-		ct, err := a.Config.ActivateContext(contextName)
+		ct, err := a.swapConnection(contextName)
 		if err != nil {
 			return err
 		}
@@ -502,16 +501,7 @@ func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
 			slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
 		}
 
-		if a.factory == nil && a.Conn() != nil {
-			a.factory = watch.NewFactory(a.Conn())
-			a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
-			a.clusterModel.AddListener(a.clusterInfo())
-			a.clusterModel.AddListener(a.statusIndicator())
-		}
-
-		if a.factory != nil {
-			a.initFactory(ns)
-		}
+		a.initFactory(ns)
 
 		if err := a.command.Reset(a.Config.ContextAliasesPath(), true); err != nil {
 			return err

@@ -143,17 +143,18 @@ func (c *Context) useCtx(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
 	c.GetTable().Select(1, 0)
 }
 
-func useContext(app *App, name string) error {
-	if app.Content.Top() != nil {
-		app.Content.Top().Stop()
+func useContext(app *App, name string) (err error) {
+	if top := app.Content.Top(); top != nil {
+		top.Stop()
+		// A failed switch leaves the current views untouched.
+		defer func() {
+			if err != nil {
+				top.Start()
+			}
+		}()
 	}
-	res, err := dao.AccessorFor(app.factory, client.CtGVR)
-	if err != nil {
+	if err := checkSwitchable(app, name); err != nil {
 		return err
-	}
-	switcher, ok := res.(dao.Switchable)
-	if !ok {
-		return errors.New("expecting a switchable resource")
 	}
 
 	app.Config.K9s.ToggleContextSwitch(true)
@@ -164,10 +165,25 @@ func useContext(app *App, name string) error {
 		slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
 	}
 
-	if err := switcher.Switch(name); err != nil {
+	if err := app.switchContext(cmd.NewInterpreter("ctx "+name), true); err != nil {
 		slog.Error("Context switch failed during use command", slogs.Error, err)
 		return err
 	}
 
-	return app.switchContext(cmd.NewInterpreter("ctx "+name), true)
+	return nil
+}
+
+// checkSwitchable verifies a context can be switched to. The actual switch is
+// orchestrated by App.switchContext.
+func checkSwitchable(app *App, name string) error {
+	res, err := dao.AccessorFor(app.factory, client.CtGVR)
+	if err != nil {
+		return err
+	}
+	switcher, ok := res.(dao.Switchable)
+	if !ok {
+		return errors.New("expecting a switchable resource")
+	}
+
+	return switcher.CanSwitch(name)
 }

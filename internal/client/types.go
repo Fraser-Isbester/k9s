@@ -102,9 +102,6 @@ type Connection interface {
 	// DialLogs connects to api server for logs.
 	DialLogs() (kubernetes.Interface, error)
 
-	// SwitchContext switches cluster based on context.
-	SwitchContext(ctx string) error
-
 	// CachedDiscovery connects to discovery client.
 	CachedDiscovery() (*disk.CachedDiscoveryClient, error)
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ func userAgent() string {
 }
 
 // Config tracks a kubernetes configuration.
+// A Config is safe for concurrent use. A Config is bound to a single kube
+// context for its lifetime: use ForContext to obtain a Config for another one.
 type Config struct {
 	flags *genericclioptions.ConfigFlags
 	mx    sync.RWMutex
@@ -57,10 +60,11 @@ func NewConfig(f *genericclioptions.ConfigFlags) *Config {
 
 // CallTimeout returns the call timeout if set or the default if not set.
 func (c *Config) CallTimeout() time.Duration {
-	if !isSet(c.flags.Timeout) {
+	flags := c.Flags()
+	if !isSet(flags.Timeout) {
 		return DefaultCallTimeoutDuration
 	}
-	dur, err := time.ParseDuration(*c.flags.Timeout)
+	dur, err := time.ParseDuration(*flags.Timeout)
 	if err != nil {
 		return DefaultCallTimeoutDuration
 	}
@@ -76,8 +80,8 @@ func (c *Config) RESTConfig() (*restclient.Config, error) {
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = userAgent()
 	}
-	if c.proxy != nil {
-		cfg.Proxy = c.proxy
+	if proxy := c.getProxy(); proxy != nil {
+		cfg.Proxy = proxy
 	}
 	if cfg.QPS == 0 {
 		cfg.QPS = defaultQPS
@@ -89,7 +93,17 @@ func (c *Config) RESTConfig() (*restclient.Config, error) {
 
 // Flags returns configuration flags.
 func (c *Config) Flags() *genericclioptions.ConfigFlags {
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+
 	return c.flags
+}
+
+func (c *Config) getProxy() func(*http.Request) (*url.URL, error) {
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+
+	return c.proxy
 }
 
 func (c *Config) RawConfig() (api.Config, error) {
@@ -97,32 +111,70 @@ func (c *Config) RawConfig() (api.Config, error) {
 }
 
 func (c *Config) clientConfig() clientcmd.ClientConfig {
-	return c.flags.ToRawKubeConfigLoader()
+	return c.Flags().ToRawKubeConfigLoader()
 }
 
 func (*Config) reset() {}
 
-// SwitchContext changes the kubeconfig context to a new cluster.
-func (c *Config) SwitchContext(name string) error {
+// pin re-pins this config to an existing context, e.g. after the context
+// it points to was renamed.
+func (c *Config) pin(name string) error {
 	ct, err := c.GetContext(name)
 	if err != nil {
 		return fmt.Errorf("context %q does not exist", name)
 	}
-	// !!BOZO!! Do you need to reset the flags?
-	flags := genericclioptions.NewConfigFlags(UsePersistentConfig)
-	flags.Context, flags.ClusterName = &name, &ct.Cluster
-	flags.Namespace = c.flags.Namespace
-	flags.Timeout = c.flags.Timeout
-	flags.KubeConfig = c.flags.KubeConfig
-	flags.Impersonate = c.flags.Impersonate
-	flags.ImpersonateGroup = c.flags.ImpersonateGroup
-	flags.ImpersonateUID = c.flags.ImpersonateUID
-	flags.Insecure = c.flags.Insecure
-	flags.BearerToken = c.flags.BearerToken
 
-	c.flags = flags
+	c.mx.Lock()
+	defer c.mx.Unlock()
+	c.flags = pinFlags(c.flags, name, ct.Cluster)
 
 	return nil
+}
+
+// ForContext returns a new Config pinned to the named context. The receiver is
+// left untouched. The kubeconfig location, namespace, timeout, impersonation,
+// TLS and token overrides as well as the proxy are carried over.
+func (c *Config) ForContext(name string) (*Config, error) {
+	ct, err := c.GetContext(name)
+	if err != nil {
+		return nil, fmt.Errorf("context %q does not exist", name)
+	}
+
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+
+	return &Config{flags: pinFlags(c.flags, name, ct.Cluster), proxy: c.proxy}, nil
+}
+
+// pinFlags clones the flags that survive a context switch, pinning them to a context.
+func pinFlags(src *genericclioptions.ConfigFlags, name, cluster string) *genericclioptions.ConfigFlags {
+	flags := genericclioptions.NewConfigFlags(UsePersistentConfig)
+	flags.Context, flags.ClusterName = &name, &cluster
+	flags.Namespace = cloneStr(src.Namespace)
+	flags.Timeout = cloneStr(src.Timeout)
+	flags.KubeConfig = cloneStr(src.KubeConfig)
+	flags.Impersonate = cloneStr(src.Impersonate)
+	flags.ImpersonateUID = cloneStr(src.ImpersonateUID)
+	flags.BearerToken = cloneStr(src.BearerToken)
+	if src.ImpersonateGroup != nil {
+		gg := slices.Clone(*src.ImpersonateGroup)
+		flags.ImpersonateGroup = &gg
+	}
+	if src.Insecure != nil {
+		b := *src.Insecure
+		flags.Insecure = &b
+	}
+
+	return flags
+}
+
+func cloneStr(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	c := *s
+
+	return &c
 }
 
 func (c *Config) Clone(ns string) (*genericclioptions.ConfigFlags, error) {
@@ -145,8 +197,9 @@ func (c *Config) Clone(ns string) (*genericclioptions.ConfigFlags, error) {
 
 // CurrentClusterName returns the currently active cluster name.
 func (c *Config) CurrentClusterName() (string, error) {
-	if isSet(c.flags.ClusterName) {
-		return *c.flags.ClusterName, nil
+	flags := c.Flags()
+	if isSet(flags.ClusterName) {
+		return *flags.ClusterName, nil
 	}
 	cfg, err := c.RawConfig()
 	if err != nil {
@@ -157,10 +210,10 @@ func (c *Config) CurrentClusterName() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("invalid current context specified: %q", cfg.CurrentContext)
 	}
-	if isSet(c.flags.Context) {
-		ct, ok = cfg.Contexts[*c.flags.Context]
+	if isSet(flags.Context) {
+		ct, ok = cfg.Contexts[*flags.Context]
 		if !ok {
-			return "", fmt.Errorf("current-cluster - invalid context specified: %q", *c.flags.Context)
+			return "", fmt.Errorf("current-cluster - invalid context specified: %q", *flags.Context)
 		}
 	}
 
@@ -169,8 +222,8 @@ func (c *Config) CurrentClusterName() (string, error) {
 
 // CurrentContextName returns the currently active config context.
 func (c *Config) CurrentContextName() (string, error) {
-	if isSet(c.flags.Context) {
-		return *c.flags.Context, nil
+	if flags := c.Flags(); isSet(flags.Context) {
+		return *flags.Context, nil
 	}
 	cfg, err := c.RawConfig()
 	if err != nil {
@@ -217,6 +270,9 @@ func (c *Config) GetContext(n string) (*api.Context, error) {
 
 // SetProxy sets the proxy function.
 func (c *Config) SetProxy(proxy func(*http.Request) (*url.URL, error)) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
 	c.proxy = proxy
 }
 
@@ -270,7 +326,7 @@ func (c *Config) RenameContext(oldCtx, newCtx string) error {
 		return err
 	}
 	if current == oldCtx {
-		return c.SwitchContext(newCtx)
+		return c.pin(newCtx)
 	}
 
 	return nil
@@ -292,8 +348,8 @@ func (c *Config) ContextNames() (map[string]struct{}, error) {
 
 // CurrentGroupNames retrieves the active group names.
 func (c *Config) CurrentGroupNames() ([]string, error) {
-	if areSet(c.flags.ImpersonateGroup) {
-		return *c.flags.ImpersonateGroup, nil
+	if flags := c.Flags(); areSet(flags.ImpersonateGroup) {
+		return *flags.ImpersonateGroup, nil
 	}
 
 	return []string{}, errors.New("unable to locate current group")
@@ -301,8 +357,8 @@ func (c *Config) CurrentGroupNames() ([]string, error) {
 
 // ImpersonateGroups retrieves the active groups if set on the CLI.
 func (c *Config) ImpersonateGroups() (string, error) {
-	if areSet(c.flags.ImpersonateGroup) {
-		return strings.Join(*c.flags.ImpersonateGroup, ","), nil
+	if flags := c.Flags(); areSet(flags.ImpersonateGroup) {
+		return strings.Join(*flags.ImpersonateGroup, ","), nil
 	}
 
 	return "", errors.New("no groups set")
@@ -310,8 +366,8 @@ func (c *Config) ImpersonateGroups() (string, error) {
 
 // ImpersonateUser retrieves the active user name if set on the CLI.
 func (c *Config) ImpersonateUser() (string, error) {
-	if isSet(c.flags.Impersonate) {
-		return *c.flags.Impersonate, nil
+	if flags := c.Flags(); isSet(flags.Impersonate) {
+		return *flags.Impersonate, nil
 	}
 
 	return "", errors.New("no user set")
@@ -319,12 +375,13 @@ func (c *Config) ImpersonateUser() (string, error) {
 
 // CurrentUserName retrieves the active user name.
 func (c *Config) CurrentUserName() (string, error) {
-	if isSet(c.flags.Impersonate) {
-		return *c.flags.Impersonate, nil
+	flags := c.Flags()
+	if isSet(flags.Impersonate) {
+		return *flags.Impersonate, nil
 	}
 
-	if isSet(c.flags.AuthInfoName) {
-		return *c.flags.AuthInfoName, nil
+	if isSet(flags.AuthInfoName) {
+		return *flags.AuthInfoName, nil
 	}
 
 	cfg, err := c.RawConfig()
@@ -333,8 +390,8 @@ func (c *Config) CurrentUserName() (string, error) {
 	}
 
 	current := cfg.CurrentContext
-	if isSet(c.flags.Context) {
-		current = *c.flags.Context
+	if isSet(flags.Context) {
+		current = *flags.Context
 	}
 	if ctx, ok := cfg.Contexts[current]; ok {
 		return ctx.AuthInfo, nil
@@ -360,9 +417,6 @@ func (c *Config) CurrentNamespaceName() (string, error) {
 
 // ConfigAccess return the current kubeconfig api server access configuration.
 func (c *Config) ConfigAccess() (clientcmd.ConfigAccess, error) {
-	c.mx.RLock()
-	defer c.mx.RUnlock()
-
 	return c.clientConfig().ConfigAccess(), nil
 }
 

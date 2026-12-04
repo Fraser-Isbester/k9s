@@ -59,7 +59,10 @@ func (c *Context) MustCurrentContextName() string {
 	return cl
 }
 
-// Switch to another context.
-func (c *Context) Switch(ctx string) error {
-	return c.getFactory().Client().SwitchContext(ctx)
+// CanSwitch checks a context exists and can be switched to.
+// Switching builds a new connection and is orchestrated by the app.
+func (c *Context) CanSwitch(ctx string) error {
+	_, err := c.config().GetContext(ctx)
+
+	return err
 }

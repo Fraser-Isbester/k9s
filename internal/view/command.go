@@ -67,6 +67,14 @@ func (c *Command) Init(path string) error {
 	return nil
 }
 
+// rebind points the command aliases to a new factory.
+func (c *Command) rebind(f dao.Factory) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	c.alias = dao.NewAlias(f)
+}
+
 // Reset resets Command and reload aliases.
 func (c *Command) Reset(path string, nuke bool) error {
 	c.mx.Lock()
@@ -193,15 +201,7 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 				slog.Debug("Successfully saved config", slogs.Context, context)
 			}
 		}
-		res, err := dao.AccessorFor(c.app.factory, client.CtGVR)
-		if err != nil {
-			return err
-		}
-		switcher, ok := res.(dao.Switchable)
-		if !ok {
-			return errors.New("expecting a switchable resource")
-		}
-		if err := switcher.Switch(context); err != nil {
+		if err := checkSwitchable(c.app, context); err != nil {
 			slog.Error("Unable to switch context", slogs.Error, err)
 			return err
 		}

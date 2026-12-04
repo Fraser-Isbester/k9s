@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
@@ -25,6 +26,7 @@ type Config struct {
 	K9s      *K9s `yaml:"k9s" json:"k9s"`
 	conn     client.Connection
 	settings data.KubeSettings
+	mx       sync.RWMutex
 }
 
 // NewConfig creates a new default config.
@@ -248,15 +250,27 @@ func (c *Config) SetActiveView(view string) {
 
 // GetConnection return an api server connection.
 func (c *Config) GetConnection() client.Connection {
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+
 	return c.conn
 }
 
 // SetConnection set an api server connection.
+// A connection is bound to one context, so the kube settings are repointed to
+// the connection's own config.
 func (c *Config) SetConnection(conn client.Connection) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
 	c.conn = conn
-	if conn != nil {
-		c.K9s.resetConnection(conn)
+	if conn == nil {
+		return
 	}
+	if cc := conn.Config(); cc != nil {
+		c.settings = cc
+	}
+	c.K9s.resetConnection(conn, c.settings)
 }
 
 func (c *Config) ActiveContextName() string {

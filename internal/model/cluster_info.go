@@ -120,26 +120,38 @@ func (c *ClusterInfo) Reset(f dao.Factory) {
 	if f == nil {
 		return
 	}
+	c.Rebind(f)
+	c.Refresh()
+}
+
+// Rebind points the model to a new factory without refreshing.
+// Use it when the connection backing the factory changed.
+func (c *ClusterInfo) Rebind(f dao.Factory) {
+	if f == nil {
+		return
+	}
 
 	c.mx.Lock()
-	c.cluster, c.data = NewCluster(f), NewClusterMeta()
-	c.mx.Unlock()
-
-	c.Refresh()
+	defer c.mx.Unlock()
+	c.factory, c.cluster, c.data = f, NewCluster(f), NewClusterMeta()
 }
 
 // Refresh fetches the latest cluster meta.
 func (c *ClusterInfo) Refresh() {
+	c.mx.RLock()
+	factory, cluster := c.factory, c.cluster
+	c.mx.RUnlock()
+
 	data := NewClusterMeta()
-	if c.factory.Client().ConnectionOK() {
-		data.Context = c.cluster.ContextName()
-		data.Cluster = c.cluster.ClusterName()
-		data.User = c.cluster.UserName()
-		data.K8sVer = c.cluster.Version()
-		ctx, cancel := context.WithTimeout(context.Background(), c.cluster.factory.Client().Config().CallTimeout())
+	if factory.Client().ConnectionOK() {
+		data.Context = cluster.ContextName()
+		data.Cluster = cluster.ClusterName()
+		data.User = cluster.UserName()
+		data.K8sVer = cluster.Version()
+		ctx, cancel := context.WithTimeout(context.Background(), factory.Client().Config().CallTimeout())
 		defer cancel()
 		var mx client.ClusterMetrics
-		if err := c.cluster.Metrics(ctx, &mx); err == nil {
+		if err := cluster.Metrics(ctx, &mx); err == nil {
 			data.Cpu, data.Mem, data.Ephemeral = mx.PercCPU, mx.PercMEM, mx.PercEphemeral
 		}
 	}

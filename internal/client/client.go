@@ -44,7 +44,6 @@ type NamespaceNames map[string]struct{}
 type APIClient struct {
 	client, logClient kubernetes.Interface
 	dClient           dynamic.Interface
-	nsClient          dynamic.NamespaceableResourceInterface
 	mxsClient         *versioned.Clientset
 	cachedClient      *disk.CachedDiscoveryClient
 	config            *Config
@@ -77,16 +76,38 @@ func InitConnection(config *Config, log *slog.Logger) (*APIClient, error) {
 			slog.Warn("Fail to locate metrics-server", slogs.Error, err)
 		}
 		if !errors.Is(err, noMetricServerErr) && !errors.Is(err, metricsUnsupportedErr) {
-			a.connOK = false
+			a.setConnOK(false)
 			return &a, err
 		}
 	}
 	return &a, nil
 }
 
+// NewConnection builds a client bound to the context of the given config and
+// verifies it can reach the api server. Unlike InitConnection, a client that
+// can't connect is never returned: callers get an error and nothing else.
+func NewConnection(config *Config, log *slog.Logger) (*APIClient, error) {
+	a, err := InitConnection(config, log)
+	if err != nil {
+		return nil, err
+	}
+	if !a.ConnectionOK() {
+		return nil, fmt.Errorf("unable to connect to context %q", a.ActiveContext())
+	}
+	// Pre-warm the dynamic client so the first resource jump reuses it.
+	if _, err := a.DynDial(); err != nil {
+		slog.Warn("NewConnection: DynDial pre-warm failed", slogs.Error, err)
+	}
+	if err := a.invalidateCache(); err != nil {
+		return nil, err
+	}
+
+	return a, nil
+}
+
 // ConnectionOK returns connection status.
 func (a *APIClient) ConnectionOK() bool {
-	return a.connOK
+	return a.getConnOK()
 }
 
 func makeSAR(ns string, gvr *GVR, name string) *authorizationv1.SelfSubjectAccessReview {
@@ -318,8 +339,8 @@ func (a *APIClient) CheckConnectivity() bool {
 	cfg, err := a.config.RESTConfig()
 	if err != nil {
 		slog.Error("RestConfig load failed", slogs.Error, err)
-		a.connOK = false
-		return a.connOK
+		a.setConnOK(false)
+		return false
 	}
 	cfg.Timeout = a.config.CallTimeout()
 	client, err := kubernetes.NewForConfig(cfg)
@@ -567,28 +588,9 @@ func (a *APIClient) invalidateCache() error {
 	return nil
 }
 
-// SwitchContext handles kubeconfig context switches.
-func (a *APIClient) SwitchContext(name string) error {
-	slog.Debug("Switching context", slogs.Context, name)
-	if err := a.config.SwitchContext(name); err != nil {
-		return err
-	}
-	a.reset()
-	a.config = NewConfig(a.config.flags)
-	if !a.CheckConnectivity() {
-		slog.Warn("SwitchContext: connectivity check failed", slogs.Context, name)
-	}
-
-	if _, err := a.DynDial(); err != nil {
-		slog.Warn("SwitchContext: DynDial pre-warm failed", slogs.Error, err)
-	}
-	return a.invalidateCache()
-}
-
 func (a *APIClient) reset() {
 	a.config.reset()
-	a.cache = cache.NewLRUExpireCache(cacheSize)
-	a.nsClient = nil
+	a.clearCache()
 
 	a.setDClient(nil)
 	a.setMxsClient(nil)

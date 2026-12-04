@@ -143,9 +143,6 @@ func (mockConnection) Dial() (kubernetes.Interface, error) {
 func (mockConnection) DialLogs() (kubernetes.Interface, error) {
 	return nil, nil
 }
-func (mockConnection) SwitchContext(string) error {
-	return nil
-}
 func (mockConnection) CachedDiscovery() (*disk.CachedDiscoveryClient, error) {
 	return nil, nil
 }
