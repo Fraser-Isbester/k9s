@@ -708,7 +708,7 @@ func fitToolLine(mark, verb, object string, tags []clusterTagRun, rights []strin
 
 func detailRows(t *agent.ToolActivity, th *agentTheme, o *renderOpts) []row {
 	text := strings.TrimRight(ui.PlainText(t.Detail), "\n")
-	if text == "" {
+	if text == "" || (noteBelow(t) != "" && text == strings.TrimSpace(t.Note)) {
 		return nil
 	}
 	lines := strings.Split(text, "\n")

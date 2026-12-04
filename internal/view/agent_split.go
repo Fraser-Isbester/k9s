@@ -63,6 +63,8 @@ type agentSplit struct {
 	shown      bool
 	preset     agentPreset
 	panelFocus bool
+	// moved is called when a click hands the focus from one side to the other.
+	moved func(toPanel bool)
 }
 
 func newAgentSplit(content, panel tview.Primitive) *agentSplit {
@@ -156,7 +158,12 @@ func (s *agentSplit) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, f
 		for _, p := range sides {
 			if consumed, capture := p.MouseHandler()(action, evt, setFocus); consumed {
 				if action == tview.MouseLeftClick && s.shown {
-					s.panelFocus = p == s.panel
+					toPanel := p == s.panel
+					changed := s.panelFocus != toPanel
+					s.panelFocus = toPanel
+					if changed && s.moved != nil {
+						s.moved(toPanel)
+					}
 				}
 
 				return true, capture

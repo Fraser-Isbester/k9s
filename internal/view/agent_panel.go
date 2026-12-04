@@ -621,7 +621,7 @@ func (p *agentPanel) introRows(width int) []row {
 	}
 	if p.host.auditPath != "" {
 		line(row{bullet}, row{hang}, th.base, "Every tool call is logged to")
-		line(row{hang}, row{hang}, th.dim, tilde(ui.PlainText(p.host.auditPath)))
+		line(row{hang}, row{hang}, th.dim, middleCut(tilde(ui.PlainText(p.host.auditPath)), w-2))
 	}
 	for _, s := range info.Servers {
 		if s.Err != nil {
@@ -661,6 +661,22 @@ func tilde(p string) string {
 	}
 
 	return p
+}
+
+// middleCut shortens s to width columns by replacing its middle with an
+// ellipsis, which keeps both the start of a path and the name of its file.
+func middleCut(s string, width int) string {
+	if width < 3 || runewidth.StringWidth(s) <= width {
+		return s
+	}
+	rr := []rune(s)
+	tail := (width - 1) * 2 / 3
+	head := width - 1 - tail
+	for runewidth.StringWidth(string(rr[:head]))+runewidth.StringWidth(string(rr[len(rr)-tail:]))+1 > width && tail > 0 {
+		tail--
+	}
+
+	return string(rr[:head]) + "…" + string(rr[len(rr)-tail:])
 }
 
 // firstRune returns the first rune of s.

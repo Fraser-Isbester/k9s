@@ -198,11 +198,44 @@ func (t *agentTranscript) Spin(n int) {
 }
 
 // SetExpand shows or hides the detail of the calls.
+// The view stays on what its first row shows, which moves as the rows grow or shrink.
 func (t *agentTranscript) SetExpand(on bool) {
-	if t.opts.expand != on {
-		t.opts.expand = on
-		t.rerender()
+	if t.opts.expand == on {
+		return
 	}
+	t.opts.expand = on
+	if t.height == 0 {
+		t.rerender()
+
+		return
+	}
+	id, delta, ok := t.topAnchor()
+	t.rerender()
+	if !ok {
+		return
+	}
+	b := t.find(id)
+	if b == nil {
+		return
+	}
+	maxOff := max(len(t.flat)-t.height, 0)
+	t.off = min(b.start+min(delta, len(b.rows)), maxOff)
+	t.follow = t.off >= maxOff
+}
+
+// topAnchor tells which entry the first visible row belongs to, and how many rows into it.
+func (t *agentTranscript) topAnchor() (id, delta int, ok bool) {
+	off := t.off
+	if t.follow {
+		off = max(len(t.flat)-t.height, 0)
+	}
+	for i := len(t.blocks) - 1; i >= 0; i-- {
+		if b := t.blocks[i]; b.start <= off {
+			return b.e.ID, off - b.start, true
+		}
+	}
+
+	return 0, 0, false
 }
 
 // Rows returns the text of every row, for tests.

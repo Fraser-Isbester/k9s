@@ -5,6 +5,7 @@ package view
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -230,6 +231,46 @@ func TestPushedViewsDoNotStealTheFocusFromThePanel(t *testing.T) {
 
 	e.app.agentEscape()
 	assert.True(t, v.HasFocus(), "the view pushed meanwhile gets the keyboard back")
+}
+
+func (e *wireEnv) click(x, y int) {
+	e.t.Helper()
+	e.app.agentBody.MouseHandler()(tview.MouseLeftClick, tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone), func(p tview.Primitive) {
+		e.app.SetFocus(p)
+	})
+}
+
+func (e *wireEnv) menuText() string {
+	var b strings.Builder
+	m := e.app.Menu()
+	for r := range m.GetRowCount() {
+		for c := range m.GetColumnCount() {
+			b.WriteString(m.GetCell(r, c).Text + " ")
+		}
+	}
+
+	return b.String()
+}
+
+func TestMouseFocusPinsTheMenuAsTheKeysDo(t *testing.T) {
+	e := newWireEnv(t, true)
+	e.open()
+	v := e.push("pods")
+	e.size(160, 40)
+	drawLines(t, e.app.agentBody, 160, 40)
+	e.app.showAgent(false)
+	drawLines(t, e.app.agentBody, 160, 40)
+	require.False(t, e.app.agentFocused())
+	assert.NotContains(t, e.menuText(), "Stop/Back")
+
+	e.click(150, 10)
+	assert.True(t, e.app.agentFocused(), "a click in the panel gives it the keyboard")
+	assert.Contains(t, e.menuText(), "Stop/Back", "and its keys are the ones the menu shows")
+
+	e.click(10, 10)
+	assert.False(t, e.app.agentFocused())
+	assert.True(t, v.HasFocus())
+	assert.NotContains(t, e.menuText(), "Stop/Back", "back to the keys of the view")
 }
 
 func TestKeysTypedInThePanelReachTheInput(t *testing.T) {

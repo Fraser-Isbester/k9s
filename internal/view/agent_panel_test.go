@@ -6,6 +6,8 @@ package view
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +20,7 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
+	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -410,6 +413,57 @@ func TestPanelToggleDetail(t *testing.T) {
 	assert.NotContains(t, e.tr(), "kind: Pod")
 }
 
+func TestPanelExpandKeepsTheReaderInPlace(t *testing.T) {
+	fill := func(e *panelEnv, tail int) {
+		for i := range 12 {
+			e.emit(&agent.Event{Kind: agent.EventEntryAdded, Entry: agent.Entry{Kind: agent.EntryNotice, Text: fmt.Sprintf("before %d", i)}})
+		}
+		detail := strings.Repeat("row of detail\n", 15)
+		e.emit(&agent.Event{Kind: agent.EventEntryAdded, Entry: agent.Entry{Kind: agent.EntryTool, Tool: &agent.ToolActivity{
+			Tool: "get", Action: agent.Action{Verb: "get", Object: "pod x"}, Status: agent.ToolDone, Detail: detail,
+		}}})
+		for i := range tail {
+			e.emit(&agent.Event{Kind: agent.EventEntryAdded, Entry: agent.Entry{Kind: agent.EntryNotice, Text: fmt.Sprintf("after %d", i)}})
+		}
+	}
+	firstRow := func(e *panelEnv) string {
+		for _, l := range e.screen(50, 12)[1:] {
+			if strings.Contains(l, "before") || strings.Contains(l, "after") || strings.Contains(l, "get pod") {
+				return strings.TrimSpace(strings.Trim(l, "│ ·"))
+			}
+		}
+
+		return ""
+	}
+
+	t.Run("following", func(t *testing.T) {
+		e := newPanelEnv(t)
+		fill(e, 0)
+		require.True(t, e.p.tr.Following())
+		e.screen(50, 12)
+		top := firstRow(e)
+		e.key(tcell.KeyCtrlT)
+		assert.Equal(t, top, firstRow(e), "what the reader had at the top stays there")
+		assert.False(t, e.p.tr.Following(), "the expanded rows push the end away")
+		e.key(tcell.KeyCtrlE)
+		assert.True(t, e.p.tr.Following())
+		assert.Contains(t, joined(e.screen(50, 12)), "row of detail")
+	})
+
+	t.Run("scrolled", func(t *testing.T) {
+		e := newPanelEnv(t)
+		fill(e, 12)
+		e.screen(50, 12)
+		e.key(tcell.KeyPgUp)
+		e.key(tcell.KeyPgUp)
+		top := firstRow(e)
+		e.key(tcell.KeyCtrlT)
+		assert.Equal(t, top, firstRow(e))
+		e.key(tcell.KeyCtrlT)
+		assert.Equal(t, top, firstRow(e))
+	})
+}
+
 func TestPanelCyclesThePreset(t *testing.T) {
 	e := newPanelEnv(t)
 	e.key(tcell.KeyCtrlO)
@@ -428,6 +482,47 @@ func TestPanelFirstOpenNotice(t *testing.T) {
 	e.say("hello")
 	assert.NotContains(t, e.tr(), "Try:", "the examples go once there is a conversation")
 	assert.Contains(t, e.tr(), "api.example.com", "the notice stays at the top")
+}
+
+func TestPanelFirstOpenNoticeShortensTheAuditPath(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	path := filepath.Join(home, ".local", "state", "some", "deeply", "nested", "directory", "k9s", "agent-audit.log")
+	e := newPanelEnv(t, func(h *agentHost) { h.auditPath = path })
+	for _, w := range []int{44, 60} {
+		ll := e.screen(w, 24)
+		var found string
+		for _, l := range ll {
+			if strings.Contains(l, "agent-audit.log") {
+				found = l
+			}
+		}
+		require.NotEmpty(t, found, "width %d", w)
+		assert.Contains(t, found, "…", "width %d: the middle is cut", w)
+		assert.Contains(t, found, "~/", "width %d", w)
+		assert.Contains(t, found, "agent-audit.log", "width %d", w)
+		assert.LessOrEqual(t, runewidth.StringWidth(found), w, "width %d", w)
+	}
+	assert.Contains(t, joined(e.screen(100, 24)), "~/.local/state/some/deeply/nested/directory/k9s/agent-audit.log", "a wide panel shows all of it")
+}
+
+func TestMiddleCut(t *testing.T) {
+	uu := map[string]struct {
+		in    string
+		width int
+		want  string
+	}{
+		"fits":  {"~/a/b.log", 20, "~/a/b.log"},
+		"cut":   {"~/state/k9s/some/dir/agent-audit.log", 24, "~/state/…agent-audit.log"},
+		"tiny":  {"abcdefghij", 5, "ab…ij"},
+		"unfit": {"abcdefghij", 2, "abcdefghij"},
+	}
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			got := middleCut(u.in, u.width)
+			assert.Equal(t, u.want, got)
+		})
+	}
 }
 
 func TestPanelFirstOpenNoticeWhenWritesAreOff(t *testing.T) {

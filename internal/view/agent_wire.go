@@ -67,6 +67,7 @@ func (a *App) bodyView() tview.Primitive {
 		return a.Content
 	}
 	a.agentBody = newAgentSplit(a.Content, nil)
+	a.agentBody.moved = a.agentMoved
 
 	return a.agentBody
 }
@@ -159,6 +160,20 @@ func (a *App) focusAgent() {
 	a.agentBody.panelFocus = true
 	a.SetFocus(a.agentPanel)
 	a.Menu().Pin(a.agentPanel.Hints())
+}
+
+// agentMoved is what a click does to the menu, which the keys do in focusAgent
+// and focusViews: the focus itself was given by the click.
+func (a *App) agentMoved(toPanel bool) {
+	if toPanel && a.agentPanel != nil {
+		a.Menu().Pin(a.agentPanel.Hints())
+
+		return
+	}
+	a.Menu().Pin(nil)
+	if top := a.Content.Top(); top != nil {
+		a.Menu().HydrateMenu(top.Hints())
+	}
 }
 
 // focusViews gives the keyboard back to the views.

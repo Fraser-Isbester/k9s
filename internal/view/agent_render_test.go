@@ -320,3 +320,16 @@ func TestWrapRunsKeepsStylesAcrossRows(t *testing.T) {
 	assert.Equal(t, []string{"plain bold", "words here", "tail"}, lines(rr))
 	assert.Equal(t, th.bold, rr[1][0].st)
 }
+
+func TestExpandedToolDoesNotRepeatItsNote(t *testing.T) {
+	e := &agent.Entry{Kind: agent.EntryTool, Tool: &agent.ToolActivity{
+		Tool: "scale", Action: agent.Action{Verb: "scale", Object: "deploy x"}, Status: agent.ToolRefused,
+		Note: `context "beta" is read-only`, Detail: `context "beta" is read-only`,
+	}}
+	out := strings.Join(renderLines(e, 60, func(o *renderOpts) { o.expand = true }), "\n")
+	assert.Equal(t, 1, strings.Count(out, `"beta" is read-only`))
+
+	e.Tool.Detail = "more to say\n" + e.Tool.Note
+	out = strings.Join(renderLines(e, 60, func(o *renderOpts) { o.expand = true }), "\n")
+	assert.Contains(t, out, "more to say")
+}
