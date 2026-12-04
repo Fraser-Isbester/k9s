@@ -141,6 +141,12 @@ func eventually(t *testing.T, what string, cond func() bool) {
 func podsOf(t *testing.T, f *watch.Factory, ns string) []string {
 	t.Helper()
 
+	// A list waits for its informer for a moment only, which a loaded machine
+	// can outlast: an unsynced cache is not what the cluster holds.
+	eventually(t, "the pod informer to sync", func() bool {
+		ok, err := f.HasSynced(client.PodGVR, ns)
+		return err == nil && ok
+	})
 	oo, err := f.List(client.PodGVR, ns, true, labels.Everything())
 	require.NoError(t, err)
 	names := make([]string, 0, len(oo))
