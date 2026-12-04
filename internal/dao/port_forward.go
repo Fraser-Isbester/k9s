@@ -35,9 +35,8 @@ func (p *PortForward) Delete(_ context.Context, path string, _ *metav1.DeletionP
 	if err != nil {
 		return err
 	}
-	p.getFactory().DeleteForwarder(path)
 
-	return nil
+	return p.getFactory().DeleteForwarder(path)
 }
 
 // List returns a collection of port forwards.

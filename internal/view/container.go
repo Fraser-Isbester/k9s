@@ -41,15 +41,18 @@ func NewContainer(gvr *client.GVR) ResourceViewer {
 }
 
 func (c *Container) portForwardIndicator(data *model1.TableData) {
-	ff := c.App().factory.Forwarders()
 	col, ok := data.IndexOfHeader("PF")
 	if !ok {
 		return
 	}
-	// Port-forwards are those of the primary cluster.
-	onPrimary := c.App().isPrimaryPath(c.GetTable().QualifiedPath())
+	// Only the forwards of the cluster the pod lives on count.
+	r, err := c.App().ref(c.GetTable().QualifiedPath())
+	if err != nil {
+		return
+	}
+	ff := r.Factory.Forwarders()
 	data.RowsRange(func(_ int, re model1.RowEvent) bool {
-		if onPrimary && ff.IsContainerForwarded(c.GetTable().Path, re.Row.ID) {
+		if ff.IsContainerForwarded(r.Path, re.Row.ID) {
 			re.Row.Fields[col] = "[orange::b]Ⓕ"
 		}
 		return true
@@ -141,16 +144,18 @@ func (c *Container) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	if !c.App().primaryOnly("port-forward", c.GetTable().QualifiedPath()) {
+	r, err := c.App().ref(c.GetTable().QualifiedPath())
+	if err != nil {
+		c.App().Flash().Err(err)
 		return nil
 	}
 
-	if !c.App().factory.Forwarders().IsContainerForwarded(c.GetTable().Path, path) {
+	if !r.Factory.Forwarders().IsContainerForwarded(r.Path, path) {
 		c.App().Flash().Errf("no port-forward defined")
 		return nil
 	}
 	pf := NewPortForward(client.PfGVR)
-	pf.SetContextFn(c.portForwardContext)
+	pf.SetContextFn(pinned(r.Cluster, c.portForwardContext))
 	if err := c.App().inject(pf, false); err != nil {
 		c.App().Flash().Err(err)
 	}
@@ -209,20 +214,22 @@ func (c *Container) portFwdCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	if !c.App().primaryOnly("port-forward", c.GetTable().QualifiedPath()) {
+	r, err := c.App().ref(c.GetTable().QualifiedPath())
+	if err != nil {
+		c.App().Flash().Err(err)
 		return nil
 	}
 
-	if _, ok := c.App().factory.ForwarderFor(fwFQN(c.GetTable().Path, path)); ok {
-		c.App().Flash().Errf("A port-forward already exists on container %s", c.GetTable().Path)
+	if _, ok := r.Factory.ForwarderFor(fwFQN(r.Path, path)); ok {
+		c.App().Flash().Errf("A port-forward already exists on container %s", c.App().displayPath(c.GetTable().QualifiedPath()))
 		return nil
 	}
 
-	ports, ann, ok := c.listForwardable(path)
+	ports, ann, ok := c.listForwardable(&r, path)
 	if !ok {
 		return nil
 	}
-	ShowPortForwards(c, c.GetTable().Path+"|"+path, ports, ann, startFwdCB)
+	ShowPortForwards(c, client.ClusterFQN(r.Cluster, fwFQN(r.Path, path)), ports, ann, startFwdCB)
 
 	return nil
 }
@@ -255,8 +262,8 @@ func locateContainer(co string, cc []v1.Container) (*v1.Container, error) {
 	return nil, fmt.Errorf("unable to locate container named %q", co)
 }
 
-func (c *Container) listForwardable(path string) (port.ContainerPortSpecs, map[string]string, bool) {
-	po, err := fetchPod(c.App().factory, c.GetTable().Path)
+func (c *Container) listForwardable(r *rowRef, path string) (port.ContainerPortSpecs, map[string]string, bool) {
+	po, err := fetchPod(r.Factory, r.Path)
 	if err != nil {
 		return nil, nil, false
 	}

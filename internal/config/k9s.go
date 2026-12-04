@@ -293,6 +293,38 @@ func (k *K9s) getActiveContextName() string {
 	return k.activeContextName
 }
 
+// ContextFor returns the configuration of a context, which need not be the
+// active one, without making it so. A context that has none stored yet is
+// given the defaults.
+func (k *K9s) ContextFor(contextName string) (*data.Context, error) {
+	if contextName == "" || contextName == k.ActiveContextName() {
+		return k.ActiveContext()
+	}
+
+	k.mx.RLock()
+	ks, dir := k.ks, k.dir
+	k.mx.RUnlock()
+	if ks == nil || dir == nil {
+		return nil, fmt.Errorf("no configuration available for context %q", contextName)
+	}
+	ct, err := ks.GetContext(contextName)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := dir.Peek(contextName, ct)
+	if errors.Is(err, fs.ErrNotExist) {
+		return data.NewConfig(ct).Context, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Context == nil {
+		return data.NewConfig(ct).Context, nil
+	}
+
+	return cfg.Context, nil
+}
+
 // ActivateContext initializes the active context if not present.
 func (k *K9s) ActivateContext(contextName string) (*data.Context, error) {
 	k.setActiveContextName(contextName)

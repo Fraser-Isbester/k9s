@@ -529,29 +529,29 @@ func TestFleetCtxOnlyInFleet(t *testing.T) {
 	assert.Nil(t, single.app.fleetCtx(context.Background()).Value(internal.KeyFleet))
 }
 
-func TestBlockedActionsOnOtherClusters(t *testing.T) {
+func TestPortForwardKeysRouteToTheRowCluster(t *testing.T) {
 	e := newRouteEnv(t)
 	b := e.browser(t, client.PodGVR)
 	px := NewPortForwardExtender(b).(*PortForwardExtender)
 	evt := tcell.NewEventKey(tcell.KeyRune, 'f', tcell.ModNone)
 
-	reqs := func(c *fakecluster.Cluster) int { return len(c.Requests()) }
-	wantMsg := "port-forward is not supported across clusters yet"
+	// Only beta forwards default/web: alpha's pod of that name has none to show.
+	sessionOf(t, e, cB).Factory().AddForwarder(&holdingForward{
+		id: dao.PortForwardID("default/web", "c", "9090:80"), portMap: "9090:80", addr: "127.0.0.1",
+	})
+	selectPath(t, b, pathOf(cA, "default/web"))
+	assert.Nil(t, px.showPFCmd(evt))
+	eventually(t, "no forward on alpha", func() bool { return e.flashed("no port-forward defined") })
 
+	// A row of a cluster that is down is refused by name, whichever key.
 	selectPath(t, b, pathOf(cB, "default/web"))
-	beforeA, beforeB := reqs(e.a), reqs(e.b)
+	e.failCluster(t, e.b)
+	before := len(e.b.Requests())
 	assert.Nil(t, px.portFwdCmd(evt))
 	assert.Nil(t, px.showPFCmd(evt))
-	eventually(t, "blocked flash", func() bool { return len(e.flashes.matching(wantMsg)) >= 2 })
-	assert.Equal(t, beforeA, reqs(e.a))
-	assert.Equal(t, beforeB, reqs(e.b))
-
-	// On the primary the action is not blocked.
-	selectPath(t, b, pathOf(cA, "default/web"))
-	n := len(e.flashes.matching(wantMsg))
-	px.portFwdCmd(evt)
-	time.Sleep(50 * time.Millisecond)
-	assert.Len(t, e.flashes.matching(wantMsg), n)
+	eventually(t, "refusals", func() bool { return len(e.flashes.matching(`cluster "beta" is unreachable`)) >= 2 })
+	assert.Len(t, e.b.Requests(), before)
+	assert.Zero(t, count(e.a, http.MethodPost, "/portforward"))
 }
 
 func TestPrimaryOnlyDecision(t *testing.T) {

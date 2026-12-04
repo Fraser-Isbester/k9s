@@ -65,14 +65,19 @@ func (h *History) bindKeys(aa *ui.KeyActions) {
 }
 
 func (h *History) getValsCmd(app *App, _ ui.Tabular, _ *client.GVR, path string) {
-	ns, n := client.Namespaced(path)
+	r, err := app.ref(path)
+	if err != nil {
+		app.Flash().Err(err)
+		return
+	}
+	ns, n := client.Namespaced(r.Path)
 	tt := strings.Split(n, ":")
 	if len(tt) < 2 {
 		app.Flash().Err(fmt.Errorf("unable to parse version in %q", path))
 		return
 	}
 	name, rev := tt[0], tt[1]
-	h.Values = model.NewRevValues(h.GVR(), client.FQN(ns, name), rev)
+	h.Values = model.NewRevValues(r.Factory, h.GVR(), client.FQN(ns, name), rev)
 	v := NewLiveView(h.App(), "Values", h.Values)
 	if err := v.app.inject(v, false); err != nil {
 		v.app.Flash().Err(err)
@@ -94,7 +99,12 @@ func (h *History) rollbackCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	ns, nrev := client.Namespaced(path)
+	r, err := h.App().mutate("rollback", path)
+	if err != nil {
+		h.App().Flash().Err(err)
+		return nil
+	}
+	ns, nrev := client.Namespaced(r.Path)
 	tt := strings.Split(nrev, ":")
 	n, rev := nrev, ""
 	if len(tt) == 2 {
@@ -105,9 +115,9 @@ func (h *History) rollbackCmd(evt *tcell.EventKey) *tcell.EventKey {
 	defer h.Start()
 	msg := fmt.Sprintf("RollingBack chart [yellow::b]%s[-::-] to release <[orangered::b]%s[-::-]>?", n, rev)
 	dialog.ShowConfirmAck(h.App().App, h.App().Content.Pages, n, false, "Confirm Rollback", msg, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), h.App().Conn().Config().CallTimeout())
+		ctx, cancel := context.WithTimeout(context.Background(), r.Conn.Config().CallTimeout())
 		defer cancel()
-		if err := h.rollback(ctx, client.FQN(ns, n), rev); err != nil {
+		if err := h.rollback(ctx, &r, client.FQN(ns, n), rev); err != nil {
 			h.App().Flash().Err(err)
 		} else {
 			h.App().Flash().Infof("Rollout restart in progress for char `%s...", n)
@@ -117,9 +127,9 @@ func (h *History) rollbackCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
-func (h *History) rollback(ctx context.Context, path, rev string) error {
+func (h *History) rollback(ctx context.Context, r *rowRef, path, rev string) error {
 	var hm dao.HelmHistory
-	hm.Init(h.App().factory, h.GVR())
+	hm.Init(r.Factory, h.GVR())
 	if err := hm.Rollback(ctx, path, rev); err != nil {
 		return err
 	}

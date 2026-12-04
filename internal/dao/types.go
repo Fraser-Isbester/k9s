@@ -38,8 +38,8 @@ type Factory interface {
 	// WaitForCacheSync synchronize the cache.
 	WaitForCacheSync()
 
-	// DeleteForwarder deletes a pod forwarder.
-	DeleteForwarder(path string)
+	// DeleteForwarder deletes a pod forwarder. A path of another cluster is an error.
+	DeleteForwarder(path string) error
 
 	// Forwarders returns all portforwards.
 	Forwarders() watch.Forwarders

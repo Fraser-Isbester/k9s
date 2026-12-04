@@ -148,7 +148,7 @@ func (*pfFactory) CanForResource(_ string, _ *client.GVR, _ []string) (informers
 }
 func (_ *pfFactory) WaitForCacheSync()            {}
 func (_ *pfFactory) Forwarders() watch.Forwarders { return nil }
-func (_ *pfFactory) DeleteForwarder(string)       {}
+func (_ *pfFactory) DeleteForwarder(string) error { return nil }
 
 // ----------------------------------------------------------------------------
 // Mock Connection

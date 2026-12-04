@@ -24,14 +24,16 @@ const (
 	logLine = "a log line\n"
 )
 
-// serveSub serves the few subresources tests need: scale (get, update) and
-// log (get; see AppendLog).
+// serveSub serves the few subresources tests need: scale (get, update), log
+// (get; see AppendLog) and port-forward (post; see servePortForward).
 func (c *Cluster) serveSub(w http.ResponseWriter, r *http.Request, gvr schema.GroupVersionResource, ns, name, sub string) {
 	switch {
 	case sub == subScale && (r.Method == http.MethodGet || r.Method == http.MethodPut):
 		c.serveScale(w, r, gvr, ns, name)
 	case sub == subLog && r.Method == http.MethodGet:
 		c.serveLog(w, r, gvr, ns, name)
+	case sub == subPortForward && (r.Method == http.MethodPost || r.Method == http.MethodGet):
+		c.servePortForward(w, r)
 	default:
 		status(w, http.StatusNotFound, metav1.StatusReasonNotFound, fmt.Sprintf("subresource %s of %s is not supported", sub, gvr.Resource))
 	}

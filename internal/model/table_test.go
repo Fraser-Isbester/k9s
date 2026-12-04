@@ -139,7 +139,7 @@ func (tableFactory) WaitForCacheSync() {}
 func (tableFactory) Forwarders() watch.Forwarders {
 	return nil
 }
-func (tableFactory) DeleteForwarder(string) {}
+func (tableFactory) DeleteForwarder(string) error { return nil }
 
 func makeTableFactory() tableFactory {
 	return tableFactory{}

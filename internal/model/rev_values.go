@@ -32,23 +32,27 @@ type RevValues struct {
 	options   ViewerToggleOpts
 }
 
-// NewRevValues return a new Helm values resource model.
-func NewRevValues(gvr *client.GVR, path, rev string) *RevValues {
+// NewRevValues return a new Helm values resource model, reading the values
+// through the factory of the cluster the release lives on.
+func NewRevValues(f dao.Factory, gvr *client.GVR, path, rev string) *RevValues {
 	return &RevValues{
 		gvr:       gvr,
 		path:      path,
 		rev:       rev,
 		allValues: false,
-		lines:     getRevValues(path, rev),
+		lines:     getRevValues(f, path, rev),
 	}
 }
 
-func getHelmHistDao() *dao.HelmHistory {
-	return new(dao.HelmHistory)
+func getHelmHistDao(f dao.Factory) *dao.HelmHistory {
+	var h dao.HelmHistory
+	h.Init(f, client.HmhGVR)
+
+	return &h
 }
 
-func getRevValues(path, _ string) []string {
-	vals, err := getHelmHistDao().GetValues(path, true)
+func getRevValues(f dao.Factory, path, _ string) []string {
+	vals, err := getHelmHistDao(f).GetValues(path, true)
 	if err != nil {
 		slog.Error("Failed to get Helm values", slogs.Error, err)
 	}

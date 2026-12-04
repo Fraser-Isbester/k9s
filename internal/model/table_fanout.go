@@ -124,16 +124,17 @@ func (t *Table) ClusterStatuses() []ClusterStatus {
 	return append([]ClusterStatus(nil), t.fan.statuses...)
 }
 
-// isClusterResource returns true if gvr is listed from the Kubernetes API.
-// Resources k9s makes up (contexts, aliases, helm, port forwards...) are
-// tagged as such in the resource metadata and can't be merged across clusters.
+// isClusterResource returns true if gvr is listed from the Kubernetes API, or
+// from what each cluster's session holds. Other resources k9s makes up
+// (contexts, aliases, helm...) are tagged as such in the resource metadata and
+// can't be merged across clusters.
 func isClusterResource(gvr *client.GVR) bool {
 	res, err := dao.MetaFor(nil).MetaFor(gvr)
 	if err != nil {
 		return true
 	}
 
-	return dao.IsK8sMeta(res)
+	return dao.IsK8sMeta(res) || dao.IsFleetWide(gvr)
 }
 
 // clusterPin returns the cluster the context pins the table to, if any.

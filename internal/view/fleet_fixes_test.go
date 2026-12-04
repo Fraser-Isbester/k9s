@@ -30,9 +30,10 @@ import (
 )
 
 // failCluster takes a cluster down until the fleet gives up on it.
-func (r *routeEnv) failCluster(t *testing.T, c *fakecluster.Cluster, name string) {
+func (r *routeEnv) failCluster(t *testing.T, c *fakecluster.Cluster) {
 	t.Helper()
 
+	name := c.Name()
 	c.SetReachable(false)
 	for range int(r.app.Config.K9s.MaxConnRetry) + 2 {
 		r.app.checkFleet(t.Context())
@@ -89,7 +90,7 @@ func TestPluginRefusedWhenRowClusterIsDown(t *testing.T) {
 	e := newRouteEnv(t)
 	b := e.browser(t, client.PodGVR)
 	selectPath(t, b, pathOf(cB, "default/web"))
-	e.failCluster(t, e.b, cB)
+	e.failCluster(t, e.b)
 	// The row is still on screen, as stale as it gets.
 	require.Equal(t, pathOf(cB, "default/web"), b.GetSelectedItem())
 
@@ -124,7 +125,7 @@ func TestHotkeyRefusedWhenRowClusterIsDown(t *testing.T) {
 	e := newRouteEnv(t)
 	b := e.browser(t, client.PodGVR)
 	selectPath(t, b, pathOf(cB, "default/web"))
-	e.failCluster(t, e.b, cB)
+	e.failCluster(t, e.b)
 
 	path := e.app.Config.ContextHotkeysPath()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -552,21 +553,14 @@ func TestDrillDownFromOtherClusterLeavesConfigAlone(t *testing.T) {
 
 func TestPrimaryOnlyViewsNameTheirCluster(t *testing.T) {
 	e := newRouteEnv(t)
-	for name, gvr := range map[string]*client.GVR{"helm": client.HmGVR, "portforwards": client.PfGVR} {
-		t.Run(name, func(t *testing.T) {
-			var v ResourceViewer
-			if gvr == client.HmGVR {
-				v = NewHelmChart(gvr)
-			} else {
-				v = NewPortForward(gvr)
-			}
-			require.NoError(t, v.Init(e.ctx()))
-			b := browserOf(t, v)
-			b.UpdateTitle()
-			assert.Contains(t, b.GetTitle(), "@"+cA)
-			assert.Contains(t, b.GetTitle(), gvr.R())
-		})
-	}
+	t.Run("workload", func(t *testing.T) {
+		v := NewWorkload(client.WkGVR)
+		require.NoError(t, v.Init(e.ctx()))
+		b := browserOf(t, v)
+		b.UpdateTitle()
+		assert.Contains(t, b.GetTitle(), "@"+cA)
+		assert.Contains(t, b.GetTitle(), client.WkGVR.R())
+	})
 
 	t.Run("aliased", func(t *testing.T) {
 		sel := e.app.Config.FleetSelection()
@@ -577,7 +571,7 @@ func TestPrimaryOnlyViewsNameTheirCluster(t *testing.T) {
 			e.app.Config.SetFleetSelection(sel)
 		}()
 
-		v := NewHelmChart(client.HmGVR)
+		v := NewWorkload(client.WkGVR)
 		require.NoError(t, v.Init(e.ctx()))
 		b := browserOf(t, v)
 		b.UpdateTitle()
@@ -592,7 +586,7 @@ func TestPrimaryOnlyViewsNameTheirCluster(t *testing.T) {
 
 	t.Run("single cluster is unchanged", func(t *testing.T) {
 		s := newFleetApp(t, false, "solo")
-		for _, v := range []ResourceViewer{NewHelmChart(client.HmGVR), NewPortForward(client.PfGVR)} {
+		for _, v := range []ResourceViewer{NewWorkload(client.WkGVR), NewHelmChart(client.HmGVR), NewPortForward(client.PfGVR)} {
 			require.NoError(t, v.Init(context.WithValue(context.Background(), internal.KeyApp, s.app)))
 			b := browserOf(t, v)
 			b.UpdateTitle()

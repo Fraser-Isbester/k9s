@@ -173,6 +173,15 @@ func IsK8sMeta(m *metav1.APIResource) bool {
 	})
 }
 
+// fleetWide are the resources k9s makes up that a fleet lists from every
+// cluster: what they show is held by the cluster's own session.
+var fleetWide = []*client.GVR{client.PfGVR, client.HmGVR, client.HmhGVR}
+
+// IsFleetWide checks if a resource k9s makes up is listed across the clusters of a fleet.
+func IsFleetWide(gvr *client.GVR) bool {
+	return slices.Contains(fleetWide, gvr)
+}
+
 // IsK9sMeta checks for non resource meta.
 func IsK9sMeta(m *metav1.APIResource) bool {
 	return slices.Contains(m.Categories, k9sCat)

@@ -346,16 +346,17 @@ const (
 	k9sShellRetryDelay = 2 * time.Second
 )
 
-func launchNodeShell(v model.Igniter, a *App, node string) {
-	if err := nukeK9sShell(a); err != nil {
+// launchNodeShell opens a shell on a node of the cluster r stands for.
+func launchNodeShell(v model.Igniter, a *App, r *rowRef, node string) {
+	if err := nukeShellPod(a, r); err != nil {
 		a.Flash().Errf("Cleaning node shell failed: %s", err)
 		return
 	}
 
-	msg := fmt.Sprintf("Launching node shell on %s...", node)
+	msg := fmt.Sprintf("Launching node shell on %s...", a.displayPath(client.ClusterFQN(r.Cluster, node)))
 	d := a.Styles.Dialog()
 	dialog.ShowPrompt(&d, a.Content.Pages, "Launching", msg, func(ctx context.Context) {
-		err := launchShellPod(ctx, a, node)
+		err := launchShellPod(ctx, a, r, node)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				a.Flash().Errf("Launching node shell failed: %s", err)
@@ -363,23 +364,23 @@ func launchNodeShell(v model.Igniter, a *App, node string) {
 			return
 		}
 
-		go launchPodShell(v, a)
+		go launchPodShell(v, a, r)
 	}, func() {
-		if err := nukeK9sShell(a); err != nil {
+		if err := nukeShellPod(a, r); err != nil {
 			a.Flash().Errf("Cleaning node shell failed: %s", err)
 			return
 		}
 	})
 }
 
-func launchPodShell(v model.Igniter, a *App) {
+func launchPodShell(v model.Igniter, a *App, r *rowRef) {
 	if a.Config.K9s.ShellPod == nil {
 		slog.Error("Shell pod not configured!")
 		return
 	}
 
 	defer func() {
-		if err := nukeK9sShell(a); err != nil {
+		if err := nukeShellPod(a, r); err != nil {
 			a.Flash().Errf("Launching node shell failed: %s", err)
 			return
 		}
@@ -389,19 +390,30 @@ func launchPodShell(v model.Igniter, a *App) {
 	defer v.Start()
 
 	ns := a.Config.K9s.ShellPod.Namespace
-	if err := sshIn(a, client.FQN(ns, k9sShellPodName()), k9sShell); err != nil {
+	if err := sshIn(a, r, client.FQN(ns, k9sShellPodName()), k9sShell); err != nil {
 		a.Flash().Errf("Launching node shell failed: %s", err)
 	}
 }
 
-func sshIn(a *App, fqn, co string) error {
-	cfg := a.Config.K9s.ShellPod
-	platform, err := getPodOS(a.factory, fqn)
+func sshIn(a *App, r *rowRef, fqn, co string) error {
+	platform, err := getPodOS(r.Factory, fqn)
 	if err != nil {
 		slog.Warn("os detect failed", slogs.Error, err)
 	}
 
-	args := buildShellArgs("exec", fqn, co, a.Conn().Config().Flags())
+	opts := sshOptsFor(a.Config.K9s.ShellPod, r, fqn, co, platform)
+	slog.Debug("Running command with args", slogs.Args, opts.args)
+	if err := runK(a, opts); err != nil {
+		return fmt.Errorf("shell exec failed: %w", err)
+	}
+
+	return nil
+}
+
+// sshOptsFor returns what it takes to open a shell in the shell pod of the
+// cluster r stands for.
+func sshOptsFor(cfg *config.ShellPod, r *rowRef, fqn, co, platform string) *shellOpts {
+	args := buildShellArgs("exec", fqn, co, r.Conn.Config().Flags())
 	args = append(args, "--")
 	if len(cfg.Command) > 0 {
 		args = append(args, cfg.Command...)
@@ -412,23 +424,32 @@ func sshIn(a *App, fqn, co string) error {
 		}
 		args = append(args, "sh", "-c", shellCheck)
 	}
-	slog.Debug("Running command with args", slogs.Args, args)
 
 	c := color.New(color.BgGreen).Add(color.FgBlack).Add(color.Bold)
-	err = runK(a, &shellOpts{
-		clear:  true,
-		banner: c.Sprintf(bannerFmt, fqn, co),
-		args:   args},
-	)
-	if err != nil {
-		return fmt.Errorf("shell exec failed: %w", err)
-	}
 
-	return nil
+	return &shellOpts{
+		clear:   true,
+		banner:  c.Sprintf(bannerFmt, fqn, co),
+		args:    args,
+		context: r.Context,
+	}
 }
 
+// nukeK9sShell deletes the shell pod k9s may have left on any cluster it is
+// connected to.
 func nukeK9sShell(a *App) error {
-	ct, err := a.Config.K9s.ActiveContext()
+	var errs error
+	for _, r := range a.sessionRefs() {
+		errs = errors.Join(errs, nukeShellPod(a, &r))
+	}
+
+	return errs
+}
+
+// nukeShellPod deletes the shell pod k9s may have left on the cluster r stands
+// for, if the context it is reached with has node shells.
+func nukeShellPod(a *App, r *rowRef) error {
+	ct, err := a.Config.K9s.ContextFor(r.Context)
 	if err != nil {
 		return err
 	}
@@ -440,7 +461,7 @@ func nukeK9sShell(a *App) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	dial, err := a.Conn().Dial()
+	dial, err := r.Conn.Dial()
 	if err != nil {
 		return err
 	}
@@ -453,13 +474,13 @@ func nukeK9sShell(a *App) error {
 	return err
 }
 
-func launchShellPod(ctx context.Context, a *App, node string) error {
+func launchShellPod(ctx context.Context, a *App, r *rowRef, node string) error {
 	var (
 		spo  = a.Config.K9s.ShellPod
 		spec = k9sShellPod(node, spo)
 	)
 
-	dial, err := a.Conn().Dial()
+	dial, err := r.Conn.Dial()
 	if err != nil {
 		return err
 	}
@@ -470,7 +491,7 @@ func launchShellPod(ctx context.Context, a *App, node string) error {
 	}
 
 	for i := range k9sShellRetryCount {
-		o, err := a.factory.Get(client.PodGVR, client.FQN(spo.Namespace, k9sShellPodName()), true, labels.Everything())
+		o, err := r.Factory.Get(client.PodGVR, client.FQN(spo.Namespace, k9sShellPodName()), true, labels.Everything())
 		if err != nil {
 			select {
 			case <-ctx.Done():

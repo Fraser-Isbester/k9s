@@ -21,7 +21,7 @@ k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @
 - The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
 - A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
 - A row whose cluster can't be resolved is never acted on through another cluster: the action is refused.
-- Read-only is per context. Port-forwards, node shell, benchmarks, image scans and the Helm, Pulse and XRay views work on the primary cluster and say so.
+- Read-only is per context. Port-forwards, node shell, benchmarks, image scans, sanitize, ServiceAccount policies and Helm work on the cluster of the row they are run on. `:pf` and `:helm` list every cluster of the fleet; a forward holds its local port for the whole host, so the same port can't be forwarded from two clusters (the message names the holder). A node shell needs the `nodeShell` feature gate of the row's own context. Pulse and XRay show the primary cluster and say so.
 - With Istio, `@istio` finds the clusters of the mesh, `:mesh` shows what each is to it and `:drift` what differs between them: see [Istio multi-cluster](#istio-multi-cluster).
 
 Install from this repository's [releases](https://github.com/Fraser-Isbester/k9s/releases), or run the image:

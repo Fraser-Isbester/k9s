@@ -10,14 +10,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Tables k9s makes up are never merged across clusters.
+// Tables k9s makes up are not merged across clusters, but for the few each
+// cluster's session holds.
 func TestFleetFansOutClusterResourcesOnly(t *testing.T) {
 	e := newFanEnv(t, "east", "west")
 	ctx := e.ctx()
 
 	for _, gvr := range []*client.GVR{
 		client.PodGVR, client.NodeGVR, client.NsGVR, client.DpGVR, client.CrdGVR,
-		client.CrGVR, client.EvGVR, widgetGVR,
+		client.CrGVR, client.EvGVR, widgetGVR, client.PfGVR, client.HmGVR, client.HmhGVR,
 	} {
 		t.Run("merged "+gvr.String(), func(t *testing.T) {
 			assert.True(t, e.table(gvr).FansOut(ctx))
@@ -25,9 +26,9 @@ func TestFleetFansOutClusterResourcesOnly(t *testing.T) {
 	}
 
 	for _, gvr := range []*client.GVR{
-		client.WkGVR, client.RefGVR, client.DirGVR, client.PuGVR, client.HmGVR,
-		client.HmhGVR, client.CoGVR, client.ScnGVR, client.CtGVR, client.SdGVR,
-		client.RbacGVR, client.PolGVR, client.UsrGVR, client.GrpGVR, client.PfGVR,
+		client.WkGVR, client.RefGVR, client.DirGVR, client.PuGVR,
+		client.CoGVR, client.ScnGVR, client.CtGVR, client.SdGVR,
+		client.RbacGVR, client.PolGVR, client.UsrGVR, client.GrpGVR,
 		client.BeGVR, client.AliGVR, client.XGVR,
 	} {
 		t.Run("not merged "+gvr.String(), func(t *testing.T) {

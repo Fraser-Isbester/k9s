@@ -92,7 +92,7 @@ func ShowPortForwards(v ResourceViewer, path string, ports port.ContainerPortSpe
 	}
 
 	modal := tview.NewModalForm("<PortForward>", f)
-	msg := path
+	msg := v.App().displayPath(path)
 	if len(ports) >= 1 {
 		msg += "\n\nExposed Ports:\n" + ports.Dump()
 	}

@@ -25,8 +25,9 @@ type Benchmark struct {
 	ResourceViewer
 }
 
-// NewBenchmark returns a new viewer. Benchmarks run against the primary
-// cluster only: their results are files on disk, not rows of a cluster.
+// NewBenchmark returns a new viewer. Benchmark results are files on disk, kept
+// per context: the view shows those of the primary, or of the cluster it is
+// pinned to.
 func NewBenchmark(gvr *client.GVR) ResourceViewer {
 	b := Benchmark{
 		ResourceViewer: NewBrowser(gvr),
@@ -45,7 +46,12 @@ func (b *Benchmark) benchContext(ctx context.Context) context.Context {
 }
 
 func (b *Benchmark) viewBench(app *App, _ ui.Tabular, _ *client.GVR, path string) {
-	mdata, err := readBenchFile(app.Config, b.benchFile())
+	bs, err := app.benchFor(client.ClusterFQN(b.GetTable().Pin(), "_"))
+	if err != nil {
+		app.Flash().Err(err)
+		return
+	}
+	mdata, err := readBenchFile(bs.Dir, b.benchFile())
 	if err != nil {
 		app.Flash().Errf("Unable to load bench file %s", err)
 		return
@@ -78,15 +84,19 @@ func benchDir(cfg *config.Config) string {
 		return render.MissingValue
 	}
 
+	return benchDirFor(ct.ClusterName, cfg.K9s.ActiveContextName())
+}
+
+func benchDirFor(cluster, ctxName string) string {
 	return filepath.Join(
 		config.AppBenchmarksDir,
-		data.SanitizeFileName(ct.ClusterName),
-		data.SanitizeFileName(cfg.K9s.ActiveContextName()),
+		data.SanitizeFileName(cluster),
+		data.SanitizeFileName(ctxName),
 	)
 }
 
-func readBenchFile(cfg *config.Config, n string) (string, error) {
-	bb, err := os.ReadFile(filepath.Join(benchDir(cfg), n))
+func readBenchFile(dir, n string) (string, error) {
+	bb, err := os.ReadFile(filepath.Join(dir, n))
 	if err != nil {
 		return "", err
 	}

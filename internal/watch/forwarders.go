@@ -82,6 +82,27 @@ func (ff Forwarders) IsContainerForwarded(fqn, co string) bool {
 	return false
 }
 
+// Holding returns the forward that listens on a local port at an address that
+// clashes with the one given: the same one, or a wildcard on either side.
+func (ff Forwarders) Holding(localPort, address string) (Forwarder, bool) {
+	for _, f := range ff {
+		lp, _, _ := strings.Cut(f.Port(), ":")
+		if lp == localPort && addressesClash(f.Address(), address) {
+			return f, true
+		}
+	}
+
+	return nil, false
+}
+
+func addressesClash(a, b string) bool {
+	return a == b || isWildcard(a) || isWildcard(b)
+}
+
+func isWildcard(a string) bool {
+	return a == "" || a == "0.0.0.0" || a == "::"
+}
+
 // DeleteAll stops and delete all port-forwards.
 func (ff Forwarders) DeleteAll() {
 	for k, f := range ff {

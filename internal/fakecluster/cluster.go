@@ -68,6 +68,8 @@ type Cluster struct {
 	log       []event
 	logs      map[string]*podLog
 	logDrop   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
 	watchers  map[*watcher]struct{}
 }
 
@@ -98,6 +100,7 @@ func New(t testing.TB, opts Options) *Cluster {
 		watchers:  make(map[*watcher]struct{}),
 		logs:      make(map[string]*podLog),
 		logDrop:   make(chan struct{}),
+		closed:    make(chan struct{}),
 	}
 	c.addDefaults()
 	c.srv = httptest.NewServer(http.HandlerFunc(c.serve))
@@ -114,6 +117,7 @@ func (c *Cluster) URL() string { return c.srv.URL }
 
 // Close stops the server. It is called automatically at the end of the test.
 func (c *Cluster) Close() {
+	c.closeOnce.Do(func() { close(c.closed) })
 	c.dropWatchers()
 	c.srv.CloseClientConnections()
 	c.srv.Close()

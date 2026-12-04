@@ -775,7 +775,9 @@ func (x *Xray) resourceDelete(gvr *client.GVR, spec *xray.NodeSpec, msg string) 
 			x.app.Flash().Errf("Delete failed with `%s", err)
 		} else {
 			x.app.Flash().Infof("%s `%s deleted successfully", x.GVR(), spec.Path())
-			x.app.factory.DeleteForwarder(spec.Path())
+			if err := x.app.factory.DeleteForwarder(spec.Path()); err != nil {
+				x.app.Flash().Err(err)
+			}
 		}
 		x.Refresh()
 	}, func() {})
