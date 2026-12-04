@@ -44,6 +44,7 @@ type Browser struct {
 	cancelFn      context.CancelFunc
 	mx            sync.RWMutex
 	updating      bool
+	frames        latest[tableFrame]
 	actionsLoaded atomic.Bool
 	firstView     atomic.Int32
 	// quiet holds back the next "Viewing" flash, so a message that must stay visible is not covered.
@@ -435,19 +436,7 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 		return
 	}
 
-	cdata := b.Update(mdata, b.hasMetrics())
-	b.app.QueueUpdateDraw(func() {
-		if b.getUpdating() {
-			return
-		}
-		b.setUpdating(true)
-		defer b.setUpdating(false)
-		if b.GetColumnCount() == 0 {
-			b.app.Flash().Warnf("No resources found for %s in %q namespace", b.GVR(), client.PrintNamespace(b.GetNamespace()))
-		}
-		b.refreshActions()
-		b.UpdateUI(cdata, mdata)
-	})
+	b.frames.publish(&tableFrame{cdata: b.Update(mdata, b.hasMetrics()), mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
 }
 
 // TableDataChanged notifies view new data is available.
@@ -461,24 +450,30 @@ func (b *Browser) TableDataChanged(mdata *model1.TableData) {
 		return
 	}
 
-	cdata := b.Update(mdata, b.hasMetrics())
-	b.app.QueueUpdateDraw(func() {
-		if b.getUpdating() {
-			return
+	b.frames.publish(&tableFrame{cdata: b.Update(mdata, b.hasMetrics()), mdata: mdata}, b.app.QueueUpdateDraw, b.showFrame)
+}
+
+// showFrame paints a frame. It runs on the UI goroutine.
+func (b *Browser) showFrame(f *tableFrame) {
+	if b.getUpdating() {
+		return
+	}
+	b.setUpdating(true)
+	defer b.setUpdating(false)
+
+	if f.noData {
+		if b.GetColumnCount() == 0 {
+			b.app.Flash().Warnf("No resources found for %s in %q namespace", b.GVR(), client.PrintNamespace(b.GetNamespace()))
 		}
-		b.setUpdating(true)
-		defer b.setUpdating(false)
-		quiet := b.quiet.Swap(false)
-		if b.GetColumnCount() == 0 && !quiet {
-			if client.IsClusterScoped(b.GetNamespace()) {
-				b.app.Flash().Infof("Viewing %s...", b.GVR())
-			} else {
-				b.app.Flash().Infof("Viewing %s in namespace %s", b.GVR(), client.PrintNamespace(b.GetNamespace()))
-			}
+	} else if quiet := b.quiet.Swap(false); b.GetColumnCount() == 0 && !quiet {
+		if client.IsClusterScoped(b.GetNamespace()) {
+			b.app.Flash().Infof("Viewing %s...", b.GVR())
+		} else {
+			b.app.Flash().Infof("Viewing %s in namespace %s", b.GVR(), client.PrintNamespace(b.GetNamespace()))
 		}
-		b.refreshActions()
-		b.UpdateUI(cdata, mdata)
-	})
+	}
+	b.refreshActions()
+	b.UpdateUI(f.cdata, f.mdata)
 }
 
 // TableLoadFailed notifies view something went south.

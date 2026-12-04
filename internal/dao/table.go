@@ -6,6 +6,8 @@ package dao
 import (
 	"context"
 	"fmt"
+	goruntime "runtime"
+	"sync"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
@@ -108,38 +110,68 @@ func decodeTable(ctx context.Context, table *metav1.Table, namespaced bool) (run
 	if namespaced {
 		table.ColumnDefinitions = append([]metav1.TableColumnDefinition{{Name: "Namespace", Type: "string"}}, table.ColumnDefinitions...)
 	}
-	pool := internal.NewWorkerPool(ctx, internal.DefaultPoolSize)
-	for i := range table.Rows {
-		pool.Add(func(_ context.Context) error {
-			row := &table.Rows[i]
-			if row.Object.Raw == nil || row.Object.Object != nil {
-				return nil
-			}
-			converted, err := runtime.Decode(unstructured.UnstructuredJSONScheme, row.Object.Raw)
-			if err != nil {
-				return err
-			}
-			row.Object.Object = converted
-			var m metav1.Object
-			if obj := row.Object.Object; obj != nil {
-				m, _ = meta.Accessor(obj)
-			}
-			var ns string
-			if m != nil {
-				ns = m.GetNamespace()
-			}
-			if namespaced {
-				row.Cells = append([]any{ns}, row.Cells...)
-			}
-			return nil
-		})
-	}
-	errs := pool.Drain()
-	if len(errs) > 0 {
-		return nil, fmt.Errorf("failed to decode table rows: %w", errs[0])
+	if err := decodeRows(ctx, table.Rows, namespaced); err != nil {
+		return nil, fmt.Errorf("failed to decode table rows: %w", err)
 	}
 
 	return table, nil
+}
+
+// decodeRows decodes the objects of the rows, in as many chunks as there are
+// CPUs. It returns the first failure, once every chunk is done.
+func decodeRows(ctx context.Context, rows []metav1.TableRow, namespaced bool) error {
+	workers := min(goruntime.NumCPU(), len(rows))
+	if workers < 1 {
+		return nil
+	}
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+		size     = (len(rows) + workers - 1) / workers
+	)
+	for lo := 0; lo < len(rows); lo += size {
+		chunk := rows[lo:min(lo+size, len(rows))]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range chunk {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := decodeRow(&chunk[i], namespaced); err != nil {
+					errOnce.Do(func() { firstErr = err })
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+
+	return ctx.Err()
+}
+
+func decodeRow(row *metav1.TableRow, namespaced bool) error {
+	if row.Object.Raw == nil || row.Object.Object != nil {
+		return nil
+	}
+	converted, err := runtime.Decode(unstructured.UnstructuredJSONScheme, row.Object.Raw)
+	if err != nil {
+		return err
+	}
+	row.Object.Object = converted
+	if namespaced {
+		var ns string
+		if m, _ := meta.Accessor(converted); m != nil {
+			ns = m.GetNamespace()
+		}
+		row.Cells = append([]any{ns}, row.Cells...)
+	}
+
+	return nil
 }
 
 func (t *Table) getClient(f serializer.CodecFactory) (*rest.RESTClient, error) {
@@ -162,16 +194,35 @@ func (t *Table) getClient(f serializer.CodecFactory) (*rest.RESTClient, error) {
 	return crRestClient, nil
 }
 
-// codec builds a scheme per call: schemes are not safe for concurrent writes,
-// and tables of several clusters may be listed at once.
+// codecs holds the codec of each group version. A scheme is only written to
+// while it is built, then it is shared: tables of several clusters may be
+// listed at once.
+var codecs sync.Map
+
+type codecEntry struct {
+	factory serializer.CodecFactory
+	params  runtime.ParameterCodec
+}
+
+// codec returns the codec of the resource group version, building it once.
 func (t *Table) codec() (serializer.CodecFactory, runtime.ParameterCodec) {
+	gv := t.gvr.GV()
+	if c, ok := codecs.Load(gv); ok {
+		e := c.(*codecEntry)
+		return e.factory, e.params
+	}
 	genScheme := runtime.NewScheme()
 	var tt metav1.Table
 	opts := metav1.TableOptions{IncludeObject: metav1.IncludeObject}
-	gv := t.gvr.GV()
 	metav1.AddToGroupVersion(genScheme, gv)
 	genScheme.AddKnownTypes(gv, &tt, &opts)
 	genScheme.AddKnownTypes(metav1.SchemeGroupVersion, &tt, &opts)
 
-	return serializer.NewCodecFactory(genScheme), runtime.NewParameterCodec(genScheme)
+	c, _ := codecs.LoadOrStore(gv, &codecEntry{
+		factory: serializer.NewCodecFactory(genScheme),
+		params:  runtime.NewParameterCodec(genScheme),
+	})
+	e := c.(*codecEntry)
+
+	return e.factory, e.params
 }

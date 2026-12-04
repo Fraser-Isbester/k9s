@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/config"
@@ -113,22 +114,17 @@ func (cc ColumnSpecs) Header(rh model1.Header) model1.Header {
 func (cc ColumnSpecs) realize(o runtime.Object, rh model1.Header, row *model1.Row) (RenderedCols, error) {
 	parsers := make([]*jsonpath.JSONPath, len(cc))
 	for ix := range cc {
-		if cc[ix].Spec == "" {
-			parsers[ix] = nil
-			continue
-		}
-		parsers[ix] = jsonpath.New(
-			fmt.Sprintf("column%d", ix),
-		).AllowMissingKeys(true)
-		if err := parsers[ix].Parse(cc[ix].Spec); err != nil && !isJQSpec(cc[ix].Spec) {
-			slog.Warn("Unable to parse custom column",
-				slogs.Name, cc[ix].Header.Name,
-				slogs.Error, err,
-			)
+		if cc[ix].Spec != "" {
+			parsers[ix] = acquireParser(ix, &cc[ix])
 		}
 	}
 
 	vv, err := hydrate(o, cc, parsers, rh, row)
+	if err == nil {
+		for ix := range cc {
+			releaseParser(ix, cc[ix].Spec, parsers[ix])
+		}
+	}
 	for _, hc := range rh {
 		if vv.HasHeader(hc.Name) {
 			continue
@@ -141,6 +137,48 @@ func (cc ColumnSpecs) realize(o runtime.Object, rh model1.Header, row *model1.Ro
 	}
 
 	return vv, err
+}
+
+// parserPools holds jsonpath parsers by column position and spec. Evaluating
+// keeps state in a parser, so one serves one row at a time, but parsing a spec
+// once for many rows is what keeps big tables cheap.
+var parserPools sync.Map
+
+type parserKey struct {
+	ix   int
+	spec string
+}
+
+func acquireParser(ix int, c *ColumnSpec) *jsonpath.JSONPath {
+	k := parserKey{ix: ix, spec: c.Spec}
+	if p, ok := parserPools.Load(k); ok {
+		if jp, ok := p.(*sync.Pool).Get().(*jsonpath.JSONPath); ok {
+			return jp
+		}
+	}
+
+	jp := jsonpath.New(fmt.Sprintf("column%d", ix)).AllowMissingKeys(true)
+	if err := jp.Parse(c.Spec); err != nil && !isJQSpec(c.Spec) {
+		slog.Warn("Unable to parse custom column",
+			slogs.Name, c.Header.Name,
+			slogs.Error, err,
+		)
+	}
+
+	return jp
+}
+
+// releaseParser hands a parser back once the row it served is done.
+func releaseParser(ix int, spec string, jp *jsonpath.JSONPath) {
+	if jp == nil {
+		return
+	}
+	k := parserKey{ix: ix, spec: spec}
+	p, ok := parserPools.Load(k)
+	if !ok {
+		p, _ = parserPools.LoadOrStore(k, new(sync.Pool))
+	}
+	p.(*sync.Pool).Put(jp)
 }
 
 func hydrate(o runtime.Object, cc ColumnSpecs, parsers []*jsonpath.JSONPath, rh model1.Header, row *model1.Row) (RenderedCols, error) {

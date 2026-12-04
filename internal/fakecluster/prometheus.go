@@ -61,8 +61,6 @@ func PromError(errType, msg string) string {
 	return string(raw)
 }
 
-const keyStatus = "status"
-
 var mxGV = schema.GroupVersion{Group: "metrics.k8s.io", Version: "v1beta1"}
 
 // EnableMetricsServer serves metrics.k8s.io/v1beta1 pods and nodes, as a
