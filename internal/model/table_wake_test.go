@@ -26,14 +26,17 @@ import (
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 )
 
-// countingFactory counts the listings of a factory.
+// countingFactory counts the listings of pods of a factory: what a pass lists
+// besides, to tell the nodes with GPUs for one, is not a refresh of its own.
 type countingFactory struct {
 	*watch.Factory
 	lists atomic.Int64
 }
 
 func (f *countingFactory) List(gvr *client.GVR, ns string, wait bool, sel labels.Selector) ([]kruntime.Object, error) {
-	f.lists.Add(1)
+	if gvr == client.PodGVR {
+		f.lists.Add(1)
+	}
 
 	return f.Factory.List(gvr, ns, wait, sel)
 }

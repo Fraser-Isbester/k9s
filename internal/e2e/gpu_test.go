@@ -87,10 +87,10 @@ func TestGPUView(t *testing.T) {
 		t.Run(sz.name, func(t *testing.T) {
 			h := startGPUFleet(t, sz.cols, sz.rows)
 			h.Type(":gpu\n")
-			s := h.WaitFor("train-alpha")
+			h.WaitFor("train-alpha")
 			h.WaitFor("infer-bravo")
 			h.WaitFor("job-charlie")
-			s = h.WaitFor("no GPU metrics: charlie")
+			s := h.WaitFor("no GPU metrics: charlie")
 			assert.Contains(t, s, "alloc 6/8", "the GPUs the pods ask for, out of those the nodes have")
 			h.Golden(sz.name)
 		})
