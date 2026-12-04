@@ -19,6 +19,7 @@ import (
 	"github.com/derailed/k9s/internal/watch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -29,7 +30,14 @@ const (
 
 // gpuFactory dials a cluster. A Prometheus that holds what the exporter says is
 // behind it if there is one.
-func gpuFactory(t *testing.T, c *fakecluster.Cluster, answer func(string) (int, string)) *watch.Factory {
+func gpuFactory(t testing.TB, c *fakecluster.Cluster, answer func(string) (int, string)) *watch.Factory {
+	t.Helper()
+
+	return gpuFactoryTTL(t, c, answer, 0)
+}
+
+// gpuFactoryTTL is gpuFactory with a source whose answers are fresh for a ttl.
+func gpuFactoryTTL(t testing.TB, c *fakecluster.Cluster, answer func(string) (int, string), ttl time.Duration) *watch.Factory {
 	t.Helper()
 
 	cfg := fakecluster.Config(t, fakecluster.Kubeconfig(t, c), c.Name())
@@ -40,6 +48,9 @@ func gpuFactory(t *testing.T, c *fakecluster.Cluster, answer func(string) (int, 
 			Kind:     client.PrometheusKind,
 			Service:  &client.ServiceRef{Namespace: gpuPromNS, Name: "prometheus-operated", Port: "9090", Scheme: "http"},
 			Matchers: `cluster="` + c.Name() + `"`,
+			TTL:      ttl,
+			// A failing source is not served from what it last said.
+			StaleAfter: ttl,
 		})
 	}
 	conn, err := client.NewConnection(cfg, slog.Default())
@@ -187,4 +198,88 @@ func TestNoGPUsCostNothing(t *testing.T) {
 	n := listNodes(t, f)["n1"]
 	assert.False(t, n.GPUCols)
 	assert.Zero(t, asked.Load(), "the source was not asked for GPUs")
+}
+
+// What the GPUs are made of is kept for as long as the nodes and the source
+// stay as they are, and not longer.
+func TestGPUFollowsNodesAndSource(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "follow"})
+	c.Add(fakecluster.GPUNode("g1", 2), fakecluster.GPUPod("ml", "train", "g1", 1, time.Now().Add(-time.Hour)))
+	var (
+		util atomic.Int64
+		down atomic.Bool
+	)
+	util.Store(10)
+	exp := &fakecluster.GPUExporter{Readings: func() []fakecluster.GPUReading {
+		return []fakecluster.GPUReading{{Node: "g1", UUID: "u0", Index: "0", Util: float64(util.Load()), MemUsedMiB: 1, MemFreeMiB: 1, Namespace: "ml", Pod: "train"}}
+	}}
+	f := gpuFactoryTTL(t, c, func(q string) (int, string) {
+		if down.Load() {
+			return 500, ""
+		}
+
+		return exp.Answer(q)
+	}, 200*time.Millisecond)
+
+	utilOf := func() (float64, bool) {
+		g := listPods(t, f)["train"].GPU
+		if g == nil {
+			return 0, false
+		}
+
+		return g.Util()
+	}
+	require.Eventually(t, func() bool { u, ok := utilOf(); return ok && u == 10 }, 5*time.Second, 20*time.Millisecond)
+
+	util.Store(80)
+	u, _ := utilOf()
+	assert.InDelta(t, 10, u, 0.001, "an answer is kept for its TTL")
+	require.Eventually(t, func() bool { u, ok := utilOf(); return ok && u == 80 }, 5*time.Second, 20*time.Millisecond)
+
+	down.Store(true)
+	require.Eventually(t, func() bool { _, ok := utilOf(); return !ok }, 5*time.Second, 20*time.Millisecond, "a source that does not answer leaves the figures unknown")
+	n := listNodes(t, f)["g1"]
+	require.NotNil(t, n.GPU)
+	assert.Equal(t, 2, n.GPU.Total, "the total comes from the node")
+	_, ok := n.GPU.Util()
+	assert.False(t, ok)
+
+	down.Store(false)
+	require.Eventually(t, func() bool { u, ok := utilOf(); return ok && u == 80 }, 5*time.Second, 20*time.Millisecond)
+
+	c.Add(fakecluster.GPUNode("g2", 4))
+	require.Eventually(t, func() bool { g, ok := listNodes(t, f)["g2"]; return ok && g.GPU != nil }, 5*time.Second, 20*time.Millisecond, "a node that comes is seen")
+}
+
+// waitRecorder notes whether the nodes were listed with a wait for the cache.
+type waitRecorder struct {
+	*watch.Factory
+	waited atomic.Bool
+}
+
+func (f *waitRecorder) List(gvr *client.GVR, ns string, wait bool, sel labels.Selector) ([]runtime.Object, error) {
+	if gvr == client.NodeGVR && wait {
+		f.waited.Store(true)
+	}
+
+	return f.Factory.List(gvr, ns, wait, sel)
+}
+
+// Looking for GPUs on the way of every listing never holds it up.
+func TestGPULookupDoesNotWait(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "nowait"})
+	c.Add(fakecluster.NewObject("v1", "Node", "", "n1"), fakecluster.Pod("default", "p"))
+	f := &waitRecorder{Factory: gpuFactory(t, c, nil)}
+
+	var p dao.Pod
+	p.Init(f, client.PodGVR)
+	for range 20 {
+		_, err := p.List(context.Background(), client.NamespaceAll)
+		require.NoError(t, err)
+	}
+	var n dao.Node
+	n.Init(f, client.NodeGVR)
+	_, err := n.List(context.Background(), "")
+	require.NoError(t, err)
+	assert.False(t, f.waited.Load())
 }

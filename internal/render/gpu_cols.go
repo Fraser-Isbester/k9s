@@ -5,6 +5,7 @@ package render
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/derailed/k9s/internal/client"
@@ -18,7 +19,7 @@ var (
 	_ model1.Preparer = (*Node)(nil)
 
 	gpuPodHeader  = withGPUCols(defaultPodHeader, colGPU, "GPU%", "GMEM")
-	gpuNodeHeader = withGPUCols(defaultNOHeader, colGPU, "GPU%", "GMEM%")
+	gpuNodeHeader = wideOnly(withGPUCols(defaultNOHeader, colGPU, "GPU%", "GMEM%"), "GPU/A", "GPU/C", "SH-GPU/A", "SH-GPU/C")
 )
 
 // gpuListed is an object of a cluster that has GPUs.
@@ -62,6 +63,20 @@ func withGPUCols(h model1.Header, count, util, mem string) model1.Header {
 	)
 
 	return append(out, h[len(h)-1])
+}
+
+// wideOnly returns a header whose named columns are shown only wide. The
+// columns the GPU columns stand in for are such: the nodes' own GPU counts are
+// those of the resource lists, which the GPU columns tell better.
+func wideOnly(h model1.Header, names ...string) model1.Header {
+	out := slices.Clone(h)
+	for i := range out {
+		if slices.Contains(names, out[i].Name) {
+			out[i].Wide = true
+		}
+	}
+
+	return out
 }
 
 // podGPUCells are the cells a pod has in the GPU columns: the GPUs it asks

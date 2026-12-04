@@ -50,6 +50,10 @@ type MetricsServer struct {
 	mapMx    sync.Mutex
 	podMaps  map[string]podsMapEntry
 	nodesMap nodesMapEntry
+
+	// gpuMx guards gpuLast.
+	gpuMx   sync.Mutex
+	gpuLast *gpuMemo
 }
 
 // podsMapEntry is the map built from a cached pods metrics list. It is good for
