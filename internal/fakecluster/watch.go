@@ -103,7 +103,7 @@ func (c *Cluster) serveWatch(w http.ResponseWriter, r *http.Request, gvr schema.
 		sendInit = q.Get("sendInitialEvents") == strTrue
 	)
 	c.mx.Lock()
-	if rv := q.Get("resourceVersion"); sendInit || rv == "" || rv == "0" {
+	if rv := q.Get(keyRV); sendInit || rv == "" || rv == "0" {
 		for _, o := range c.listLocked(gvr, ns) {
 			initial = append(initial, event{typ: kwatch.Added, gvr: gvr, obj: o})
 		}
@@ -121,8 +121,8 @@ func (c *Cluster) serveWatch(w http.ResponseWriter, r *http.Request, gvr schema.
 			keyAPIVersion: gvr.GroupVersion().String(),
 			keyKind:       c.kindLocked(gvr),
 			keyMetadata: map[string]any{
-				"resourceVersion": strconv.FormatInt(c.rv, 10),
-				"annotations":     map[string]any{"k8s.io/initial-events-end": "true"},
+				keyRV:         strconv.FormatInt(c.rv, 10),
+				"annotations": map[string]any{"k8s.io/initial-events-end": "true"},
 			},
 		}}}
 	}
@@ -148,11 +148,16 @@ func (c *Cluster) serveWatch(w http.ResponseWriter, r *http.Request, gvr schema.
 		fl.Flush()
 	}
 	enc := json.NewEncoder(w)
+	metaOnly := wantsMetadata(r)
 	send := func(ev event) bool {
 		if ev.typ != kwatch.Bookmark && !wt.matches(ev.obj) {
 			return true
 		}
-		if err := enc.Encode(map[string]any{keyType: ev.typ, "object": ev.obj.Object}); err != nil {
+		obj := ev.obj.Object
+		if metaOnly {
+			obj = partialMetadata(obj)
+		}
+		if err := enc.Encode(map[string]any{keyType: ev.typ, "object": obj}); err != nil {
 			return false
 		}
 		if fl != nil {

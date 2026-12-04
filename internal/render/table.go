@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/duration"
 	"k8s.io/apimachinery/pkg/util/sets"
 )
 
@@ -148,6 +150,11 @@ func (t *Table) defaultRow(row *metav1.TableRow, ns string, r *model1.Row) error
 			continue
 		}
 		r.Fields = append(r.Fields, fmt.Sprintf("%v", c))
+	}
+	if ageIdx > 0 && !creationTs.IsZero() {
+		// Told here rather than taken from the server: a listing that is kept
+		// while nothing changes would show the age it had when it was made.
+		age = duration.HumanDuration(time.Since(creationTs.Time))
 	}
 	if d, ok := age.(string); ok {
 		r.Fields = append(r.Fields, d)

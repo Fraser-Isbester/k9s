@@ -41,9 +41,15 @@ func TestWatchedGVRs(t *testing.T) {
 			ctx:  counting,
 			want: []dao.WatchedGVR{{GVR: client.DpGVR}, {GVR: client.PodGVR, AllNamespaces: true}},
 		},
-		"rbac":    {acc: new(dao.Rbac), ctx: context.Background()},
-		"policy":  {acc: new(dao.Policy), ctx: context.Background()},
-		"subject": {acc: new(dao.Subject), ctx: context.Background()},
+		"table": {
+			acc:  new(dao.Table),
+			ctx:  context.Background(),
+			want: []dao.WatchedGVR{{GVR: client.DpGVR, Metadata: true}},
+		},
+		"workload": {acc: new(dao.Workload), ctx: context.Background()},
+		"rbac":     {acc: new(dao.Rbac), ctx: context.Background()},
+		"policy":   {acc: new(dao.Policy), ctx: context.Background()},
+		"subject":  {acc: new(dao.Subject), ctx: context.Background()},
 	}
 
 	for k, u := range uu {
@@ -64,7 +70,6 @@ func TestWatchedGVRsUninitialized(t *testing.T) {
 
 func TestPollingAccessorsAreNotWatched(t *testing.T) {
 	for k, acc := range map[string]dao.Accessor{
-		"table":   new(dao.Table),
 		"generic": new(dao.Generic),
 		"alias":   new(dao.Alias),
 	} {

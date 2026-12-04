@@ -50,6 +50,9 @@ type TableDeltaListener interface {
 // watches, see watch.Factory.
 type subscriber interface {
 	Subscribe(gvr *client.GVR, ns string, fn func(key string)) (cancel func(), err error)
+	// SubscribeMeta is told of the changes of the objects from a watch of their
+	// metadata, once it synced, and with an empty key when it did.
+	SubscribeMeta(gvr *client.GVR, ns string, fn func(key string)) (cancel func(), synced func() bool, err error)
 	// Generation changes when the factory drops its informers, and the
 	// subscriptions with them.
 	Generation() uint64
@@ -62,6 +65,8 @@ type subKey struct {
 	gvr string
 	ns  string
 	gen uint64
+	// meta is set for a watch of the metadata of the objects.
+	meta bool
 }
 
 // pendingChange accumulates what changed in the table since it was last
@@ -193,6 +198,8 @@ type changeWatch struct {
 	// want tells what to watch, and kick is called when it changes.
 	want func(context.Context) map[subKey]*client.GVR
 	kick func()
+	// gate counts the changes the watches of metadata tell of.
+	gate *changeGate
 }
 
 // update subscribes to the informers the listing of the table reads from, on
@@ -210,7 +217,24 @@ func (w *changeWatch) update(ctx context.Context) {
 		if _, ok := w.subs[k]; ok {
 			continue
 		}
-		cancel, err := k.f.Subscribe(gvr, k.ns, func(string) { w.kick() })
+		var (
+			cancel func()
+			err    error
+		)
+		if k.meta {
+			var synced func() bool
+			cancel, synced, err = k.f.SubscribeMeta(gvr, k.ns, func(key string) {
+				if key != "" {
+					w.gate.events.Add(1)
+				}
+				w.kick()
+			})
+			if err == nil {
+				w.gate.add(k, synced)
+			}
+		} else {
+			cancel, err = k.f.Subscribe(gvr, k.ns, func(string) { w.kick() })
+		}
 		if err != nil {
 			// Not retried until what is watched changes: the timer covers it.
 			slog.Debug("Unable to watch resource", slogs.GVR, gvr, slogs.Namespace, k.ns, slogs.Error, err)
@@ -232,6 +256,9 @@ func (w *changeWatch) drop(k subKey, cancel func()) {
 		cancel()
 	}
 	delete(w.subs, k)
+	if k.meta {
+		w.gate.remove(k)
+	}
 	w.t.nsubs.Add(-1)
 }
 
@@ -293,6 +320,6 @@ func (t *Table) wantFrom(ctx context.Context, f dao.Factory, want map[subKey]*cl
 		if g.AllNamespaces {
 			n = client.BlankNamespace
 		}
-		want[subKey{f: sub, gvr: g.GVR.String(), ns: n, gen: gen}] = g.GVR
+		want[subKey{f: sub, gvr: g.GVR.String(), ns: n, gen: gen, meta: g.Metadata}] = g.GVR
 	}
 }
