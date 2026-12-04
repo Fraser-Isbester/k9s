@@ -1,12 +1,15 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/health"
 )
 
@@ -28,6 +31,11 @@ type Pulse struct {
 	namespace string
 	listeners []PulseListener
 	health    *PulseHealth
+
+	// fleet is set while the pulse is of a fleet or of one of its members.
+	fleet        *pulseFleet
+	fleetTimeout time.Duration
+	load         LoadFn
 }
 
 // NewPulse returns a new pulse.
@@ -39,11 +47,25 @@ func NewPulse(gvr *client.GVR) *Pulse {
 
 type HealthChan chan HealthPoint
 
-// Watch monitors pulses.
-func (p *Pulse) Watch(ctx context.Context) (HealthChan, dao.MetricsChan, error) {
+// SetFleetTimings sets how long a cluster of a fleet may take to answer a
+// pulse, 0 for the default, and how its load is read, nil for the default.
+func (p *Pulse) SetFleetTimings(timeout time.Duration, load LoadFn) {
+	p.fleetTimeout, p.load = timeout, load
+}
+
+// Watch monitors pulses. With a fleet in the context, and more than a cluster
+// in it, the pulse is the sum of what its clusters report, or of one of them
+// if the context pins the pulse to it. The clusters channel then tells which
+// clusters are in the sums; it is nil otherwise.
+func (p *Pulse) Watch(ctx context.Context) (HealthChan, dao.MetricsChan, ClustersChan, error) {
+	// A pulse pinned to a cluster never reads another one in its place.
+	if fl, ok := ctx.Value(internal.KeyFleet).(*fleet.Fleet); ok && fl != nil && (len(fl.Sessions()) > 1 || clusterPin(ctx) != "") {
+		return p.watchFleet(ctx, fl)
+	}
+
 	f, ok := ctx.Value(internal.KeyFactory).(dao.Factory)
 	if !ok {
-		return nil, nil, fmt.Errorf("expected Factory in context but got %T", ctx.Value(internal.KeyFactory))
+		return nil, nil, nil, fmt.Errorf("expected Factory in context but got %T", ctx.Value(internal.KeyFactory))
 	}
 	if p.health == nil {
 		p.health = NewPulseHealth(f)
@@ -52,7 +74,29 @@ func (p *Pulse) Watch(ctx context.Context) (HealthChan, dao.MetricsChan, error) 
 	healthChan := p.health.Watch(ctx, p.namespace)
 	metricsChan := dao.DialRecorder(f.Client()).Watch(ctx, p.namespace)
 
-	return healthChan, metricsChan, nil
+	return healthChan, metricsChan, nil, nil
+}
+
+func (p *Pulse) watchFleet(ctx context.Context, fl *fleet.Fleet) (HealthChan, dao.MetricsChan, ClustersChan, error) {
+	pin := clusterPin(ctx)
+	if pin != "" {
+		if _, ok := fl.Get(fleet.ClusterName(pin)); !ok {
+			return nil, nil, nil, fmt.Errorf("unknown cluster %q", pin)
+		}
+	}
+	pf := &pulseFleet{fl: fl, pin: pin, timeout: cmp.Or(p.fleetTimeout, pulseRate*8/10), load: p.load}
+	if pf.load == nil {
+		pf.load = defaultLoad
+	}
+	// The series of a previous watch is shown again when it is about the same.
+	if p.fleet != nil {
+		pf.key, pf.history = p.fleet.snapshot()
+	}
+	p.fleet = pf
+
+	hc, mc, cc := pf.watch(ctx, p.namespace)
+
+	return hc, mc, cc, nil
 }
 
 // Refresh update the model now.

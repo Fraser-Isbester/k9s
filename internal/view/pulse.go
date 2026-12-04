@@ -5,17 +5,22 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/tchart"
 	"github.com/derailed/k9s/internal/ui"
+	"github.com/derailed/k9s/internal/ui/dialog"
 	"github.com/derailed/k9s/internal/view/cmd"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
@@ -34,6 +39,16 @@ const (
 	dirDown    = 4
 	dirUp      = -dirDown
 	grayC      = "gray"
+
+	// pulseNSFmt is the namespace of the pulse of a fleet, which names the
+	// scope in place of it.
+	pulseNSFmt = "[[count:bg:b]%s[fg:bg:-]][fg:bg:-] "
+	// pulseGatherFmt is what the title says until the fleet has been read.
+	pulseGatherFmt = "[gray:bg:-]⎈…[fg:bg:-] "
+	// pulseOutFmt names the clusters that are left out of the pulse.
+	pulseOutFmt = "[%s::]✗ %s[-::-] "
+	// pulseNamed is the number of clusters the title names.
+	pulseNamed = 2
 )
 
 var corpusGVRs = append(model.PulseGVRs, client.CpuGVR, client.MemGVR)
@@ -90,6 +105,21 @@ type Pulse struct {
 	charts         Charts
 	prevFocusIndex int
 	chartGVRs      client.GVRs
+
+	// fleetMode is true if the pulse is of a fleet, or of one of its members.
+	fleetMode bool
+	// scope is the member the pulse is about, blank for the whole fleet.
+	scope string
+	// ctxArg is the context argument of the command that opened the view.
+	ctxArg string
+	// metrics is true if the charts of the load are shown.
+	metrics bool
+	// statuses tells how the clusters of the fleet contribute to the pulse. It
+	// is nil until the first round is read.
+	statuses []model.ClusterStatus
+	// gen tells the watch the events come from: what a watch that was stopped
+	// had in flight is not for the charts that replaced it.
+	gen int
 }
 
 // NewPulse returns a new alias view.
@@ -113,20 +143,34 @@ func (p *Pulse) Init(ctx context.Context) error {
 	}
 
 	ns := p.app.Config.ActiveNamespace()
-	frame := p.app.Styles.Frame()
-	title := ui.SkinTitle(fmt.Sprintf(NSTitleFmt, pulseTitle, ns), &frame)
-	if tag := p.app.primaryTag(); tag != "" {
-		title += ui.ClusterTag(tag, &frame)
+	p.fleetMode = p.app.isFleet()
+	if p.fleetMode {
+		p.scope, _ = p.app.pulseScopeOf(p.ctxArg)
 	}
-	p.SetTitle(title)
+	p.SetTitle(p.title())
 
-	index, chartRow := 4, 6
+	index := 4
 	if client.IsAllNamespace(ns) {
-		index, chartRow = 0, 8
+		index = 0
 	}
 	p.chartGVRs = corpusGVRs[index:]
+	p.metrics = p.hasMetrics()
+	p.build(0)
 
+	p.bindKeys()
+	p.app.Styles.AddListener(p)
+	p.StylesChanged(p.app.Styles)
+	p.model.SetNamespace(ns)
+
+	return nil
+}
+
+// build lays the charts out: a grid of gauges, with the load of the cluster
+// under it if it has metrics. The chart at the index is the one to focus.
+func (p *Pulse) build(focus int) {
+	p.Clear()
 	p.charts = make(Charts, len(p.chartGVRs))
+	chartRow := (len(p.chartGVRs) - 2) / 2
 	var x, y, col int
 	for _, gvr := range p.chartGVRs[:len(p.chartGVRs)-2] {
 		p.charts[gvr] = p.makeGA(image.Point{X: x, Y: y}, image.Point{X: 2, Y: 2}, gvr)
@@ -138,19 +182,189 @@ func (p *Pulse) Init(ctx context.Context) error {
 			col, x = 0, x+2
 		}
 	}
-	if p.app.Conn().HasMetrics() {
+	if p.metrics {
 		p.charts[client.CpuGVR] = p.makeSP(image.Point{X: chartRow, Y: 0}, image.Point{X: 2, Y: 4}, client.CpuGVR, "c")
 		p.charts[client.MemGVR] = p.makeSP(image.Point{X: chartRow, Y: 4}, image.Point{X: 2, Y: 4}, client.MemGVR, "Gi")
 	}
-	p.GetItem(0).Focus = true
-	p.app.SetFocus(p.charts[p.chartGVRs[0]])
+	focus = max(min(focus, len(p.charts)-1), 0)
+	p.GetItem(focus).Focus = true
+	p.app.SetFocus(p.charts[p.chartGVRs[focus]])
+}
 
-	p.bindKeys()
-	p.app.Styles.AddListener(p)
-	p.StylesChanged(p.app.Styles)
-	p.model.SetNamespace(ns)
+// hasMetrics tells if the load is charted. A fleet has some if any of the
+// clusters in the scope has.
+func (p *Pulse) hasMetrics() bool {
+	if !p.fleetMode {
+		return p.app.Conn().HasMetrics()
+	}
+	for _, s := range p.scopeSessions() {
+		if c := s.Conn(); c != nil && c.HasMetrics() {
+			return true
+		}
+	}
+
+	return false
+}
+
+// scopeSessions returns the sessions the pulse is about.
+func (p *Pulse) scopeSessions() []*fleet.Session {
+	if p.app.fleet == nil {
+		return nil
+	}
+	if p.scope == "" {
+		return p.app.fleet.Sessions()
+	}
+	if s, ok := p.app.fleet.Get(fleet.ClusterName(p.scope)); ok {
+		return []*fleet.Session{s}
+	}
 
 	return nil
+}
+
+// title names the pulse: its namespace, or with a fleet the cluster or fleet
+// it is about, and how much of the fleet it covers.
+func (p *Pulse) title() string {
+	frame := p.app.Styles.Frame()
+	ns := p.app.Config.ActiveNamespace()
+	if !p.fleetMode {
+		title := ui.SkinTitle(fmt.Sprintf(NSTitleFmt, pulseTitle, ns), &frame)
+		if tag := p.app.primaryTag(); tag != "" {
+			title += ui.ClusterTag(tag, &frame)
+		}
+
+		return title
+	}
+
+	title := ui.SkinTitle(fmt.Sprintf(NSTitleFmt, pulseTitle, p.scopeLabel()), &frame)
+	if !client.IsAllNamespace(ns) {
+		title += ui.SkinTitle(fmt.Sprintf(pulseNSFmt, ns), &frame)
+	}
+
+	return title + p.tallyTitle(&frame)
+}
+
+// scopeLabel names what the pulse is about.
+func (p *Pulse) scopeLabel() string {
+	if p.scope != "" {
+		return p.app.clusterLabel(p.scope)
+	}
+	name := p.app.Config.FleetSelection().Name
+
+	return strings.TrimSpace("fleet " + name)
+}
+
+// tallyTitle tells how many of the clusters in the scope are in the pulse, and
+// names the ones that are left out. A cluster that is about, and is in, shows
+// nothing: it is the sums of a part of the fleet that need to be told.
+func (p *Pulse) tallyTitle(frame *config.Frame) string {
+	if p.statuses == nil {
+		return ui.SkinTitle(pulseGatherFmt, frame)
+	}
+	var ok int
+	var out []string
+	for i := range p.statuses {
+		if p.statuses[i].State == model.ClusterOK {
+			ok++
+		} else {
+			out = append(out, p.app.clusterLabel(p.statuses[i].Cluster))
+		}
+	}
+	total := len(p.statuses)
+	if len(out) == 0 {
+		if p.scope != "" {
+			return ""
+		}
+
+		return ui.SkinTitle(fmt.Sprintf(ui.TallyFmt, "count", ok, total), frame)
+	}
+
+	warn := p.app.Styles.Body().LogoColorWarn.String()
+	title := fmt.Sprintf(ui.TallyWarnFmt, warn, ok, total)
+	if p.scope != "" {
+		return title
+	}
+	if len(out) > pulseNamed {
+		out = append(out[:pulseNamed], fmt.Sprintf("+%d", len(out)-pulseNamed))
+	}
+
+	return title + fmt.Sprintf(pulseOutFmt, warn, strings.Join(out, ","))
+}
+
+// ClustersChanged tells how the clusters of the fleet contribute to the pulse.
+func (p *Pulse) ClustersChanged(statuses []model.ClusterStatus) {
+	p.statuses = statuses
+	if m := p.hasMetrics(); m != p.metrics {
+		p.metrics = m
+		p.rebuild()
+	}
+	p.SetTitle(p.title())
+
+	for _, st := range p.app.newFaults("pulse", statuses) {
+		p.app.flashLater(model.FlashWarn, fmt.Sprintf("%s: left out of the pulse: %s", p.app.clusterLabel(st.Cluster), shorten(st.Err.Error())))
+	}
+}
+
+// rebuild lays the charts out again, and keeps the focus where it is.
+func (p *Pulse) rebuild() {
+	focus := 0
+	if g, ok := p.app.GetFocus().(Graphable); ok {
+		focus = p.findIndex(g)
+	}
+	p.build(focus)
+	p.StylesChanged(p.app.Styles)
+}
+
+// scopeCmd moves on to the next cluster of the fleet, then back to the fleet.
+func (p *Pulse) scopeCmd(*tcell.EventKey) *tcell.EventKey {
+	scopes := p.app.pulseScopes()
+	if len(scopes) == 0 {
+		return nil
+	}
+	next := ""
+	if p.scope == "" {
+		next = scopes[0]
+	} else if i := slices.Index(scopes, p.scope); i >= 0 && i+1 < len(scopes) {
+		next = scopes[i+1]
+	}
+	p.Stop()
+	p.scope, p.statuses = next, nil
+	p.metrics = p.hasMetrics()
+	p.SetTitle(p.title())
+	p.rebuild()
+	p.Start()
+
+	return nil
+}
+
+// Draw draws the charts. With a fleet, the dials give way to a line when the
+// screen is too short for them, and the borders with them when it is shorter.
+func (p *Pulse) Draw(screen tcell.Screen) {
+	if p.fleetMode {
+		p.fitGauges()
+	}
+	p.Grid.Draw(screen)
+}
+
+// fitGauges has all the gauges look alike: dials if the shortest cell holds
+// one, else lines, with a border if the shortest cell holds one around a line.
+// A cell is at least as high as two rows of the grid.
+func (p *Pulse) fitGauges() {
+	rows := (len(p.chartGVRs) - 2) / 2
+	if p.metrics {
+		rows += 2
+	}
+	_, _, _, h := p.GetInnerRect()
+	var compact, bare bool
+	if rows > 0 {
+		cell := h / rows * 2
+		compact, bare = cell-2 < tchart.DialRows, cell < 3
+	}
+	for _, gvr := range p.chartGVRs[:len(p.chartGVRs)-2] {
+		if g, ok := p.charts[gvr].(*tchart.Gauge); ok {
+			g.SetCompact(compact)
+			g.SetBare(bare)
+		}
+	}
 }
 
 // InCmdMode checks if prompt is active.
@@ -158,9 +372,17 @@ func (*Pulse) InCmdMode() bool {
 	return false
 }
 
-func (*Pulse) SetCommand(*cmd.Interpreter)            {}
 func (*Pulse) SetFilter(string, bool)                 {}
 func (*Pulse) SetLabelSelector(labels.Selector, bool) {}
+
+// SetCommand keeps the context argument of the command: with a fleet, it
+// names the member to show the pulse of.
+func (p *Pulse) SetCommand(c *cmd.Interpreter) {
+	p.ctxArg = ""
+	if c != nil {
+		p.ctxArg, _ = c.HasContext()
+	}
+}
 
 // StylesChanged notifies the skin changed.
 func (p *Pulse) StylesChanged(s *config.Styles) {
@@ -214,7 +436,8 @@ func (p *Pulse) SeriesChanged(tt dao.TimeSeries) {
 	if last.Value.AllocatableCPU == 0 {
 		nn[1] = grayC
 	}
-	cpu.SetLegend(fmt.Sprintf(cpuFmt,
+	cov := p.coverage(last.Tags)
+	cpu.SetLegend(fmt.Sprintf(cpuFmt+"%s",
 		cases.Title(language.English).String(client.CpuGVR.R()),
 		p.app.Config.K9s.Thresholds.SeverityColor("cpu", perc),
 		render.PrintPerc(perc),
@@ -222,6 +445,7 @@ func (p *Pulse) SeriesChanged(tt dao.TimeSeries) {
 		render.AsThousands(last.Value.CurrentCPU),
 		"white",
 		render.AsThousands(int64(cpu.GetMax())),
+		cov,
 	))
 
 	nn = mem.GetSeriesColorNames()
@@ -234,7 +458,7 @@ func (p *Pulse) SeriesChanged(tt dao.TimeSeries) {
 	perc = client.ToPercentage(last.Value.CurrentMEM, int64(mem.GetMax()))
 	index = int(p.app.Config.K9s.Thresholds.LevelFor("memory", perc))
 	mem.SetColorIndex(index)
-	mem.SetLegend(fmt.Sprintf(memFmt,
+	mem.SetLegend(fmt.Sprintf(memFmt+"%s",
 		cases.Title(language.English).String(client.MemGVR.R()),
 		p.app.Config.K9s.Thresholds.SeverityColor("memory", perc),
 		render.PrintPerc(perc),
@@ -242,7 +466,21 @@ func (p *Pulse) SeriesChanged(tt dao.TimeSeries) {
 		render.AsThousands(last.Value.CurrentMEM),
 		"white",
 		render.AsThousands(int64(mem.GetMax())),
+		cov,
 	))
+}
+
+// coverage tells, in the legend of the load, that some clusters of a fleet
+// do not report it: the load is then of the ones that do. It is blank for a
+// single cluster, and for a fleet whose clusters all report.
+func (p *Pulse) coverage(tags map[string]string) string {
+	rep, err1 := strconv.Atoi(tags[model.TagReport])
+	cov, err2 := strconv.Atoi(tags[model.TagCovered])
+	if err1 != nil || err2 != nil || rep >= cov {
+		return ""
+	}
+
+	return fmt.Sprintf(" [%s::b]⎈%d/%d[-::-]", p.app.Styles.Body().LogoColorWarn.String(), rep, cov)
 }
 
 // PulseChanged notifies the model data changed.
@@ -288,6 +526,9 @@ func (p *Pulse) bindKeys() {
 		ui.KeyK:          ui.NewKeyAction("Up", p.nextFocusCmd(dirUp), false),
 		ui.KeyL:          ui.NewKeyAction("Next", p.nextFocusCmd(dirLeft), false),
 	}))
+	if p.fleetMode {
+		p.actions.Add(ui.KeyC, ui.NewKeyAction("Cluster", p.scopeCmd, true))
+	}
 }
 
 func (p *Pulse) keyboard(evt *tcell.EventKey) *tcell.EventKey {
@@ -302,10 +543,19 @@ func (p *Pulse) keyboard(evt *tcell.EventKey) *tcell.EventKey {
 	return evt
 }
 
-// defaultContext builds the model context. Pulse reads the primary cluster
-// only, so its context carries no fleet.
+// defaultContext builds the model context. A pulse reads the primary cluster,
+// unless it is of a fleet: then it carries it, and the member it is pinned to.
 func (p *Pulse) defaultContext() context.Context {
-	return context.WithValue(context.Background(), internal.KeyFactory, p.app.factory)
+	ctx := context.WithValue(context.Background(), internal.KeyFactory, p.app.factory)
+	if !p.fleetMode {
+		return ctx
+	}
+	ctx = p.app.fleetCtx(ctx)
+	if p.scope != "" {
+		ctx = context.WithValue(ctx, internal.KeyClusterPin, p.scope)
+	}
+
+	return ctx
 }
 
 func (*Pulse) Restart() {}
@@ -316,12 +566,23 @@ func (p *Pulse) Start() {
 
 	ctx := p.defaultContext()
 	ctx, p.cancelFn = context.WithCancel(ctx)
-	gaugeChan, metricsChan, err := p.model.Watch(ctx)
+	gaugeChan, metricsChan, clustersChan, err := p.model.Watch(ctx)
 	if err != nil {
 		slog.Error("Pulse watch failed", slogs.Error, err)
+		p.app.Flash().Err(err)
 		return
 	}
 
+	p.gen++
+	gen := p.gen
+	// What comes from a watch that was replaced is not for the charts.
+	update := func(f func()) {
+		p.app.QueueUpdateDraw(func() {
+			if gen == p.gen {
+				f()
+			}
+		})
+	}
 	go func() {
 		for {
 			select {
@@ -329,16 +590,17 @@ func (p *Pulse) Start() {
 				if !ok {
 					return
 				}
-				p.app.QueueUpdateDraw(func() {
-					p.PulseChanged(check)
-				})
+				update(func() { p.PulseChanged(check) })
 			case mx, ok := <-metricsChan:
 				if !ok {
 					return
 				}
-				p.app.QueueUpdateDraw(func() {
-					p.SeriesChanged(mx)
-				})
+				update(func() { p.SeriesChanged(mx) })
+			case st, ok := <-clustersChan:
+				if !ok {
+					return
+				}
+				update(func() { p.ClustersChanged(st) })
 			}
 		}
 	}()
@@ -434,7 +696,8 @@ func (p *Pulse) enterCmd(*tcell.EventKey) *tcell.EventKey {
 		res = client.PodGVR.String()
 	}
 	p.App().SetFocus(p.App().Main)
-	p.App().gotoResource(res+" "+p.model.GetNamespace(), "", false, true)
+	// The table of a fleet is merged, the one of a member lists it alone.
+	p.App().gotoResourceIn(p.scope, res+" "+p.model.GetNamespace())
 
 	return nil
 }
@@ -462,7 +725,7 @@ func (p *Pulse) nextFocusCmd(direction int) func(evt *tcell.EventKey) *tcell.Eve
 			}
 			p.prevFocusIndex = -1
 		case dirUp:
-			if p.app.Conn().HasMetrics() {
+			if p.metrics {
 				if currentIndex >= total-2 {
 					if p.prevFocusIndex >= 0 && p.prevFocusIndex != currentIndex {
 						nextIndex = p.prevFocusIndex
@@ -474,7 +737,7 @@ func (p *Pulse) nextFocusCmd(direction int) func(evt *tcell.EventKey) *tcell.Eve
 				}
 			}
 		case dirDown:
-			if p.app.Conn().HasMetrics() {
+			if p.metrics {
 				if currentIndex >= total-6 && currentIndex < total-2 {
 					switch {
 					case (currentIndex % 4) <= 1:
@@ -555,4 +818,78 @@ func (p *Pulse) findIndex(g Graphable) int {
 		}
 	}
 	return 0
+}
+
+// ----------------------------------------------------------------------------
+// Fleet scope
+
+// pulseScopes returns the clusters a pulse of a fleet can be scoped to: the
+// primary first, then the others.
+func (a *App) pulseScopes() []string {
+	if !a.isFleet() {
+		return nil
+	}
+	ss := a.fleet.Sessions()
+	names := make([]string, 0, len(ss))
+	for _, s := range ss {
+		names = append(names, string(s.Name()))
+	}
+	if i := slices.Index(names, a.primaryName()); i > 0 {
+		names = slices.Concat([]string{names[i]}, slices.Delete(names, i, i+1))
+	}
+
+	return names
+}
+
+// pulseScopeOf resolves the context argument of a pulse command to a member of
+// the fleet, by its name or its alias. Anything else is not a scope: it is
+// the selection the command applies.
+func (a *App) pulseScopeOf(arg string) (string, bool) {
+	if arg == "" || !a.isFleet() {
+		return "", false
+	}
+	sel, err := cmd.ParseContextSelector(arg)
+	if err != nil || sel.Kind != cmd.SelectOne {
+		return "", false
+	}
+	name := sel.Contexts[0]
+	for ctx, alias := range a.Config.FleetSelection().Aliases {
+		if alias == name {
+			name = ctx
+			break
+		}
+	}
+	if _, ok := a.fleet.Get(fleet.ClusterName(name)); !ok {
+		return "", false
+	}
+
+	return name, true
+}
+
+// scopesPulse returns true if the command is a pulse of one cluster of the
+// fleet: the context argument is then its scope, not a selection to apply.
+func (a *App) scopesPulse(gvr *client.GVR, p *cmd.Interpreter) bool {
+	if gvr != client.PuGVR {
+		return false
+	}
+	arg, ok := p.HasContext()
+	if !ok {
+		return false
+	}
+	_, ok = a.pulseScopeOf(arg)
+
+	return ok
+}
+
+// gotoResourceIn shows a resource, merged across the fleet unless the cluster
+// is not blank: the view then lists the cluster alone.
+func (a *App) gotoResourceIn(cluster, c string) {
+	if cluster == "" {
+		a.gotoResource(c, "", false, true)
+		return
+	}
+	if err := a.command.runPinned(cmd.NewInterpreter(c), "", cluster, false, true); err != nil {
+		d := a.Styles.Dialog()
+		dialog.ShowError(&d, a.Content.Pages, err.Error())
+	}
 }
