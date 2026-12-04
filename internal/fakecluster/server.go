@@ -4,6 +4,7 @@
 package fakecluster
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -98,13 +99,16 @@ func (c *Cluster) serveResource(w http.ResponseWriter, r *http.Request, gv schem
 	if rest[0] == "namespaces" && len(rest) >= 3 {
 		ns, rest = rest[1], rest[2:]
 	}
-	var name string
-	if len(rest) > 2 {
-		status(w, http.StatusNotFound, metav1.StatusReasonNotFound, "subresources are not supported")
+	var name, sub string
+	if len(rest) > 3 {
+		status(w, http.StatusNotFound, metav1.StatusReasonNotFound, "unsupported path "+r.URL.Path)
 		return
 	}
-	if len(rest) == 2 {
+	if len(rest) >= 2 {
 		name = rest[1]
+	}
+	if len(rest) == 3 {
+		sub = rest[2]
 	}
 
 	c.mx.Lock()
@@ -115,6 +119,10 @@ func (c *Cluster) serveResource(w http.ResponseWriter, r *http.Request, gv schem
 		return
 	}
 	gvr := gv.WithResource(res.Name)
+	if sub != "" {
+		c.serveSub(w, r, gvr, ns, name, sub)
+		return
+	}
 
 	switch r.Method {
 	case http.MethodPost:
@@ -337,6 +345,15 @@ func decodeObject(w http.ResponseWriter, r *http.Request) (*unstructured.Unstruc
 		return nil, false
 	}
 	o := &unstructured.Unstructured{}
+	if bytes.HasPrefix(body, protobufMagic) {
+		// Typed clients send protobuf for the built-in types.
+		if err := decodeTyped(body, o); err != nil {
+			status(w, http.StatusBadRequest, metav1.StatusReasonBadRequest, err.Error())
+			return nil, false
+		}
+
+		return o, true
+	}
 	if err := o.UnmarshalJSON(body); err != nil {
 		status(w, http.StatusBadRequest, metav1.StatusReasonBadRequest, err.Error())
 		return nil, false

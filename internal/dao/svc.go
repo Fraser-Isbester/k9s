@@ -28,6 +28,9 @@ type Service struct {
 
 // TailLogs tail logs for all pods represented by this Service.
 func (s *Service) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error) {
+	if _, err := s.local(opts.Path); err != nil {
+		return nil, err
+	}
 	svc, err := s.GetInstance(opts.Path)
 	if err != nil {
 		return nil, err

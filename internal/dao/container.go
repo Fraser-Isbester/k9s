@@ -40,11 +40,12 @@ func (c *Container) List(ctx context.Context, _ string) ([]runtime.Object, error
 	if !ok {
 		return nil, fmt.Errorf("no context path for %q", c.gvr)
 	}
+	fqn, err := c.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 
-	var (
-		cmx client.ContainersMetrics
-		err error
-	)
+	var cmx client.ContainersMetrics
 	if withMx, ok := ctx.Value(internal.KeyWithMetrics).(bool); ok && withMx {
 		cmx, _ = client.DialMetrics(c.Client()).FetchContainersMetrics(ctx, fqn)
 	}

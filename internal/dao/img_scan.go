@@ -40,6 +40,10 @@ func (is *ImageScan) List(ctx context.Context, _ string) ([]runtime.Object, erro
 	if !ok {
 		return nil, fmt.Errorf("no context path for %q", is.gvr)
 	}
+	fqn, err := is.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	gvr, ok := ctx.Value(internal.KeyGVR).(*client.GVR)
 	if !ok {
 		return nil, fmt.Errorf("no context gvr for %q", is.gvr)

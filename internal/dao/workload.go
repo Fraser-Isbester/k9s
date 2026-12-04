@@ -41,6 +41,10 @@ type Workload struct {
 }
 
 func (w *Workload) Delete(ctx context.Context, path string, propagation *metav1.DeletionPropagation, grace Grace) error {
+	path, err := w.local(path)
+	if err != nil {
+		return err
+	}
 	gvr, _ := ctx.Value(internal.KeyGVR).(*client.GVR)
 	ns, n := client.Namespaced(path)
 	auth, err := w.Client().CanI(ns, gvr, n, []string{client.DeleteVerb})

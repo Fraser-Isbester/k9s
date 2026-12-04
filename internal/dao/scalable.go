@@ -27,6 +27,10 @@ type Scaler struct {
 
 // Replicas returns the number of replicas for the resource located at the given path.
 func (s *Scaler) Replicas(ctx context.Context, path string) (int32, error) {
+	path, err := s.local(path)
+	if err != nil {
+		return 0, err
+	}
 	scaleClient, err := s.scaleClient()
 	if err != nil {
 		return 0, err
@@ -43,6 +47,10 @@ func (s *Scaler) Replicas(ctx context.Context, path string) (int32, error) {
 
 // Scale modifies the number of replicas for a given resource specified by the path.
 func (s *Scaler) Scale(ctx context.Context, path string, replicas int32) error {
+	path, err := s.local(path)
+	if err != nil {
+		return err
+	}
 	ns, name := client.Namespaced(path)
 
 	scaleClient, err := s.scaleClient()

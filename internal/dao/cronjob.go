@@ -45,6 +45,10 @@ func (c *CronJob) ListImages(_ context.Context, fqn string) ([]string, error) {
 
 // Run a CronJob.
 func (c *CronJob) Run(path string) error {
+	path, err := c.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := c.Client().CanI(ns, client.JobGVR, n, []string{client.GetVerb, client.CreateVerb})
 	if err != nil {
@@ -100,6 +104,10 @@ func (c *CronJob) Run(path string) error {
 
 // ScanSA scans for serviceaccount refs.
 func (c *CronJob) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := c.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := c.getFactory().List(c.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -142,6 +150,10 @@ func (c *CronJob) GetInstance(fqn string) (*batchv1.CronJob, error) {
 
 // ToggleSuspend toggles suspend/resume on a CronJob.
 func (c *CronJob) ToggleSuspend(ctx context.Context, path string) error {
+	path, err := c.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := c.Client().CanI(ns, c.gvr, n, []string{client.GetVerb, client.UpdateVerb})
 	if err != nil {
@@ -173,6 +185,10 @@ func (c *CronJob) ToggleSuspend(ctx context.Context, path string) error {
 
 // Scan scans for cluster resource refs.
 func (c *CronJob) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := c.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := c.getFactory().List(c.gvr, ns, wait, labels.Everything())
 	if err != nil {

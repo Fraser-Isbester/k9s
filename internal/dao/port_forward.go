@@ -31,6 +31,10 @@ type PortForward struct {
 
 // Delete deletes a portforward.
 func (p *PortForward) Delete(_ context.Context, path string, _ *metav1.DeletionPropagation, _ Grace) error {
+	path, err := p.local(path)
+	if err != nil {
+		return err
+	}
 	p.getFactory().DeleteForwarder(path)
 
 	return nil
@@ -43,6 +47,10 @@ func (p *PortForward) List(ctx context.Context, _ string) ([]runtime.Object, err
 		return nil, fmt.Errorf("no benchmark config file found in context")
 	}
 	path, _ := ctx.Value(internal.KeyPath).(string)
+	path, err := p.local(path)
+	if err != nil {
+		return nil, err
+	}
 
 	bcfg, err := config.NewBench(benchFile)
 	if err != nil {

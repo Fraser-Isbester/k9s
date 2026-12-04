@@ -64,6 +64,9 @@ func ScanForRefs(ctx context.Context, f Factory) (Refs, error) {
 	if !ok {
 		return nil, errors.New("expecting context Path")
 	}
+	if _, err := LocalPath(f, fqn); err != nil {
+		return nil, err
+	}
 	wait, ok := ctx.Value(internal.KeyWait).(bool)
 	if !ok {
 		slog.Warn("Expecting context Wait key. Using default")
@@ -110,6 +113,9 @@ func ScanForSARefs(ctx context.Context, f Factory) (Refs, error) {
 	fqn, ok := ctx.Value(internal.KeyPath).(string)
 	if !ok {
 		return nil, errors.New("expecting context Path")
+	}
+	if _, err := LocalPath(f, fqn); err != nil {
+		return nil, err
 	}
 	wait, ok := ctx.Value(internal.KeyWait).(bool)
 	if !ok {

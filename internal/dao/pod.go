@@ -77,6 +77,10 @@ func (p *Pod) shouldStopRetrying(path string) bool {
 
 // Get returns a resource instance if found, else an error.
 func (p *Pod) Get(ctx context.Context, path string) (runtime.Object, error) {
+	path, err := p.local(path)
+	if err != nil {
+		return nil, err
+	}
 	o, err := p.Resource.Get(ctx, path)
 	if err != nil {
 		return o, err
@@ -149,6 +153,10 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 
 // Logs fetch container logs for a given pod and container.
 func (p *Pod) Logs(path string, opts *v1.PodLogOptions) (*restclient.Request, error) {
+	path, err := p.local(path)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := p.Client().CanI(ns, client.NewGVR(client.PodGVR.String()+":log"), n, client.GetAccess)
 	if err != nil {
@@ -188,7 +196,11 @@ func (p *Pod) Containers(path string, includeInit bool) ([]string, error) {
 }
 
 // Pod returns a pod victim by name.
-func (*Pod) Pod(fqn string) (string, error) {
+func (p *Pod) Pod(fqn string) (string, error) {
+	if _, err := p.local(fqn); err != nil {
+		return "", err
+	}
+
 	return fqn, nil
 }
 
@@ -213,6 +225,12 @@ func (p *Pod) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error)
 	fac, ok := ctx.Value(internal.KeyFactory).(Factory)
 	if !ok {
 		return nil, errors.New("no factory in context")
+	}
+	if _, err := LocalPath(fac, opts.Path); err != nil {
+		return nil, err
+	}
+	if _, err := p.local(opts.Path); err != nil {
+		return nil, err
 	}
 	o, err := fac.Get(p.gvr, opts.Path, true, labels.Everything())
 	if err != nil {
@@ -256,6 +274,10 @@ func (p *Pod) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error)
 
 // ScanSA scans for ServiceAccount refs.
 func (p *Pod) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := p.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := p.getFactory().List(p.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -286,6 +308,10 @@ func (p *Pod) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
 
 // Scan scans for cluster resource refs.
 func (p *Pod) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := p.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := p.getFactory().List(p.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -553,6 +579,10 @@ func (p *Pod) GetPodSpec(path string) (*v1.PodSpec, error) {
 
 // SetImages sets container images.
 func (p *Pod) SetImages(ctx context.Context, path string, imageSpecs ImageSpecs) error {
+	path, err := p.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := p.Client().CanI(ns, p.gvr, n, client.PatchAccess)
 	if err != nil {

@@ -4,6 +4,8 @@
 package client
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/user"
@@ -82,6 +84,30 @@ func SplitClusterFQN(p string) (cluster, rest string) {
 	}
 
 	return "", p
+}
+
+// ErrWrongCluster is returned when a path names another cluster than the one a
+// connection or factory is bound to.
+var ErrWrongCluster = errors.New("path belongs to another cluster")
+
+// LocalPath checks a possibly cluster qualified path against the cluster the
+// connection is bound to, and returns the unqualified path. An unqualified path,
+// or one qualified for the connection's own cluster, is accepted. Anything else,
+// including a qualified path with no connection to compare it to, is refused.
+func LocalPath(conn Connection, p string) (string, error) {
+	i := strings.Index(p, ClusterSep)
+	if i < 0 {
+		return p, nil
+	}
+	cluster, rest := p[:i], p[i+len(ClusterSep):]
+	if conn == nil {
+		return rest, fmt.Errorf("%w: %q is qualified for cluster %q but nothing is bound to a cluster", ErrWrongCluster, rest, cluster)
+	}
+	if bound := conn.ActiveContext(); bound != cluster {
+		return rest, fmt.Errorf("%w: %q is qualified for cluster %q but this is cluster %q", ErrWrongCluster, rest, cluster, bound)
+	}
+
+	return rest, nil
 }
 
 // Namespaced converts a resource path to namespace and resource name. A cluster

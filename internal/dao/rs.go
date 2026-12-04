@@ -42,6 +42,10 @@ func (r *ReplicaSet) ListImages(_ context.Context, fqn string) ([]string, error)
 
 // Load returns a given instance.
 func (*ReplicaSet) Load(f Factory, path string) (*appsv1.ReplicaSet, error) {
+	path, err := LocalPath(f, path)
+	if err != nil {
+		return nil, err
+	}
 	o, err := f.Get(client.RsGVR, path, true, labels.Everything())
 	if err != nil {
 		return nil, err
@@ -86,6 +90,10 @@ func controllerInfo(rs *appsv1.ReplicaSet) (name, kind, group string, err error)
 
 // Rollback reverses the last deployment.
 func (r *ReplicaSet) Rollback(fqn string) error {
+	fqn, err := r.local(fqn)
+	if err != nil {
+		return err
+	}
 	rs, err := r.Load(r.Factory, fqn)
 	if err != nil {
 		return err

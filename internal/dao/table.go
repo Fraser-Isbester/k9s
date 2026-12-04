@@ -33,6 +33,10 @@ type Table struct {
 
 // Get returns a given resource.
 func (t *Table) Get(ctx context.Context, path string) (runtime.Object, error) {
+	path, err := t.local(path)
+	if err != nil {
+		return nil, err
+	}
 	f, p := t.codec()
 	c, err := t.getClient(f)
 	if err != nil {

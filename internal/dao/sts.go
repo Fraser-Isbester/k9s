@@ -76,6 +76,9 @@ func (*StatefulSet) GetInstance(f Factory, fqn string) (*appsv1.StatefulSet, err
 
 // TailLogs tail logs for all pods represented by this StatefulSet.
 func (s *StatefulSet) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error) {
+	if _, err := s.local(opts.Path); err != nil {
+		return nil, err
+	}
 	sts, err := s.getStatefulSet(opts.Path)
 	if err != nil {
 		return nil, errors.New("expecting StatefulSet resource")
@@ -114,6 +117,10 @@ func (s *StatefulSet) getStatefulSet(fqn string) (*appsv1.StatefulSet, error) {
 
 // ScanSA scans for serviceaccount refs.
 func (s *StatefulSet) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := s.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := s.getFactory().List(s.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -140,6 +147,10 @@ func (s *StatefulSet) ScanSA(_ context.Context, fqn string, wait bool) (Refs, er
 
 // Scan scans for cluster resource refs.
 func (s *StatefulSet) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := s.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := s.getFactory().List(s.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -221,6 +232,10 @@ func (s *StatefulSet) GetPodSpec(path string) (*v1.PodSpec, error) {
 
 // SetImages sets container images.
 func (s *StatefulSet) SetImages(ctx context.Context, path string, imageSpecs ImageSpecs) error {
+	path, err := s.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := s.Client().CanI(ns, client.StsGVR, n, client.PatchAccess)
 	if err != nil {

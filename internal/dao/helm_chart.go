@@ -56,6 +56,10 @@ func (h *HelmChart) List(_ context.Context, ns string) ([]runtime.Object, error)
 
 // Get returns a resource.
 func (h *HelmChart) Get(_ context.Context, path string) (runtime.Object, error) {
+	path, err := h.local(path)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(path)
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
 	if err != nil {
@@ -71,6 +75,10 @@ func (h *HelmChart) Get(_ context.Context, path string) (runtime.Object, error) 
 
 // GetValues returns values for a release
 func (h *HelmChart) GetValues(path string, allValues bool) ([]byte, error) {
+	path, err := h.local(path)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(path)
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
 	if err != nil {
@@ -88,6 +96,10 @@ func (h *HelmChart) GetValues(path string, allValues bool) ([]byte, error) {
 
 // Describe returns the chart notes.
 func (h *HelmChart) Describe(path string) (string, error) {
+	path, err := h.local(path)
+	if err != nil {
+		return "", err
+	}
 	ns, n := client.Namespaced(path)
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
 	if err != nil {
@@ -103,6 +115,10 @@ func (h *HelmChart) Describe(path string) (string, error) {
 
 // ToYAML returns the chart manifest.
 func (h *HelmChart) ToYAML(path string, _ bool) (string, error) {
+	path, err := h.local(path)
+	if err != nil {
+		return "", err
+	}
 	ns, n := client.Namespaced(path)
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
 	if err != nil {
@@ -123,6 +139,10 @@ func (h *HelmChart) Delete(_ context.Context, path string, _ *metav1.DeletionPro
 
 // Uninstall uninstalls a HelmChart.
 func (h *HelmChart) Uninstall(path string, keepHist bool) error {
+	path, err := h.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	flags := h.Client().Config().Flags()
 	cfg, err := ensureHelmConfig(flags, ns)

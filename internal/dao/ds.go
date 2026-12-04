@@ -55,6 +55,9 @@ func (d *DaemonSet) Restart(ctx context.Context, path string, opts *metav1.Patch
 
 // TailLogs tail logs for all pods represented by this DaemonSet.
 func (d *DaemonSet) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error) {
+	if _, err := d.local(opts.Path); err != nil {
+		return nil, err
+	}
 	ds, err := d.GetInstance(opts.Path)
 	if err != nil {
 		return nil, err
@@ -137,6 +140,10 @@ func (d *DaemonSet) GetInstance(fqn string) (*appsv1.DaemonSet, error) {
 
 // ScanSA scans for serviceaccount refs.
 func (d *DaemonSet) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := d.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := d.getFactory().List(d.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -163,6 +170,10 @@ func (d *DaemonSet) ScanSA(_ context.Context, fqn string, wait bool) (Refs, erro
 
 // Scan scans for cluster refs.
 func (d *DaemonSet) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := d.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := d.getFactory().List(d.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -235,6 +246,10 @@ func (d *DaemonSet) GetPodSpec(path string) (*v1.PodSpec, error) {
 
 // SetImages sets container images.
 func (d *DaemonSet) SetImages(ctx context.Context, path string, imageSpecs ImageSpecs) error {
+	path, err := d.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := d.Client().CanI(ns, d.gvr, n, client.PatchAccess)
 	if err != nil {

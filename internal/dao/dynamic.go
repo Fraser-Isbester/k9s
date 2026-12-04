@@ -40,6 +40,10 @@ func (d *Dynamic) List(ctx context.Context, ns string) ([]runtime.Object, error)
 }
 
 func (d *Dynamic) toTable(ctx context.Context, fqn string) ([]runtime.Object, error) {
+	fqn, lerr := d.local(fqn)
+	if lerr != nil {
+		return nil, lerr
+	}
 	sel := labels.Everything()
 	if s, ok := ctx.Value(internal.KeyLabels).(labels.Selector); ok {
 		sel = s

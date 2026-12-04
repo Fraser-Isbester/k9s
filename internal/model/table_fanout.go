@@ -136,8 +136,18 @@ func isClusterResource(gvr *client.GVR) bool {
 	return dao.IsK8sMeta(res)
 }
 
+// clusterPin returns the cluster the context pins the table to, if any.
+func clusterPin(ctx context.Context) string {
+	pin, _ := ctx.Value(internal.KeyClusterPin).(string)
+
+	return pin
+}
+
 // fanoutSessions returns the sessions to list when the table is to be merged
-// across a fleet, or nil for the regular, single cluster path.
+// across a fleet, or nil for the regular, single cluster path. A context that
+// pins the table to a cluster narrows the sessions down to that one, rows are
+// still qualified so later actions route correctly. A pin that names no
+// session yields an empty, non nil, slice.
 func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	fl, ok := ctx.Value(internal.KeyFleet).(*fleet.Fleet)
 	if !ok || fl == nil || t.instance != "" || !isClusterResource(t.gvr) {
@@ -146,6 +156,15 @@ func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	ss := fl.Sessions()
 	if len(ss) < 2 {
 		return nil
+	}
+	if pin := clusterPin(ctx); pin != "" {
+		for _, s := range ss {
+			if string(s.Name()) == pin {
+				return []*fleet.Session{s}
+			}
+		}
+
+		return []*fleet.Session{}
 	}
 
 	return ss
@@ -189,6 +208,11 @@ type fetched struct {
 // the results behind a cluster column. A cluster that is slow, unreachable or
 // forbidden never fails the table: it keeps its last good rows, if any.
 func (t *Table) reconcileFleet(ctx context.Context, ss []*fleet.Session) error {
+	if len(ss) == 0 {
+		t.resetFanout()
+
+		return fmt.Errorf("unknown cluster %q", clusterPin(ctx))
+	}
 	timeout, ttl := t.fanoutTimings()
 	t.mx.RLock()
 	vs := t.vs
