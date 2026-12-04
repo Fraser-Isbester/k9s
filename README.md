@@ -766,6 +766,86 @@ When a source is not fine, k9s tells so instead of showing something wrong:
   sources: `prom 3 · ms 1 · failed 1 (prod-us)`. It only appears when a member does not use the default source.
 - A change of state (failed, stale, fallback, back to normal) is flashed once, with the error and the context.
 
+### GPU
+
+k9s shows the GPUs the pods ask for with no setup: the nodes' `nvidia.com/gpu`, `nvidia.com/gpu.shared`, `amd.com/gpu`
+and `gpu.intel.com/i915` resources. How busy they are comes from a GPU exporter scraped by a Prometheus source (see
+[Metrics sources](#metrics-sources)). The [DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) is what is expected
+unless told otherwise. metrics-server knows nothing of GPUs, so a context bound to it shows allocation only.
+
+```yaml
+k9s:
+  metrics:
+    sources:
+      prom:
+        service: {namespace: monitoring, name: prometheus-operated, port: 9090}
+    contexts:
+      gpu-lab: {source: prom}
+    # The defaults, which suit DCGM. Set for all sources here, or in a source as `gpu:`.
+    gpu:
+      metrics:
+        util: DCGM_FI_DEV_GPU_UTIL
+        memUsed: DCGM_FI_DEV_FB_USED
+        memFree: DCGM_FI_DEV_FB_FREE
+        # memTotal: ...                   # none by default: used + free
+        temp: DCGM_FI_DEV_GPU_TEMP
+        power: DCGM_FI_DEV_POWER_USAGE
+        memUnit: MiB                      # MiB | bytes
+      labels:                             # the first label of the list that is set wins
+        gpu: [gpu]
+        uuid: [UUID]
+        model: [modelName]
+        node: [node, kubernetes_node, Hostname]
+        namespace: [exported_namespace, namespace]
+        pod: [exported_pod, pod]
+        container: [exported_container, container]
+        instance: [GPU_I_ID]
+      idle: {threshold: 5, window: 10m}   # idle: a pod that ran for 10m has not used its GPU above 5% in all that time
+      temp: {warn: 80, critical: 90}
+```
+
+Other exporters are told the same way: name their series and labels. When one Prometheus holds several clusters, the
+source's `matchers` apply to the GPU series too.
+
+**`:gpu`** (alias `gpus`) lists the devices of every cluster of the fleet, or of the one cluster, busiest first:
+`CLUSTER` (fleet only), `NODE`, `GPU`, `MODEL`, `UTIL`, `MEM`, `%MEM`, `TEMP`, `POWER`, `NAMESPACE`, `POD`, `IDLE` and `AGE`.
+A device turns orange from 90% utilization or at `temp.warn`, red at `temp.critical`, and a GPU that idles is highlighted;
+a row not read for 2 minutes is dimmed. Idle is told only once the pod has run for the whole `idle.window`. The title counts what is shown and what it adds up to (`8 · alloc 6/8 · util 60% · idle 1`); it tells less as the
+screen narrows. If the table is wider than the screen, `MODEL`, `%MEM`, `POWER`, `AGE` and then `NAMESPACE` leave first.
+
+| Key       | Action                                              |
+|-----------|-----------------------------------------------------|
+| `Shift-G` | One row per node instead of one per GPU             |
+| `i`       | Only the allocated GPUs that idle                   |
+| `Shift-U` | Sort by utilization                                 |
+| `Shift-T` | Sort by temperature                                 |
+| `Enter`   | The pod that holds the GPU, or the pods of the node |
+
+Rows with no figure sort last, whichever way the column is sorted.
+
+**Pod and node tables.** A cluster whose nodes have GPUs gets more columns on its pods and nodes, and nothing else
+changes: without GPUs a table has none, and the clusters of a fleet that have none leave them blank.
+
+- Pods: `GPU` (the GPUs the pod asks for), `GPU%` (their average utilization) and `GMEM` (the memory they use).
+  A pod that asks for no GPU has nothing there.
+- Nodes: `GPU` (asked for out of the GPUs the node has, `2/4`), `GPU%` and `GMEM%` (the memory used out of the memory
+  the node's GPUs have).
+
+What is not known is `n/a`, never `0`: a cluster with no source, or an exporter that has not answered for the pod.
+
+**Header.** A cluster with GPUs tells `GPU:  alloc 2/4 · util 41%` in the place of its `Cluster` row, which the header has
+no height for. The fleet adds up its members: `GPU:  alloc 37/64 · util 41% · 3 idle`. `util` is left out while nothing
+measures it, `idle` while no GPU idles, and `(2/3)` follows when only 2 of 3 members report the figures. The line is not
+shown when no cluster has a GPU.
+
+**Without a source** the allocation is all that is known: the columns, the header and `:gpu` tell what is asked for, the
+figures are `n/a` and the title of `:gpu` says `no GPU metrics` (and for which clusters of a fleet). A source that fails is
+named in the title, as `!name`.
+
+- **Cost:** a cluster without GPU nodes is not asked for them. The nodes are listed once more to tell, and nothing else.
+- **RBAC:** the nodes and pods are read as the tables do, and the exporter's series through the same `services/proxy`
+  permission as the other metrics.
+
 ---
 
 ## <a id="popeye"></a>Popeye Configuration
