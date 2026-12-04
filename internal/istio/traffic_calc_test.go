@@ -149,6 +149,15 @@ func TestDRsFor(t *testing.T) {
 	assert.Equal(t, []string{"all"}, names(&clusterView{DRs: []*unstructured.Unstructured{all, elsewhere}}))
 	assert.Equal(t, []string{"ns"}, names(&clusterView{DRs: []*unstructured.Unstructured{all, wide, ns, elsewhere}}), "the closest wildcard")
 	assert.Equal(t, []string{"exact", "exact2"}, names(&clusterView{DRs: []*unstructured.Unstructured{ns, exact, wide, exact2}}), "a rule that names the service takes over")
+
+	// A rule of another namespace serves the clients of that namespace only.
+	client := obj("DestinationRule", "client", "client", map[string]any{"host": "web.shop.svc.cluster.local"})
+	root := obj("DestinationRule", "istio-system", "root", map[string]any{"host": "web.shop.svc.cluster.local"})
+	custom := obj("DestinationRule", "mesh", "custom", map[string]any{"host": "*.shop.svc.cluster.local"})
+	assert.Equal(t, []string{"ns"}, names(&clusterView{DRs: []*unstructured.Unstructured{client, ns, root}}), "the namespace of the service comes first")
+	assert.Equal(t, []string{"root"}, names(&clusterView{DRs: []*unstructured.Unstructured{client, root, custom}}), "then the root namespace")
+	assert.Equal(t, []string{"custom"}, names(&clusterView{RootNS: "mesh", DRs: []*unstructured.Unstructured{client, root, custom}}))
+	assert.Empty(t, names(&clusterView{DRs: []*unstructured.Unstructured{client}}))
 }
 
 func TestVSRefersTo(t *testing.T) {
@@ -162,8 +171,15 @@ func TestVSRefersTo(t *testing.T) {
 		"host":        {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"web"}}), true},
 		"host-other":  {obj("VirtualService", "other", "v", map[string]any{"hosts": []any{"web"}}), false},
 		"destination": {obj("VirtualService", "other", "v", map[string]any{"hosts": []any{"gw.example.com"}, "http": route("web.shop.svc.cluster.local")}), true},
-		"tcp":         {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"x"}, "tcp": route("web")}), true},
-		"unrelated":   {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"x"}, "http": route("api")}), false},
+		"mirror": {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"api"}, "http": []any{map[string]any{
+			"route": route("api")[0].(map[string]any)["route"], "mirror": map[string]any{"host": "web"},
+		}}}), true},
+		"mirrors": {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"api"}, "http": []any{map[string]any{
+			"mirrors": []any{map[string]any{"destination": map[string]any{"host": "web.shop"}}},
+		}}}), true},
+		"mirror-elsewhere": {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"api"}, "http": []any{map[string]any{"mirror": map[string]any{"host": "api2"}}}}), false},
+		"tcp":              {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"x"}, "tcp": route("web")}), true},
+		"unrelated":        {obj("VirtualService", "shop", "v", map[string]any{"hosts": []any{"x"}, "http": route("api")}), false},
 	}
 	for k, u := range uu {
 		t.Run(k, func(t *testing.T) {
@@ -317,6 +333,10 @@ func TestComputeTrafficFlags(t *testing.T) {
 		assert.Equal(t, "a|-", r.Clusters)
 		assert.Equal(t, "1/1|-", r.Endpoints)
 		assert.Equal(t, "none", r.Failover)
+
+		// A cluster that can't be read may hold it too.
+		c := &clusterView{Name: "c", Display: "c", Err: errors.New("down")}
+		assert.Empty(t, only(t, cluster("a", 1, 1), b, c).Flags)
 	})
 
 	t.Run("no-outlier", func(t *testing.T) {

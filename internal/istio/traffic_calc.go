@@ -88,6 +88,8 @@ type clusterView struct {
 	// NoIstio is true if the cluster serves no Istio networking resources.
 	NoIstio bool
 	EW      ewState
+	// RootNS is the Istio root namespace, blank for the default one.
+	RootNS string
 	// Network is the Istio network of the cluster, blank if it tells none.
 	Network  string
 	Services map[string]*serviceView
@@ -278,27 +280,41 @@ func isEmpty(v any) bool {
 	}
 }
 
-// drsFor returns the DestinationRules of a cluster that apply to a service:
-// those that name it, else the wildcard ones that pin down the most of its
-// host, as a closer rule takes over from a wider one.
+// drsFor returns the DestinationRules of a cluster that apply to a service.
+// Those of the namespace of the service come first, then those of the root
+// namespace: a rule held elsewhere only serves the clients of its namespace.
+// Among them, the rules that name the service win, else the wildcard ones
+// that pin down the most of its host.
 func drsFor(c *clusterView, ns, name string) []*unstructured.Unstructured {
-	var (
-		out  []*unstructured.Unstructured
-		best = -1
-	)
-	for _, dr := range c.DRs {
-		host, _, _ := unstructured.NestedString(dr.Object, "spec", "host")
-		rank := hostRank(host, dr.GetNamespace(), ns, name)
-		switch {
-		case rank < 0 || rank < best:
-		case rank > best:
-			best, out = rank, []*unstructured.Unstructured{dr}
-		default:
-			out = append(out, dr)
+	root := c.RootNS
+	if root == "" {
+		root = DefaultRootNS
+	}
+	for _, owner := range []string{ns, root} {
+		var (
+			out  []*unstructured.Unstructured
+			best = -1
+		)
+		for _, dr := range c.DRs {
+			if dr.GetNamespace() != owner {
+				continue
+			}
+			host, _, _ := unstructured.NestedString(dr.Object, "spec", "host")
+			rank := hostRank(host, owner, ns, name)
+			switch {
+			case rank < 0 || rank < best:
+			case rank > best:
+				best, out = rank, []*unstructured.Unstructured{dr}
+			default:
+				out = append(out, dr)
+			}
+		}
+		if len(out) > 0 {
+			return out
 		}
 	}
 
-	return out
+	return nil
 }
 
 // vsFor returns the VirtualServices of a cluster that name a service, as a
@@ -320,15 +336,25 @@ func vsRefersTo(vs *unstructured.Unstructured, ns, name string) bool {
 	if slices.ContainsFunc(hosts, func(h string) bool { return hostMatches(h, owner, ns, name) }) {
 		return true
 	}
+	names := func(dst any) bool {
+		dm, _ := dst.(map[string]any)
+		h, _ := dm["host"].(string)
+
+		return hostMatches(h, owner, ns, name)
+	}
 	for _, proto := range []string{"http", "tls", "tcp"} {
 		routes, _, _ := unstructured.NestedSlice(vs.Object, "spec", proto)
 		for _, r := range routes {
 			rm, _ := r.(map[string]any)
+			// Traffic is sent to what a route mirrors to as well.
+			if names(rm["mirror"]) {
+				return true
+			}
 			dests, _ := rm["route"].([]any)
-			for _, d := range dests {
+			mirrors, _ := rm["mirrors"].([]any)
+			for _, d := range append(dests, mirrors...) {
 				dm, _ := d.(map[string]any)
-				dst, _ := dm["destination"].(map[string]any)
-				if h, _ := dst["host"].(string); hostMatches(h, owner, ns, name) {
+				if names(dm["destination"]) {
 					return true
 				}
 			}
@@ -551,6 +577,7 @@ func rowOf(cc []*clusterView, key string) TrafficRow {
 	}
 	var (
 		present        int
+		unread         bool
 		drSigs, vsSigs = map[string]struct{}{}, map[string]struct{}{}
 		flags          = map[string]bool{}
 	)
@@ -561,6 +588,7 @@ func rowOf(cc []*clusterView, key string) TrafficRow {
 		sv := cl.Services[key]
 		switch {
 		case cl.Err != nil:
+			unread = true
 			fill(i, unknownSlot)
 			continue
 		case sv == nil:
@@ -591,7 +619,8 @@ func rowOf(cc []*clusterView, key string) TrafficRow {
 		drSigs[signature(drs)] = struct{}{}
 		vsSigs[signature(vss)] = struct{}{}
 	}
-	flags[FlagSingleCluster] = present == 1
+	// A cluster that can't be read may hold the service too.
+	flags[FlagSingleCluster] = present == 1 && !unread
 	flags[FlagDRDrift] = len(drSigs) > 1
 	flags[FlagVSDrift] = len(vsSigs) > 1
 

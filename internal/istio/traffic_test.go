@@ -366,6 +366,13 @@ func TestTrafficEastWest(t *testing.T) {
 				o.Object["status"] = map[string]any{}
 			})
 		}, false},
+		"external-ip": {func(c *fakecluster.Cluster) {
+			gateway(c, func(o *unstructured.Unstructured) {
+				o.SetLabels(map[string]string{"istio": "eastwestgateway"})
+				o.Object["status"] = map[string]any{}
+				o.Object["spec"] = map[string]any{"externalIPs": []any{"192.0.2.20"}}
+			})
+		}, true},
 		"no-ready-endpoint": {func(c *fakecluster.Cluster) {
 			addEastWest(c, "istio-system", false)
 		}, false},
