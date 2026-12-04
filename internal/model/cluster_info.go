@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/gpu"
 	"github.com/derailed/k9s/internal/slogs"
 	"k8s.io/apimachinery/pkg/util/cache"
 )
@@ -56,6 +58,48 @@ type ClusterMeta struct {
 	Metrics MetricsInfo
 	// Fleet describes the fleet in fleet mode. It is nil with a single cluster.
 	Fleet *FleetMeta
+	// GPU tells what the GPUs of the cluster add up to. It is nil if it has
+	// none, or in fleet mode, where the fleet tells.
+	GPU *GPUMeta
+}
+
+// GPUMeta tells what the GPUs of a cluster, or of the clusters of a fleet, add
+// up to.
+type GPUMeta struct {
+	// Alloc is the number of GPUs the pods ask for, Total the number the nodes
+	// can allocate.
+	Alloc, Total int
+	// Util is the mean utilization of the devices it is known of, in percent.
+	// It is only worth telling if UtilKnown.
+	Util      int
+	UtilKnown bool
+	// Idle is the number of allocated GPUs that do nothing. It is only worth
+	// telling if IdleKnown.
+	Idle      int
+	IdleKnown bool
+	// Reporting is the number of clusters that told what their GPUs are.
+	Reporting int
+}
+
+// newGPUMeta returns what a sum of GPUs tells, nil if there are none.
+func newGPUMeta(s gpu.Summary, reporting int) *GPUMeta {
+	if s.Total <= 0 {
+		return nil
+	}
+	m := GPUMeta{Alloc: s.Alloc, Total: s.Total, Idle: s.Idle, IdleKnown: s.IdleKnown, Reporting: reporting}
+	if u, ok := s.AvgUtil(); ok {
+		m.Util, m.UtilKnown = int(math.Round(u)), true
+	}
+
+	return &m
+}
+
+func gpuDiffers(a, b *GPUMeta) bool {
+	if a == nil || b == nil {
+		return a != b
+	}
+
+	return *a != *b
 }
 
 // FleetMember describes a cluster of the fleet.
@@ -92,6 +136,9 @@ type FleetMeta struct {
 	Cpu, Mem int
 	// Measured counts the members that reported their usage.
 	Measured int
+	// GPU tells what the GPUs of the members add up to. It is nil if they have
+	// none.
+	GPU *GPUMeta
 }
 
 // Ready returns the number of members that are ready.
@@ -120,7 +167,7 @@ func fleetDiffers(a, b *FleetMeta) bool {
 		return a != b
 	}
 
-	return a.Name != b.Name || !slices.Equal(a.Members, b.Members)
+	return a.Name != b.Name || !slices.Equal(a.Members, b.Members) || gpuDiffers(a.GPU, b.GPU)
 }
 
 // FleetRef is a cluster of the fleet, as the header fetches its details.
@@ -136,6 +183,9 @@ type FleetRef struct {
 	// Metrics tells how the cluster's metrics source fares. It is nil if the
 	// cluster has no connection.
 	Metrics func() client.MetricsStatus
+	// GPU fetches what the cluster's GPUs add up to. It is nil if the cluster
+	// has no connection.
+	GPU func(context.Context) (gpu.Summary, error)
 }
 
 // FleetView lists the clusters of the fleet, the primary first.
@@ -163,7 +213,7 @@ func NewClusterMeta() *ClusterMeta {
 
 // Deltas diffs cluster meta return true if different, false otherwise.
 func (c *ClusterMeta) Deltas(n *ClusterMeta) bool {
-	if c.Cpu != n.Cpu || c.Mem != n.Mem || c.Ephemeral != n.Ephemeral || c.Metrics != n.Metrics {
+	if c.Cpu != n.Cpu || c.Mem != n.Mem || c.Ephemeral != n.Ephemeral || c.Metrics != n.Metrics || gpuDiffers(c.GPU, n.GPU) {
 		return true
 	}
 
@@ -193,6 +243,7 @@ type ClusterInfo struct {
 	fleetFn  FleetSource
 	versions map[string]string
 	loads    map[string]client.ClusterMetrics
+	gpus     map[string]gpu.Summary
 	// fetchTimeout bounds the wait for the members of a fleet.
 	fetchTimeout time.Duration
 }
@@ -264,10 +315,16 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 	if c.loads == nil {
 		c.loads = make(map[string]client.ClusterMetrics)
 	}
+	if c.gpus == nil {
+		c.gpus = make(map[string]gpu.Summary)
+	}
 	for _, m := range v.Members {
 		if m.Load == nil || m.Health != fleet.Ready {
 			// What can't be measured now doesn't count in the fleet's load.
 			delete(c.loads, m.Name)
+		}
+		if m.GPU == nil || m.Health != fleet.Ready {
+			delete(c.gpus, m.Name)
 		}
 	}
 	timeout := cmp.Or(c.fetchTimeout, fleetFetchTimeout)
@@ -301,6 +358,7 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 				}
 				c.mx.Unlock()
 			}
+			c.fetchGPU(ctx, &m)
 			ver, err := m.Version(ctx)
 			if err != nil || ver == "" {
 				return
@@ -343,7 +401,51 @@ wait:
 	meta.Measured = len(c.loads)
 	meta.Cpu, meta.Mem = client.ToPercentage(mx.UsedCPU, mx.AllocCPU), client.ToPercentage(mx.UsedMEM, mx.AllocMEM)
 
+	sum := c.gpuTotal()
+	meta.GPU = newGPUMeta(sum, len(c.gpus))
+
 	return meta
+}
+
+// fetchGPU keeps what the GPUs of a member add up to, or forgets it if they
+// can't be told.
+func (c *ClusterInfo) fetchGPU(ctx context.Context, m *FleetRef) {
+	if m.GPU == nil || m.Health != fleet.Ready {
+		return
+	}
+	sum, err := m.GPU(ctx)
+	c.mx.Lock()
+	defer c.mx.Unlock()
+	if err != nil {
+		delete(c.gpus, m.Name)
+		return
+	}
+	c.gpus[m.Name] = sum
+}
+
+// gpuTotal adds up the GPUs of the members. The lock is held.
+func (c *ClusterInfo) gpuTotal() gpu.Summary {
+	var sum gpu.Summary
+	for _, g := range c.gpus {
+		sum.Alloc, sum.Total = sum.Alloc+g.Alloc, sum.Total+g.Total
+		sum.Measured, sum.UtilSum = sum.Measured+g.Measured, sum.UtilSum+g.UtilSum
+		sum.Idle, sum.IdleKnown = sum.Idle+g.Idle, sum.IdleKnown || g.IdleKnown
+	}
+
+	return sum
+}
+
+// clusterGPU tells what the GPUs of the cluster add up to, nil if it has none
+// or they can't be told.
+func clusterGPU(fn func(context.Context) (gpu.Summary, error), f dao.Factory) *GPUMeta {
+	ctx, cancel := context.WithTimeout(context.Background(), f.Client().Config().CallTimeout())
+	defer cancel()
+	sum, err := fn(ctx)
+	if err != nil {
+		return nil
+	}
+
+	return newGPUMeta(sum, 1)
 }
 
 // Rebind points the model to a new factory without refreshing.
@@ -383,7 +485,11 @@ func (c *ClusterInfo) Refresh() {
 	fleetFn := c.fleetFn
 	c.mx.RUnlock()
 	if fleetFn != nil {
-		if v := fleetFn(); v != nil && len(v.Members) > 1 {
+		v := fleetFn()
+		if v != nil && len(v.Members) == 1 && v.Members[0].GPU != nil {
+			data.GPU = clusterGPU(v.Members[0].GPU, factory)
+		}
+		if v != nil && len(v.Members) > 1 {
 			data.Fleet = c.fleetMeta(v)
 			if data.Fleet.Measured > 0 {
 				data.Cpu, data.Mem = data.Fleet.Cpu, data.Fleet.Mem

@@ -67,6 +67,26 @@ func (e *Env) Collect(ctx context.Context, m *Member) Inventory {
 	}
 }
 
+// Load adds up the GPUs of a cluster for the header. A cluster whose nodes
+// can't allocate GPUs is asked for its nodes and nothing else: it adds up to
+// nothing. A source that fails leaves the sums of what the nodes and the pods
+// say.
+func (e *Env) Load(ctx context.Context, m *Member) (Summary, error) {
+	if !m.Ready || m.Factory == nil {
+		return Summary{}, fmt.Errorf("cluster %q is %s", m.Name, orStr(m.Health, "not connected"))
+	}
+	nodes, err := listNodes(m.Factory)
+	if err != nil || len(nodes) == 0 {
+		return Summary{}, err
+	}
+	inv := e.Collect(ctx, m)
+	if inv.Err != nil {
+		return Summary{}, inv.Err
+	}
+
+	return Summarize(inv), nil
+}
+
 func orStr(a, b string) string {
 	if a != "" {
 		return a
