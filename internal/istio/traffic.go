@@ -193,6 +193,7 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 		nodeErr              error
 		ew                   bool
 		ewErr                error
+		network              string
 		drVersion, vsVersion string
 		nodeLabels           = map[string]map[string]string{}
 		listInto             = func(dst *[]*unstructured.Unstructured, err *error, gvr schema.GroupVersionResource, ns string) {
@@ -200,7 +201,7 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 			*dst, *err = listAll(cctx, dial, gvr, ns)
 		}
 	)
-	wg.Add(6)
+	wg.Add(7)
 	go listInto(&svcs, &svcErr, svcGVR, ns)
 	go listInto(&slcs, &sliceErr, sliceGVR, ns)
 	go listInto(&nodes, &nodeErr, nodeGVR, client.BlankNamespace)
@@ -215,6 +216,13 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 	go func() {
 		defer wg.Done()
 		ew, ewErr = eastWest(cctx, dial, e.rootNS())
+	}()
+	go func() {
+		defer wg.Done()
+		// A cluster whose root namespace can't be read tells no network.
+		if o, err := dial.Resource(client.NsGVR.GVR()).Get(cctx, e.rootNS(), metav1.GetOptions{}); err == nil {
+			network = o.GetLabels()[networkLabel]
+		}
 	}()
 	wg.Wait()
 
@@ -232,7 +240,7 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 		}
 	}
 	cv.NoIstio = drVersion == "" && vsVersion == ""
-	cv.DRs, cv.VSs = drs, vss
+	cv.DRs, cv.VSs, cv.Network = drs, vss, network
 	cv.Services = buildServices(svcs, slcs, nodeLabels)
 	switch {
 	case ewErr != nil:
@@ -326,12 +334,14 @@ func TrafficDiffOf(ctx context.Context, e *Env, ns, name string) (string, error)
 		key         = ns + "/" + name
 	)
 	for _, c := range cc {
-		order = append(order, c.Name)
 		names[c.Name] = c.alias()
+		// What a cluster that can't be read holds is not known: it is no
+		// part of the comparison.
 		if c.Err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", c.alias(), c.Err))
 			continue
 		}
+		order = append(order, c.Name)
 		if c.Services[key] == nil {
 			continue
 		}
