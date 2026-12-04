@@ -144,7 +144,9 @@ func (n *Node) Get(ctx context.Context, path string) (runtime.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	oo, err := n.Resource.List(ctx, "")
+	// Wait for the informer: a node asked for right away, as on a cluster that
+	// was not looked at yet, is there, only not cached yet.
+	oo, err := n.getFactory().List(n.gvr, client.BlankNamespace, true, labels.Everything())
 	if err != nil {
 		return nil, err
 	}

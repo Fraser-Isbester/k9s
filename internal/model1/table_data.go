@@ -109,6 +109,7 @@ func (t *TableData) Sort(sc SortColumn) {
 	if idx < 0 {
 		return
 	}
+	_, t.rowEvents.clusterCol = t.HeadCol(ClusterColName, true)
 	t.rowEvents.Sort(
 		t.GetNamespace(),
 		idx,

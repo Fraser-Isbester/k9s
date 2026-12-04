@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal"
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/slogs"
 	"k8s.io/apimachinery/pkg/labels"
@@ -28,6 +29,9 @@ const (
 
 	// TallyFmt represents the clusters tally of a view merged across a fleet.
 	TallyFmt = "[%s:bg:b]⎈%d/%d[fg:bg:-] "
+
+	// TallyNAFmt represents the clusters of a fleet that do not have the resource.
+	TallyNAFmt = "[fg:bg:-]+%dn/a[fg:bg:-] "
 
 	// TallyWarnFmt represents the tally of a fleet where some cluster is not healthy.
 	TallyWarnFmt = "[%s::b]⎈%d/%d[-::-] "
@@ -76,6 +80,8 @@ func ExtractLabelSelector(s string) (labels.Selector, error) {
 
 // SkinTitle decorates a title.
 func SkinTitle(fmat string, style *config.Frame) string {
+	// A cluster qualified path is for the app, not for the screen.
+	fmat = client.ScrubClusterSep(fmat)
 	bgColor := style.Title.BgColor
 	if bgColor == config.DefaultColor {
 		bgColor = config.TransparentColor

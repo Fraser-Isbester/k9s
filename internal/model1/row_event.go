@@ -96,6 +96,9 @@ type reIndex map[string]int
 type RowEvents struct {
 	events []RowEvent
 	index  reIndex
+	// clusterCol is the index of the cluster column rows of a merged table
+	// show, -1 if there is none. A merged table leads with it, hence the default.
+	clusterCol int
 }
 
 func NewRowEvents(size int) *RowEvents {
@@ -285,6 +288,7 @@ func (r *RowEvents) Sort(ns string, sortCol int, isDuration, numCol, isCapacity,
 		IsDuration: isDuration,
 		IsCapacity: isCapacity,
 		IsAge:      isAge,
+		ClusterCol: r.clusterCol,
 	}
 	sort.Sort(t)
 	r.reindex()
@@ -310,6 +314,7 @@ type RowEventSorter struct {
 	IsCapacity bool
 	IsAge      bool
 	Asc        bool
+	ClusterCol int
 }
 
 func (r RowEventSorter) Len() int {
@@ -322,7 +327,7 @@ func (r RowEventSorter) Swap(i, j int) {
 
 func (r RowEventSorter) Less(i, j int) bool {
 	r1, r2 := r.Events.events[i].Row, r.Events.events[j].Row
-	less := lessRow(r.IsAge, r.IsNumber, r.IsDuration, r.IsCapacity, r.Index, r1, r2)
+	less := lessRow(r.IsAge, r.IsNumber, r.IsDuration, r.IsCapacity, r.Index, r.ClusterCol, r1, r2)
 	if r.Asc {
 		return less
 	}

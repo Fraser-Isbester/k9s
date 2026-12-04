@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/tcell/v2"
 	"gopkg.in/yaml.v3"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 )
@@ -246,6 +247,12 @@ func validateDecorations(sel FleetSelection) error {
 		return errs
 	}
 
+	for _, k := range slices.Sorted(maps.Keys(sel.Colors)) {
+		if c := sel.Colors[k]; !isColor(c) {
+			errs = errors.Join(errs, fmt.Errorf("color %q for context %q is not a color", c, k))
+		}
+	}
+
 	seen := make(map[string]string, len(sel.Aliases))
 	for _, k := range slices.Sorted(maps.Keys(sel.Aliases)) {
 		a := sel.Aliases[k]
@@ -263,6 +270,12 @@ func validateDecorations(sel FleetSelection) error {
 	}
 
 	return errs
+}
+
+// isColor returns true if a color is one a skin could name: a color name or a
+// #rrggbb value.
+func isColor(c string) bool {
+	return c == string(DefaultColor) || (c != "" && NewColor(c).Color() != tcell.ColorDefault)
 }
 
 func availableFleets(ff map[string]*Fleet) string {

@@ -18,7 +18,10 @@ type LogOptions struct {
 	Path           string
 	// Cluster is the display name of the cluster the path lives in. It is
 	// blank unless logs of several clusters are tailed together.
-	Cluster          string
+	Cluster string
+	// ClusterColor is the color the cluster is shown in, a tview color. It is
+	// blank if the cluster has none.
+	ClusterColor     string
 	Container        string
 	DefaultContainer string
 	SinceTime        string
@@ -49,6 +52,7 @@ func (o *LogOptions) Clone() *LogOptions {
 	return &LogOptions{
 		Path:             o.Path,
 		Cluster:          o.Cluster,
+		ClusterColor:     o.ClusterColor,
 		Resume:           o.Resume,
 		Container:        o.Container,
 		DefaultContainer: o.DefaultContainer,
@@ -133,7 +137,7 @@ func (o *LogOptions) ToLogItem(bytes []byte) *LogItem {
 	if len(bytes) == 0 {
 		return item
 	}
-	item.Cluster = o.Cluster
+	item.Cluster, item.ClusterColor = o.Cluster, o.ClusterColor
 	item.SingleContainer = o.SingleContainer
 	if item.SingleContainer {
 		item.Container = o.Container
@@ -161,7 +165,7 @@ func (o *LogOptions) StreamID() StreamID {
 // ToErrLogItem returns an error line of the stream.
 func (o *LogOptions) ToErrLogItem(err error) *LogItem {
 	item := NewErrLogItem(err)
-	item.Cluster = o.Cluster
+	item.Cluster, item.ClusterColor = o.Cluster, o.ClusterColor
 
 	return item
 }

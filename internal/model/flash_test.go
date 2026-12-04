@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/stretchr/testify/assert"
 )
@@ -100,4 +101,12 @@ func (f *flash) listen(c model.FlashChan) {
 		}
 		f.mx.Unlock()
 	}
+}
+
+func TestFlashHidesClusterSeparator(t *testing.T) {
+	f := model.NewFlash(time.Millisecond)
+	f.SetMessage(model.FlashWarn, "Cannot delete "+client.ClusterFQN("west", "default/web"))
+
+	m := <-f.Channel()
+	assert.Equal(t, "Cannot delete default/web@west", m.Text)
 }

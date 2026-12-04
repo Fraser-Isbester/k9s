@@ -62,3 +62,13 @@ func (c) Stop()                                  {}
 func (c) Init(context.Context) error             { return nil }
 func (c) SetFilter(string, bool)                 {}
 func (c) SetLabelSelector(labels.Selector, bool) {}
+
+func TestCrumbsHideClusterSeparator(t *testing.T) {
+	v := ui.NewCrumbs(config.NewStyles())
+	v.StackPushed(makeComponent("pods"))
+	v.StackPushed(makeComponent("describe(arn:aws:eks:us-east-1:123:cluster/prod\x1fdefault/web)"))
+
+	got := v.GetText(false)
+	assert.NotContains(t, got, "\x1f")
+	assert.Contains(t, got, "describe(default/web@arn:aws:eks:us-east-1:123:cluster/prod)")
+}

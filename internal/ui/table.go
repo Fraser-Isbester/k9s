@@ -60,11 +60,14 @@ type Table struct {
 	fullGVR        bool
 	tally          fleetTally
 	aliases        map[string]string
+	colors         map[string]tcell.Color
 }
 
-// fleetTally counts the clusters of a fleet that contribute to the table.
+// fleetTally counts the clusters of a fleet that contribute to the table: ok
+// of the total that have the resource are healthy. The clusters that do not
+// have the resource are counted apart, they are not unhealthy.
 type fleetTally struct {
-	ok, total int
+	ok, total, na int
 }
 
 // NewTable returns a new table view.
@@ -91,13 +94,22 @@ func (t *Table) SetFullGVR(b bool) {
 	t.fullGVR = b
 }
 
-// SetFleetTally records how many of the clusters merged in the table are
-// healthy. A blank total clears the tally.
-func (t *Table) SetFleetTally(ok, total int) {
+// SetFleetTally records how many of the clusters merged in the table that have
+// the resource are healthy, and how many clusters do not have it. A blank
+// total and none missing clears the tally.
+func (t *Table) SetFleetTally(ok, total, na int) {
 	t.mx.Lock()
 	defer t.mx.Unlock()
 
-	t.tally = fleetTally{ok: ok, total: total}
+	t.tally = fleetTally{ok: ok, total: total, na: na}
+}
+
+// FleetNA returns how many clusters do not have the resource of the table.
+func (t *Table) FleetNA() int {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.tally.na
 }
 
 // FleetTally returns how many clusters are healthy out of how many are merged
@@ -118,6 +130,32 @@ func (t *Table) SetClusterAliases(aa map[string]string) {
 	t.aliases = aa
 }
 
+// SetClusterColors sets the colors the cluster cell of a merged table is shown
+// in, by cluster. A color that can't be made sense of is left out.
+func (t *Table) SetClusterColors(cc map[string]string) {
+	colors := make(map[string]tcell.Color, len(cc))
+	for k, v := range cc {
+		if c := config.NewColor(v).Color(); c != tcell.ColorDefault {
+			colors[k] = c
+		}
+	}
+
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.colors = colors
+}
+
+// clusterColor returns the color of a cluster, if it has one.
+func (t *Table) clusterColor(cluster string) (tcell.Color, bool) {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	c, ok := t.colors[cluster]
+
+	return c, ok
+}
+
 func (t *Table) clusterAliases() map[string]string {
 	t.mx.RLock()
 	defer t.mx.RUnlock()
@@ -135,9 +173,10 @@ func (t *Table) applyClusterAliases(data *model1.TableData) {
 	if !ok {
 		return
 	}
-	data.RowsRange(func(_ int, re model1.RowEvent) bool {
+	data.RowsRange(func(i int, re model1.RowEvent) bool {
 		if alias, ok := aa[re.Row.Cluster]; ok && idx < len(re.Row.Fields) {
 			re.Row.Fields[idx] = alias
+			data.SetRow(i, &re)
 		}
 
 		return true
@@ -597,6 +636,10 @@ func (t *Table) buildRow(r int, re, ore *model1.RowEvent, h model1.Header, pads 
 		cell.SetAlign(h[c].Align)
 		fgColor := color(ns, h, re)
 		cell.SetTextColor(fgColor)
+		if cc, ok := t.clusterColor(re.Row.Cluster); ok && h[c].Name == model1.ClusterColName {
+			// The cluster is told by its color. Rows keep the color of their status elsewhere.
+			cell.SetTextColor(cc)
+		}
 		if marked {
 			cell.SetTextColor(t.styles.Table().MarkColor.Color())
 		}
@@ -796,14 +839,23 @@ func (t *Table) styleTitle() string {
 // warning color if some are not. It is blank for a table that is not merged.
 func (t *Table) tallyTitle(styles *config.Frame) string {
 	ok, total := t.FleetTally()
-	if total == 0 {
+	na := t.FleetNA()
+	if total == 0 && na == 0 {
 		return ""
 	}
+
+	// The clusters that lack the resource don't count for or against the fleet.
+	var title string
 	if ok >= total {
-		return SkinTitle(fmt.Sprintf(TallyFmt, "count", ok, total), styles)
+		title = SkinTitle(fmt.Sprintf(TallyFmt, "count", ok, total), styles)
+	} else {
+		title = fmt.Sprintf(TallyWarnFmt, t.styles.Body().LogoColorWarn.String(), ok, total)
+	}
+	if na > 0 {
+		title += SkinTitle(fmt.Sprintf(TallyNAFmt, na), styles)
 	}
 
-	return fmt.Sprintf(TallyWarnFmt, t.styles.Body().LogoColorWarn.String(), ok, total)
+	return title
 }
 
 // ROIndicator returns an icon showing whether the session is in readonly mode or not.

@@ -86,6 +86,23 @@ func SplitClusterFQN(p string) (cluster, rest string) {
 	return "", p
 }
 
+// qualifiedRX matches the cluster qualified path in a text: the cluster, and
+// the path that follows the separator.
+var qualifiedRX = regexp.MustCompile("([^\\s\"'`(\\[,;]+)" + ClusterSep + "([^\\s\"'`)\\],;]+)")
+
+// ScrubClusterSep makes a text that holds cluster qualified paths fit for
+// humans: ns/name@cluster stands for the raw path. It is a safety net for the
+// text sinks of the UI, where the separator must never reach the screen. Any
+// separator it can't make sense of is replaced by an at sign.
+func ScrubClusterSep(s string) string {
+	if !strings.Contains(s, ClusterSep) {
+		return s
+	}
+	s = qualifiedRX.ReplaceAllString(s, "$2@$1")
+
+	return strings.ReplaceAll(s, ClusterSep, "@")
+}
+
 // ErrWrongCluster is returned when a path names another cluster than the one a
 // connection or factory is bound to.
 var ErrWrongCluster = errors.New("path belongs to another cluster")

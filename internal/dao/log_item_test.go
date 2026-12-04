@@ -246,3 +246,40 @@ func BenchmarkLogItemRenderNoTS(b *testing.B) {
 		i.Render("yellow", false, bb)
 	}
 }
+
+func TestLogItemClusterColor(t *testing.T) {
+	uu := map[string]struct {
+		item dao.LogItem
+		e    string
+	}{
+		"cluster-pod": {
+			item: dao.LogItem{Cluster: "east", ClusterColor: "#ffa500", Pod: "fred", Container: "blee", SingleContainer: true, Bytes: []byte("ts line\n")},
+			e:    "[#ffa500::]east[yellow::]/fred[-::] line\n",
+		},
+		"cluster-only": {
+			item: dao.LogItem{Cluster: "east", ClusterColor: "#ffa500", Bytes: []byte("ts line\n")},
+			e:    "[#ffa500::]east[-::] line\n",
+		},
+		"no-color-is-the-stream-color": {
+			item: dao.LogItem{Cluster: "east", Pod: "fred", Container: "blee", SingleContainer: true, Bytes: []byte("ts line\n")},
+			e:    "[yellow::]east/fred[-::] line\n",
+		},
+	}
+
+	for k := range uu {
+		u := uu[k]
+		t.Run(k, func(t *testing.T) {
+			var bb bytes.Buffer
+			u.item.Render("yellow", false, &bb)
+			assert.Equal(t, u.e, bb.String())
+		})
+	}
+}
+
+func TestLogOptionsClusterColor(t *testing.T) {
+	o := dao.LogOptions{Path: "blee/fred", Container: "c", Cluster: "east", ClusterColor: "#ffa500"}
+
+	assert.Equal(t, "#ffa500", o.Clone().ClusterColor)
+	assert.Equal(t, "#ffa500", o.ToLogItem([]byte("ts line\n")).ClusterColor)
+	assert.Equal(t, "#ffa500", o.ToErrLogItem(errors.New("boom")).ClusterColor)
+}

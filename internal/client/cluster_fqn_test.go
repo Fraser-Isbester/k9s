@@ -48,3 +48,29 @@ func TestSplitClusterFQNUnqualified(t *testing.T) {
 	assert.Empty(t, c)
 	assert.Equal(t, "ns/n", p)
 }
+
+func TestScrubClusterSep(t *testing.T) {
+	const eks = "arn:aws:eks:us-east-1:123:cluster/prod"
+
+	uu := map[string]struct {
+		in, e string
+	}{
+		"clean":     {in: "Delete default/web", e: "Delete default/web"},
+		"path":      {in: client.ClusterFQN("west", "default/web"), e: "default/web@west"},
+		"eks":       {in: client.ClusterFQN(eks, "default/web"), e: "default/web@" + eks},
+		"sentence":  {in: "Delete pods " + client.ClusterFQN("west", "default/web") + " now", e: "Delete pods default/web@west now"},
+		"title":     {in: "Describe(" + client.ClusterFQN(eks, "default/web") + ")", e: "Describe(default/web@" + eks + ")"},
+		"two":       {in: client.ClusterFQN("a", "x/y") + ", " + client.ClusterFQN("b", "x/z"), e: "x/y@a, x/z@b"},
+		"dangling":  {in: "oops \x1f end", e: "oops @ end"},
+		"no-origin": {in: "\x1fdefault/web", e: "@default/web"},
+	}
+
+	for k := range uu {
+		u := uu[k]
+		t.Run(k, func(t *testing.T) {
+			got := client.ScrubClusterSep(u.in)
+			assert.Equal(t, u.e, got)
+			assert.NotContains(t, got, client.ClusterSep)
+		})
+	}
+}

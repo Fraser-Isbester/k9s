@@ -81,6 +81,9 @@ type RowSorter struct {
 	IsDuration bool
 	IsCapacity bool
 	Asc        bool
+	// ClusterCol is the index of the cluster column of merged rows, -1 if there
+	// is none. A merged table leads with it, hence the default.
+	ClusterCol int
 }
 
 func (s RowSorter) Len() int {
@@ -93,8 +96,7 @@ func (s RowSorter) Swap(i, j int) {
 
 func (s RowSorter) Less(i, j int) bool {
 	v1, v2 := s.Rows[i].Fields[s.Index], s.Rows[j].Fields[s.Index]
-	id1, id2 := s.Rows[i].ID, s.Rows[j].ID
-	less := Less(s.IsNumber, s.IsDuration, s.IsCapacity, id1, id2, v1, v2)
+	less := lessValues(s.IsNumber, s.IsDuration, s.IsCapacity, s.ClusterCol, &s.Rows[i], &s.Rows[j], v1, v2)
 	if s.Asc {
 		return less
 	}

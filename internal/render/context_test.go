@@ -19,6 +19,19 @@ func TestContextHeader(t *testing.T) {
 	assert.Len(t, c.Header(""), 6)
 }
 
+// The fleet columns are for the default view, not only for the wide one.
+func TestContextHeaderFleetColumnsAreNotWide(t *testing.T) {
+	var c render.Context
+
+	for _, name := range []string{"FLEET", "HEALTH"} {
+		idx, ok := c.Header("").IndexOf(name, false)
+		require.True(t, ok, name)
+		col := c.Header("")[idx]
+		assert.False(t, col.Wide, name)
+		assert.False(t, col.Hide, name)
+	}
+}
+
 func TestContextRender(t *testing.T) {
 	uu := map[string]struct {
 		ctx *render.NamedContext

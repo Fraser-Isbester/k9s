@@ -19,7 +19,9 @@ var ItemEOF = new(LogItem)
 type LogItem struct {
 	// Cluster is the display name of the cluster the line comes from. It is
 	// blank unless the logs of several clusters are tailed together.
-	Cluster         string
+	Cluster string
+	// ClusterColor is the color the cluster is shown in, if it has one.
+	ClusterColor    string
 	Pod, Container  string
 	SingleContainer bool
 	Bytes           []byte
@@ -98,8 +100,16 @@ func (l *LogItem) Render(paint string, showTime bool, bb *bytes.Buffer) {
 
 	prefixed := l.Pod != "" || l.Cluster != ""
 	if l.Cluster != "" {
-		bb.WriteString("[" + paint + "::]" + tview.Escape(l.Cluster))
+		// The cluster is told by its own color, if it has one, and the pod by its.
+		clr := paint
+		if l.ClusterColor != "" {
+			clr = l.ClusterColor
+		}
+		bb.WriteString("[" + clr + "::]" + tview.Escape(l.Cluster))
 		if l.Pod != "" {
+			if l.ClusterColor != "" {
+				bb.WriteString("[" + paint + "::]")
+			}
 			bb.WriteString("/")
 		}
 	}

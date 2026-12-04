@@ -47,6 +47,18 @@ func TestResolveFleet(t *testing.T) {
 			Contexts: []string{"ct-1-1", "ct-1-2"},
 			Colors:   map[string]string{"zzz": "red"},
 		},
+		"badhue": {
+			Contexts: []string{"ct-1-1", "ct-1-2"},
+			Colors:   map[string]string{"ct-1-1": "orange", "ct-1-2": "chartreusish"},
+		},
+		"badhex": {
+			Contexts: []string{"ct-1-1", "ct-1-2"},
+			Colors:   map[string]string{"ct-1-1": "#12345"},
+		},
+		"hexhue": {
+			Contexts: []string{"ct-1-1", "ct-1-2"},
+			Colors:   map[string]string{"ct-1-1": "#ff8800", "ct-1-2": "dodgerblue"},
+		},
 		"empty": {Contexts: []string{" ", ""}},
 	}
 
@@ -72,7 +84,7 @@ func TestResolveFleet(t *testing.T) {
 		},
 		"fleet-unknown": {
 			fleet: "nope",
-			err:   `fleet "nope" not found in config, available fleets: badal, badcol, clash, dupal, empty, ghost, other, prod, selfal, solo`,
+			err:   `fleet "nope" not found in config, available fleets: badal, badcol, badhex, badhue, clash, dupal, empty, ghost, hexhue, other, prod, selfal, solo`,
 		},
 		"adhoc-unknown-all": {
 			contexts: []string{"ct-1-1", "x", "y", "x"},
@@ -156,6 +168,24 @@ func TestResolveFleet(t *testing.T) {
 		"alias-unknown-key": {
 			fleet: "badal",
 			err:   `alias key "zzz" is not a context of the fleet`,
+		},
+		"color-unknown-name": {
+			fleet: "badhue",
+			err:   `color "chartreusish" for context "ct-1-2" is not a color`,
+		},
+		"color-bad-hex": {
+			fleet: "badhex",
+			err:   `color "#12345" for context "ct-1-1" is not a color`,
+		},
+		"color-hex-and-names": {
+			fleet: "hexhue",
+			want: config.FleetSelection{
+				Name:     "hexhue",
+				Contexts: []string{"ct-1-1", "ct-1-2"},
+				Primary:  "ct-1-1",
+				Colors:   map[string]string{"ct-1-1": "#ff8800", "ct-1-2": "dodgerblue"},
+			},
+			isFleet: true,
 		},
 		"color-unknown-key": {
 			fleet: "badcol",

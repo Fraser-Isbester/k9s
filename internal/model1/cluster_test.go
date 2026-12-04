@@ -90,3 +90,23 @@ func TestLabelizeKeepsClusterColumn(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "east", got.Row.Cluster)
 }
+
+func TestTiesBreakOnTheClusterLabel(t *testing.T) {
+	mk := func(cluster, label string) model1.RowEvent {
+		return model1.NewRowEvent(model1.EventAdd, model1.Row{
+			ID:      client.ClusterFQN(cluster, "ns/a"),
+			Cluster: cluster,
+			Fields:  model1.Fields{label, "Running"},
+		})
+	}
+	// East is shown as "zulu" and west as "alpha": rows sort on what they show.
+	re := model1.NewRowEventsWithEvts(mk("east", "zulu"), mk("west", "alpha"))
+	re.Sort("", 1, false, false, false, false, true)
+
+	var got []string
+	re.Range(func(_ int, e model1.RowEvent) bool {
+		got = append(got, e.Row.Fields[0])
+		return true
+	})
+	assert.Equal(t, []string{"alpha", "zulu"}, got)
+}

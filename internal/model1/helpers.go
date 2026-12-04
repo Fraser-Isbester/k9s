@@ -191,7 +191,27 @@ func capacityToNumber(capacity string) int64 {
 
 // Less return true if v1 sorts before v2.
 func Less(isNumber, isDuration, isCapacity bool, id1, id2, v1, v2 string) bool {
-	var less, equal bool
+	less, tie := compareValues(isNumber, isDuration, isCapacity, v1, v2)
+	if tie {
+		return idLess(id1, id2)
+	}
+
+	return less
+}
+
+// lessValues is Less for rows: ties are broken by what the rows are shown as.
+func lessValues(isNumber, isDuration, isCapacity bool, clusterCol int, r1, r2 *Row, v1, v2 string) bool {
+	less, tie := compareValues(isNumber, isDuration, isCapacity, v1, v2)
+	if tie {
+		return rowIDLess(r1, r2, clusterCol)
+	}
+
+	return less
+}
+
+// compareValues compares two cell values, and says if they tie.
+func compareValues(isNumber, isDuration, isCapacity bool, v1, v2 string) (less, tie bool) {
+	var equal bool
 	switch {
 	case isNumber:
 		less = lessNumber(v1, v2)
@@ -202,26 +222,23 @@ func Less(isNumber, isDuration, isCapacity bool, id1, id2, v1, v2 string) bool {
 	default:
 		less = sortorder.NaturalLess(v1, v2)
 	}
-	if v1 == v2 || equal {
-		return idLess(id1, id2)
-	}
 
-	return less
+	return less, v1 == v2 || equal
 }
 
 // lessRow returns true if r1 should sort before r2 in ascending order.
 // When isAge is true, every row must carry a non-zero Row.Age; callers check
 // this so the whole sort uses one comparison and stays transitive.
-func lessRow(isAge, isNumber, isDuration, isCapacity bool, idx int, r1, r2 Row) bool {
+func lessRow(isAge, isNumber, isDuration, isCapacity bool, idx, clusterCol int, r1, r2 Row) bool {
 	if isAge {
 		if r1.Age.Equal(r2.Age) {
-			return idLess(r1.ID, r2.ID)
+			return rowIDLess(&r1, &r2, clusterCol)
 		}
 		// Later creation time means younger, i.e. smaller age, which sorts first.
 		return r1.Age.After(r2.Age)
 	}
 	v1, v2 := r1.Fields[idx], r2.Fields[idx]
-	return Less(isNumber, isDuration, isCapacity, r1.ID, r2.ID, v1, v2)
+	return lessValues(isNumber, isDuration, isCapacity, clusterCol, &r1, &r2, v1, v2)
 }
 
 func lessDuration(s1, s2 string) (less, equal bool) {

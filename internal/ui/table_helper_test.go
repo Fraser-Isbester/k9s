@@ -6,6 +6,7 @@ package ui
 import (
 	"testing"
 
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/labels"
@@ -60,4 +61,12 @@ func TestExtractLabelSelector(t *testing.T) {
 			assert.Equal(t, u.e, sel)
 		})
 	}
+}
+
+func TestSkinTitleHidesClusterSeparator(t *testing.T) {
+	styles := config.NewStyles().Frame()
+	got := SkinTitle(" pods(arn:aws:eks:us-east-1:123:cluster/prod\x1fdefault/web)[1] ", &styles)
+
+	assert.NotContains(t, got, "\x1f")
+	assert.Contains(t, got, "default/web@arn:aws:eks:us-east-1:123:cluster/prod")
 }
