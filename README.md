@@ -464,6 +464,31 @@ K9s uses aliases to navigate most K8s resources.
 
 You can now override the context portForward default address configuration by setting an env variable that can override all clusters portForward local address using `K9S_DEFAULT_PF_ADDRESS=a.b.c.d`
 
+### Fleets
+
+A fleet is a named set of kube contexts that K9s connects to in a single session. Define fleets in your K9s `config.yaml`:
+
+```yaml
+k9s:
+  fleets:
+    prod:
+      contexts: [prod-use1, prod-euw1, prod-apse2]
+      aliases:            # optional short display names
+        prod-use1: use1
+      colors:             # optional per-cluster colors
+        prod-use1: orange
+```
+
+Then pick one at launch:
+
+```shell
+k9s --fleet prod                     # a fleet from config
+k9s --contexts prod-use1,prod-euw1   # ad-hoc fleet, comma separated and/or repeated
+k9s --fleet prod --context prod-euw1 # --context selects the primary cluster, which must be a member
+```
+
+Without `--context`, the primary is the kubeconfig current-context if it is a member, else the first listed context. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
+
 
 Clipboard behavior can also be controlled via environment variables:
 

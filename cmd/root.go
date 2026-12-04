@@ -113,9 +113,13 @@ func run(*cobra.Command, []string) error {
 	})))
 
 	cfg, err := loadConfiguration()
+	if cfg == nil {
+		// Fleet selection errors can't be recovered from.
+		return err
+	}
 	if err != nil {
 		// Only warn if there's an actual context configured
-		if cfg != nil && cfg.K9s.ActiveContextName() != "" {
+		if cfg.K9s.ActiveContextName() != "" {
 			slog.Warn("Fail to load global/context configuration", slogs.Error, err)
 		}
 	}
@@ -144,15 +148,26 @@ func loadConfiguration() (*config.Config, error) {
 	k9sCfg := config.NewConfig(k8sCfg)
 	var errs error
 
+	// Fleets live in the config file, so load it before dialing anything.
+	if err := k9sCfg.Load(config.AppConfigFile, false); err != nil {
+		errs = errors.Join(errs, err)
+	}
+	sel, err := k9sCfg.ResolveFleet(k9sFlags, k8sFlags)
+	if err != nil {
+		return nil, fmt.Errorf("fleet selection failed: %w", err)
+	}
+	k9sCfg.SetFleetSelection(sel)
+	if sel.IsFleet() {
+		// Single cluster startup runs unchanged against the primary.
+		k8sFlags.Context = &sel.Primary
+	}
+
 	conn, err := client.InitConnection(k8sCfg, slog.Default())
 	if err != nil {
 		errs = errors.Join(errs, err)
 	}
 	k9sCfg.SetConnection(conn)
 
-	if err := k9sCfg.Load(config.AppConfigFile, false); err != nil {
-		errs = errors.Join(errs, err)
-	}
 	k9sCfg.K9s.Override(k9sFlags)
 	if err := k9sCfg.Refine(k8sFlags, k9sFlags, k8sCfg); err != nil {
 		slog.Error("Fail to refine k9s config", slogs.Error, err)
@@ -282,7 +297,18 @@ func initK9sFlags() {
 		"",
 		"Sets a path to a dir for a screen dumps",
 	)
-	rootCmd.Flags()
+	rootCmd.Flags().StringSliceVar(
+		k9sFlags.Contexts,
+		"contexts",
+		nil,
+		"Comma separated kubeconfig contexts to connect to at once (repeatable)",
+	)
+	rootCmd.Flags().StringVar(
+		k9sFlags.Fleet,
+		"fleet",
+		"",
+		"The name of a fleet of contexts defined in the K9s config",
+	)
 }
 
 func initK8sFlags() {
@@ -398,6 +424,19 @@ func initK8sFlagCompletion() {
 	_ = rootCmd.RegisterFlagCompletionFunc("context", k8sFlagCompletion(func(cfg *api.Config) map[string]*api.Context {
 		return cfg.Contexts
 	}))
+
+	_ = rootCmd.RegisterFlagCompletionFunc("contexts", k8sFlagCompletion(func(cfg *api.Config) map[string]*api.Context {
+		return cfg.Contexts
+	}))
+
+	_ = rootCmd.RegisterFlagCompletionFunc("fleet", func(_ *cobra.Command, _ []string, s string) ([]string, cobra.ShellCompDirective) {
+		names := make(map[string]struct{})
+		for _, n := range config.FleetNames(config.AppConfigFile) {
+			names[n] = struct{}{}
+		}
+
+		return filterFlagCompletions(names, s)
+	})
 
 	_ = rootCmd.RegisterFlagCompletionFunc("cluster", k8sFlagCompletion(func(cfg *api.Config) map[string]*api.Cluster {
 		return cfg.Clusters

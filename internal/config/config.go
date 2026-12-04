@@ -26,6 +26,7 @@ type Config struct {
 	K9s      *K9s `yaml:"k9s" json:"k9s"`
 	conn     client.Connection
 	settings data.KubeSettings
+	fleet    FleetSelection
 	mx       sync.RWMutex
 }
 

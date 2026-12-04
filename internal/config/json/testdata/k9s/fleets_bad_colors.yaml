@@ -1,0 +1,5 @@
+k9s:
+  fleets:
+    prod:
+      contexts: [a]
+      colors: [red]

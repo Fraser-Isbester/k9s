@@ -29,6 +29,10 @@ type Flags struct {
 	Splashless    *bool
 	Invert        *bool
 	ScreenDumpDir *string
+	// Contexts is the ad-hoc fleet from --contexts.
+	Contexts *[]string
+	// Fleet is the config fleet name from --fleet.
+	Fleet *string
 }
 
 // NewFlags returns new configuration flags.
@@ -47,6 +51,8 @@ func NewFlags() *Flags {
 		Splashless:    boolPtr(false),
 		Invert:        boolPtr(false),
 		ScreenDumpDir: strPtr(AppDumpsDir),
+		Contexts:      &[]string{},
+		Fleet:         strPtr(""),
 	}
 }
 
