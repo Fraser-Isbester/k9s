@@ -73,6 +73,9 @@ var (
 		"alias",
 		"aliases",
 	)
+	agentCmd = sets.New(
+		"agent",
+	)
 	xrayCmd = sets.New(
 		"x",
 		"xr",
