@@ -29,6 +29,7 @@ type Menu struct {
 	*tview.Table
 
 	styles *config.Styles
+	pinned model.MenuHints
 }
 
 // NewMenu returns a new menu.
@@ -75,8 +76,20 @@ func (m *Menu) StackTop(t model.Component) {
 	m.HydrateMenu(t.Hints())
 }
 
+// Pin shows hh in place of the hints of the views, until it is called with
+// none. It is how a panel that has the keyboard tells which keys it takes.
+func (m *Menu) Pin(hh model.MenuHints) {
+	m.pinned = hh
+	if hh != nil {
+		m.HydrateMenu(hh)
+	}
+}
+
 // HydrateMenu populate menu ui from hints.
 func (m *Menu) HydrateMenu(hh model.MenuHints) {
+	if m.pinned != nil {
+		hh = m.pinned
+	}
 	m.Clear()
 	sort.Sort(hh)
 

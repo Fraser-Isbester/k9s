@@ -54,6 +54,9 @@ func (t *turn) end(stop agent.StopReason, err error) {
 		t.notice(agent.NoticeError, err.Error())
 		stop = agent.StopError
 	}
+	if stop == agent.StopCanceled {
+		t.notice(agent.NoticeInfo, "stopped")
+	}
 	t.c.emit(t.gen, &agent.Event{Kind: agent.EventTurnEnded, Stop: stop, Err: err, Usage: t.usage})
 }
 

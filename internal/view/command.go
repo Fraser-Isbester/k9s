@@ -295,6 +295,8 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 		} else if err := c.app.inject(NewPolicy(c.app, cat, sub), true); err != nil {
 			c.app.Flash().Err(err)
 		}
+	case p.IsAgentCmd():
+		c.app.agentCmd(p)
 	case p.IsContextCmd():
 		if err := c.contextCmd(p, pushCmd); err != nil {
 			c.app.Flash().Err(err)

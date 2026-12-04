@@ -58,6 +58,7 @@ type App struct {
 	showLogo      bool
 	showCrumbs    bool
 	fleetState
+	agentState
 }
 
 // NewApp returns a K9s app instance.
@@ -179,7 +180,7 @@ func (a *App) layout(ctx context.Context) {
 
 	main := tview.NewFlex().SetDirection(tview.FlexRow)
 	main.AddItem(a.statusIndicator(), 1, 1, false)
-	main.AddItem(a.Content, 0, 10, true)
+	main.AddItem(a.bodyView(), 0, 10, true)
 	if !a.Config.K9s.IsCrumbsless() {
 		main.AddItem(a.Crumbs(), 1, 1, false)
 	}
@@ -258,7 +259,10 @@ func (a *App) contextNames() ([]string, error) {
 }
 
 func (a *App) keyboard(evt *tcell.EventKey) *tcell.EventKey {
-	if k, ok := a.HasAction(ui.AsKey(evt)); ok && !a.Content.IsTopDialog() {
+	if a.agentTyping(evt) {
+		return evt
+	}
+	if k, ok := a.HasAction(ui.AsKey(evt)); ok && !a.Content.IsTopDialog() && !a.Main.IsTopDialog() {
 		return k.Action(evt)
 	}
 
@@ -277,6 +281,7 @@ func (a *App) bindKeys() {
 		tcell.KeyEnter:     ui.NewKeyAction("Goto", a.gotoCmd, false),
 		tcell.KeyCtrlC:     ui.NewKeyAction("Quit", a.quitCmd, false),
 	}))
+	a.bindAgentKeys()
 }
 
 // ActiveView returns the currently active view.
