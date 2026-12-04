@@ -1,0 +1,3 @@
+k9s:
+  istio:
+    rootNamespace: 42

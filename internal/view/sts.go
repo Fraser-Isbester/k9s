@@ -31,6 +31,7 @@ func NewStatefulSet(gvr *client.GVR) ResourceViewer {
 			),
 		),
 	)
+	s.ResourceViewer = NewDriftExtender(s.ResourceViewer)
 	s.GetTable().SetEnterFn(s.showPods)
 
 	return &s

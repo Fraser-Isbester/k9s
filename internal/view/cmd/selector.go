@@ -22,11 +22,14 @@ const (
 	SelectAll
 	// SelectFleet is a named fleet: `@fleet:name`.
 	SelectFleet
+	// SelectIstio is the clusters of the Istio mesh of the primary: `@istio`.
+	SelectIstio
 )
 
 const (
 	allContexts = "*"
 	fleetPrefix = "fleet:"
+	istioMesh   = "istio"
 )
 
 // ContextSelector is what a context argument asks for.
@@ -49,6 +52,8 @@ func ParseContextSelector(s string) (ContextSelector, error) {
 		return ContextSelector{}, errors.New("no context given")
 	case s == allContexts:
 		return ContextSelector{Kind: SelectAll}, nil
+	case s == istioMesh:
+		return ContextSelector{Kind: SelectIstio}, nil
 	case strings.HasPrefix(s, fleetPrefix):
 		name := unquote(strings.TrimPrefix(s, fleetPrefix))
 		if name == "" || strings.Contains(name, ",") {

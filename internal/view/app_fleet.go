@@ -51,6 +51,8 @@ type fleetState struct {
 	dialer fleet.Dialer
 	// restartFn, if set, is told each time the views are asked to restart.
 	restartFn func()
+	// mesh holds what the Istio features keep.
+	mesh meshState
 }
 
 // Fleet returns the clusters the app is connected to. The primary connection
@@ -291,7 +293,7 @@ func fleetLabel(sel config.FleetSelection) string {
 	return sel.Name
 }
 
-func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg string) {
+func (a *App) plainFleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg string) {
 	total, ready := len(sel.Contexts), len(a.fleet.Ready())
 	msg = fmt.Sprintf("Fleet %s: %d/%d clusters ready", fleetLabel(sel), ready, total)
 	if ready >= total {

@@ -414,11 +414,7 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 
 	// While the informer cache hasn't synced yet, show a neutral status
 	// instead of a misleading "no resources found" warning.
-	f, err := b.app.sessionFactory(b.Pin())
-	if err != nil {
-		return
-	}
-	if synced, err := f.HasSynced(b.GVR(), b.GetNamespace()); !synced {
+	if synced, err := b.hasSynced(); !synced {
 		b.app.QueueUpdateDraw(func() {
 			if err != nil {
 				b.app.Flash().Warnf("Unable to sync %s: %s", b.GVR(), err)

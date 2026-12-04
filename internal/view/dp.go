@@ -35,6 +35,7 @@ func NewDeploy(gvr *client.GVR) ResourceViewer {
 			),
 		),
 	)
+	d.ResourceViewer = NewDriftExtender(d.ResourceViewer)
 	d.AddBindKeysFn(d.bindKeys)
 	d.GetTable().SetEnterFn(d.showPods)
 

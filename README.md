@@ -501,6 +501,14 @@ The fleet can be changed from inside K9s. The `@` argument of a command, and the
 
 In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health, and the header lists the members. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
 
+### Istio multi-cluster
+
+- `:ctx istio` / `:pods @istio` make the fleet out of the current primary plus every cluster its Istio holds a remote secret for (`istio/multiCluster=true` in the Istio root namespace) that has a context in your kubeconfig, matched by API server URL. The primary stays primary. The summary names the peers without a context.
+- `:mesh` (alias `:istio`) shows one row per cluster: health, Istio cluster ID, network, region, version/revisions and how many remote clusters it holds secrets for. A `!` flags a cluster that disagrees with the others on that number. `enter` shows the root namespace pods.
+- `:drift [ns]`, or `Shift-D` on deployments, statefulsets and daemonsets of a fleet, lists the workloads present in several clusters and what differs: `missing`, `image`, `replicas` (not flagged when an HPA targets it, shown as `~3|3|5`), `rev` (Istio revision) and `spec` (the rest of the pod template, ignoring what legitimately differs per cluster). `enter` shows the workload of every cluster, `d` diffs the pod templates, `t` shows the drifted ones only. The title reads `drift(ns)[drifted/total]`.
+- The Istio root namespace defaults to `istio-system`: `k9s.istio.rootNamespace` changes it.
+- K9s never uses the credentials of a remote secret: they are istiod's. Only the API server URL is read from them, and a peer is only used if one of your own contexts reaches the same server.
+
 
 Clipboard behavior can also be controlled via environment variables:
 

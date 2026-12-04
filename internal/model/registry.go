@@ -6,6 +6,7 @@ package model
 import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/render/helm"
@@ -84,6 +85,14 @@ var registry = map[*client.GVR]resourceCtors{
 	client.AliGVR: {
 		DAO:      newDAO[dao.Alias],
 		Renderer: newRenderer[render.Alias],
+	},
+	client.MeshGVR: {
+		DAO:      newDAO[istio.Mesh],
+		Renderer: newRenderer[render.Mesh],
+	},
+	client.DriftGVR: {
+		DAO:      newDAO[istio.Drift],
+		Renderer: newRenderer[render.Drift],
 	},
 
 	// Discovery...

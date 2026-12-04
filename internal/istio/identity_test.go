@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package istio_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/derailed/k9s/internal/fakecluster"
+	"github.com/derailed/k9s/internal/istio"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func istiodDeployment(name, rev, image, clusterID string) *unstructured.Unstructured {
+	d := fakecluster.NewObject("apps/v1", "Deployment", "istio-system", name)
+	lbl := map[string]string{"app": "istiod"}
+	if rev != "" {
+		lbl["istio.io/rev"] = rev
+	}
+	d.SetLabels(lbl)
+	env := []any{map[string]any{"name": "OTHER", "value": "x"}}
+	if clusterID != "" {
+		env = append(env, map[string]any{"name": "CLUSTER_ID", "value": clusterID})
+	}
+	d.Object["spec"] = map[string]any{"template": map[string]any{"spec": map[string]any{
+		"containers": []any{
+			map[string]any{"name": "sidecar", "image": "side:9.9", "env": []any{map[string]any{"name": "CLUSTER_ID", "value": "wrong"}}},
+			map[string]any{"name": "discovery", "image": image, "env": env},
+		},
+	}}}
+
+	return d
+}
+
+func node(name, region string) *unstructured.Unstructured {
+	n := fakecluster.NewObject("v1", "Node", "", name)
+	if region != "" {
+		n.SetLabels(map[string]string{"topology.kubernetes.io/region": region})
+	}
+
+	return n
+}
+
+func meshCluster(t *testing.T, name string) *fakecluster.Cluster {
+	t.Helper()
+
+	c := fakecluster.New(t, fakecluster.Options{Name: name})
+	ns := fakecluster.NewObject("v1", "Namespace", "", "istio-system")
+	ns.SetLabels(map[string]string{"topology.istio.io/network": "net-" + name})
+	c.Add(ns,
+		istiodDeployment("istiod", "default", "docker.io/istio/pilot:1.22.3", name),
+		istiodDeployment("istiod-canary", "canary", "registry.local:5000/istio/pilot:1.23.0@sha256:abc", name),
+		node("n1", "us-east-1"), node("n2", "us-east-1"), node("n3", "eu-west-1"), node("n4", ""),
+	)
+
+	return c
+}
+
+func TestIdentify(t *testing.T) {
+	t.Run("all-sources", func(t *testing.T) {
+		c := meshCluster(t, "use1")
+
+		id, err := istio.Identify(ctx5(t), newFactory(t, c), "istio-system")
+		require.NoError(t, err)
+		assert.Equal(t, istio.Identity{
+			ClusterID: "use1",
+			Network:   "net-use1",
+			Regions:   "eu-west-1,us-east-1",
+			Revisions: "canary,default",
+			Version:   "1.22.3,1.23.0",
+		}, id)
+	})
+
+	t.Run("no-istio", func(t *testing.T) {
+		c := fakecluster.New(t, fakecluster.Options{Name: "bare"})
+		c.Add(node("n1", "us-east-1"))
+
+		id, err := istio.Identify(ctx5(t), newFactory(t, c), "istio-system")
+		require.NoError(t, err)
+		assert.Equal(t, istio.Identity{Regions: "us-east-1"}, id, "only the regions are known")
+	})
+
+	t.Run("no-cluster-id-env", func(t *testing.T) {
+		c := fakecluster.New(t, fakecluster.Options{Name: "x"})
+		c.Add(istiodDeployment("istiod", "", "pilot:1.1", ""))
+
+		id, err := istio.Identify(ctx5(t), newFactory(t, c), "istio-system")
+		require.NoError(t, err)
+		assert.Equal(t, istio.Identity{Version: "1.1"}, id)
+	})
+
+	t.Run("custom-root-ns", func(t *testing.T) {
+		c := meshCluster(t, "use1")
+
+		id, err := istio.Identify(ctx5(t), newFactory(t, c), "mesh-root")
+		require.NoError(t, err)
+		assert.Equal(t, istio.Identity{Regions: "eu-west-1,us-east-1"}, id)
+	})
+
+	denied := map[string]struct {
+		verb, res string
+		want      istio.Identity
+	}{
+		"nodes-denied": {verb: "list", res: "nodes", want: istio.Identity{
+			ClusterID: "use1", Network: "net-use1", Revisions: "canary,default", Version: "1.22.3,1.23.0",
+		}},
+		"deployments-denied": {verb: "list", res: "deployments", want: istio.Identity{
+			Network: "net-use1", Regions: "eu-west-1,us-east-1",
+		}},
+		"namespace-denied": {verb: "get", res: "namespaces", want: istio.Identity{
+			ClusterID: "use1", Regions: "eu-west-1,us-east-1", Revisions: "canary,default", Version: "1.22.3,1.23.0",
+		}},
+	}
+	for k, u := range denied {
+		t.Run(k, func(t *testing.T) {
+			c := meshCluster(t, "use1")
+			c.Deny(u.verb, u.res)
+
+			id, err := istio.Identify(ctx5(t), newFactory(t, c), "istio-system")
+			require.NoError(t, err, "a denied source never errors the call")
+			assert.Equal(t, u.want, id)
+		})
+	}
+
+	t.Run("deadline", func(t *testing.T) {
+		c := meshCluster(t, "slow")
+		f := newFactory(t, c)
+		c.SetLatency(time.Second)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		id, err := istio.Identify(ctx, f, "istio-system")
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Less(t, time.Since(start), 2*time.Second, "the slow cluster is not waited for")
+		assert.Equal(t, istio.Identity{}, id)
+	})
+}
+
+func TestIdentityCache(t *testing.T) {
+	c := meshCluster(t, "use1")
+	f := newFactory(t, c)
+	var cache istio.Cache
+
+	id, err := cache.Identify(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "use1", id.ClusterID)
+	before := len(c.Requests())
+
+	// Cached: nothing is asked again.
+	id2, err := cache.Identify(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, id, id2)
+	assert.Len(t, c.Requests(), before)
+
+	// A redial brings a new factory: the identity is resolved anew.
+	f2 := newFactory(t, c)
+	_, err = cache.Identify(ctx5(t), "use1", f2, "istio-system")
+	require.NoError(t, err)
+	assert.Greater(t, len(c.Requests()), before)
+
+	// An identity cut short is not kept.
+	c.SetLatency(time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	cache.Forget("use1")
+	_, err = cache.Identify(ctx, "use1", f2, "istio-system")
+	require.Error(t, err)
+	c.SetLatency(0)
+	id3, err := cache.Identify(ctx5(t), "use1", f2, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "use1", id3.ClusterID)
+}

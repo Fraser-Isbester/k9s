@@ -263,6 +263,22 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
+	m[client.MeshGVR] = &metav1.APIResource{
+		Name:         "mesh",
+		Kind:         "Mesh",
+		SingularName: "mesh",
+		ShortNames:   []string{"istio"},
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
+	m[client.DriftGVR] = &metav1.APIResource{
+		Name:         "drift",
+		Kind:         "Drift",
+		SingularName: "drift",
+		Namespaced:   true,
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
 	m[client.SdGVR] = &metav1.APIResource{
 		Name:         "screendumps",
 		Kind:         "ScreenDumps",

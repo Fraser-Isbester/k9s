@@ -60,6 +60,7 @@ type Table struct {
 	fullGVR        bool
 	tally          fleetTally
 	clusterTagFn   func() string
+	countFn        func(rows int64) string
 	aliases        map[string]string
 	colors         map[string]tcell.Color
 }
@@ -840,9 +841,9 @@ func (t *Table) styleTitle() string {
 		styles = t.styles.Frame()
 	)
 	if ns == client.ClusterScope {
-		title = SkinTitle(fmt.Sprintf(TitleFmt, resource, render.AsThousands(rc)), &styles)
+		title = SkinTitle(fmt.Sprintf(TitleFmt, resource, t.countText(rc)), &styles)
 	} else {
-		title = SkinTitle(fmt.Sprintf(NSTitleFmt, resource, ns, render.AsThousands(rc)), &styles)
+		title = SkinTitle(fmt.Sprintf(NSTitleFmt, resource, ns, t.countText(rc)), &styles)
 	}
 
 	title += t.tallyTitle(&styles)

@@ -29,6 +29,7 @@ func NewDaemonSet(gvr *client.GVR) ResourceViewer {
 			),
 		),
 	)
+	d.ResourceViewer = NewDriftExtender(d.ResourceViewer)
 	d.GetTable().SetEnterFn(d.showPods)
 
 	return &d

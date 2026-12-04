@@ -248,6 +248,8 @@ func (a *App) resolveSelector(s cmd.ContextSelector) (config.FleetSelection, err
 		if sel, err = a.Config.NamedFleet(s.Fleet); err != nil {
 			return config.FleetSelection{}, err
 		}
+	case cmd.SelectIstio:
+		return a.istioSelection(known, active)
 	default:
 		return config.FleetSelection{}, errors.New("unsupported context selector")
 	}

@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/istio"
+	"github.com/derailed/k9s/internal/model"
+)
+
+// istioTimeout bounds the discovery of the clusters of a mesh.
+const istioTimeout = 15 * time.Second
+
+// meshState holds what the app keeps for the Istio features.
+type meshState struct {
+	mx sync.Mutex
+	// cache keeps the mesh identity of the clusters, for the life of their sessions.
+	cache istio.Cache
+	// note is the summary of the last mesh discovery, to be flashed once the
+	// fleet it asked for is up. It only goes with the contexts it was made for.
+	note    string
+	noteFor []string
+}
+
+// istioRootNS returns the namespace Istio is installed in.
+func (a *App) istioRootNS() string {
+	if a.Config == nil || a.Config.K9s == nil {
+		return config.DefaultIstioRootNamespace
+	}
+
+	return a.Config.K9s.IstioRootNamespace()
+}
+
+// primaryFactory returns the factory of the primary cluster.
+func (a *App) primaryFactory() dao.Factory {
+	if s := a.primarySession(); s != nil && s.Factory() != nil {
+		return s.Factory()
+	}
+	if a.factory != nil {
+		return a.factory
+	}
+
+	return nil
+}
+
+// istioSelection builds the selection of `@istio`: the primary, which stays
+// the primary, and every cluster its Istio holds a remote secret for that has
+// a context in the kubeconfig. It changes nothing: it is up to the caller to
+// apply the selection.
+//
+// A context that is itself named after the keyword is the one that is meant.
+func (a *App) istioSelection(known []string, active string) (config.FleetSelection, error) {
+	cur := a.Config.FleetSelection()
+	if slices.Contains(known, "istio") {
+		return config.FleetSelection{
+			Contexts: []string{"istio"},
+			Primary:  "istio",
+			Aliases:  keepKey(cur.Aliases, "istio"),
+			Colors:   keepKey(cur.Colors, "istio"),
+		}, nil
+	}
+
+	f := a.primaryFactory()
+	if f == nil || f.Client() == nil {
+		return config.FleetSelection{}, errNoSession
+	}
+	raw, err := f.Client().Config().RawConfig()
+	if err != nil {
+		return config.FleetSelection{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), istioTimeout)
+	defer cancel()
+	ps, err := istio.ListPeers(ctx, f, a.istioRootNS())
+	if err != nil {
+		return config.FleetSelection{}, fmt.Errorf("@istio on %s: %w", active, err)
+	}
+	choices, unmatched := istio.MatchDetail(ps.Peers, &raw)
+
+	ctxs := []string{active}
+	for i := range choices {
+		if !slices.Contains(ctxs, choices[i].Context) {
+			ctxs = append(ctxs, choices[i].Context)
+		}
+	}
+	if len(ctxs) == 1 {
+		return config.FleetSelection{}, fmt.Errorf("@istio on %s: none of the %d remote clusters has a context in your kubeconfig: %s",
+			active, len(ps.Peers), describePeers(unmatched))
+	}
+	sel := config.FleetSelection{
+		Contexts: ctxs,
+		Primary:  active,
+		Aliases:  restrictKeys(cur.Aliases, ctxs),
+		Colors:   restrictKeys(cur.Colors, ctxs),
+	}
+	if err := config.ValidateSelection(sel, known); err != nil {
+		return config.FleetSelection{}, err
+	}
+
+	note := meshSummary(ctxs, choices, unmatched, len(ps.Skipped))
+	if sameSelection(cur, sel) {
+		// Applying it is a no-op, with nothing to say about it.
+		a.flashLater(model.FlashInfo, note)
+	} else {
+		a.setMeshNote(note, ctxs)
+	}
+
+	return sel, nil
+}
+
+func describePeers(pp []istio.Peer) string {
+	ss := make([]string, len(pp))
+	for i, p := range pp {
+		ss[i] = fmt.Sprintf("%s (%s)", p.ClusterID, p.Server)
+	}
+
+	return strings.Join(ss, ", ")
+}
+
+// meshSummary words what a mesh discovery found, on one line.
+func meshSummary(ctxs []string, choices []istio.Choice, unmatched []istio.Peer, skipped int) string {
+	msg := fmt.Sprintf("Istio mesh: %d clusters (%s)", len(ctxs), strings.Join(ctxs, ", "))
+	if n := len(unmatched); n > 0 {
+		verb := "has"
+		noun := "peer"
+		if n > 1 {
+			verb, noun = "have", "peers"
+		}
+		msg += fmt.Sprintf("; %d %s %s no matching context: %s", n, noun, verb, describePeers(unmatched))
+	}
+	for i := range choices {
+		c := &choices[i]
+		if c.Ambiguous() {
+			msg += fmt.Sprintf("; %s uses context %s among %s (%s)", c.ClusterID, c.Context, strings.Join(c.Candidates, ", "), c.Reason)
+		}
+	}
+	if skipped > 0 {
+		msg += fmt.Sprintf("; %d unusable remote secret entries skipped", skipped)
+	}
+
+	return msg
+}
+
+func (a *App) setMeshNote(note string, ctxs []string) {
+	a.mesh.mx.Lock()
+	defer a.mesh.mx.Unlock()
+
+	a.mesh.note, a.mesh.noteFor = note, slices.Clone(ctxs)
+}
+
+// takeMeshNote returns the note made for these contexts, once.
+func (a *App) takeMeshNote(ctxs []string) string {
+	a.mesh.mx.Lock()
+	defer a.mesh.mx.Unlock()
+
+	note := a.mesh.note
+	if note == "" || !slices.Equal(a.mesh.noteFor, ctxs) {
+		return ""
+	}
+	a.mesh.note, a.mesh.noteFor = "", nil
+
+	return note
+}
+
+// fleetSummary words how the fleet is doing. What a mesh discovery found goes
+// first, once, when the fleet is the one it asked for.
+func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg string) {
+	lvl, msg = a.plainFleetSummary(sel)
+	note := a.takeMeshNote(sel.Contexts)
+	switch {
+	case note == "":
+		return lvl, msg
+	case lvl == model.FlashInfo:
+		return lvl, note
+	default:
+		return lvl, note + " | " + msg
+	}
+}
+
+// meshMembers describes the clusters of the fleet to the Istio views, the
+// primary first. Without a fleet, it is the one cluster the app talks to.
+func (a *App) meshMembers() []istio.Member {
+	sel := a.Config.FleetSelection()
+	display := func(ctx string) string {
+		if al := sel.Aliases[ctx]; al != "" {
+			return al
+		}
+
+		return ctx
+	}
+
+	var ss []*fleet.Session
+	if a.fleet != nil {
+		ss = a.fleet.Sessions()
+	}
+	if len(ss) == 0 {
+		if a.factory == nil {
+			return nil
+		}
+		ctx := a.Config.ActiveContextName()
+
+		return []istio.Member{{
+			Name: ctx, Context: ctx, Display: display(ctx), Health: fleet.Ready.String(),
+			Ready: true, Primary: true, Factory: a.factory,
+		}}
+	}
+
+	primary := a.fleet.Primary()
+	slices.SortStableFunc(ss, func(x, y *fleet.Session) int {
+		switch {
+		case x == primary && y != primary:
+			return -1
+		case y == primary && x != primary:
+			return 1
+		default:
+			return 0
+		}
+	})
+	mm := make([]istio.Member, 0, len(ss))
+	for _, s := range ss {
+		m := istio.Member{
+			Name:    string(s.Name()),
+			Context: s.Context(),
+			Display: display(s.Context()),
+			Health:  s.Health().String(),
+			Ready:   s.Health() == fleet.Ready && s.Factory() != nil,
+			Primary: s == primary,
+		}
+		if s.Factory() != nil {
+			m.Factory = s.Factory()
+		}
+		mm = append(mm, m)
+	}
+
+	return mm
+}
+
+// istioEnv is what the Istio models read the clusters from.
+func (a *App) istioEnv() *istio.Env {
+	return &istio.Env{
+		Members: a.meshMembers,
+		RootNS:  a.istioRootNS(),
+		Cache:   &a.mesh.cache,
+	}
+}

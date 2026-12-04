@@ -53,6 +53,13 @@
             "required": ["contexts"]
           }
         },
+        "istio": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rootNamespace": { "type": "string", "minLength": 1 }
+          }
+        },
         "portForwardAddress": { "type": "string" },
         "ui": {
           "type": "object",

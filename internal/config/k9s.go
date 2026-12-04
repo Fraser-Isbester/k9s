@@ -53,6 +53,7 @@ type K9s struct {
 	Thresholds          Threshold         `json:"thresholds" yaml:"thresholds"`
 	DefaultView         string            `json:"defaultView" yaml:"defaultView"`
 	Fleets              map[string]*Fleet `json:"fleets,omitempty" yaml:"fleets,omitempty"`
+	Istio               *Istio            `json:"istio,omitempty" yaml:"istio,omitempty"`
 	manualRefreshRate   float32
 	manualReadOnly      *bool
 	manualCommand       *string
@@ -184,6 +185,9 @@ func (k *K9s) Merge(k1 *K9s) {
 	}
 	if k1.Fleets != nil {
 		k.Fleets = k1.Fleets
+	}
+	if k1.Istio != nil {
+		k.Istio = k1.Istio
 	}
 }
 
