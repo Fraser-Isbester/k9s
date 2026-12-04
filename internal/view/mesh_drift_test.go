@@ -80,11 +80,15 @@ func TestMeshView(t *testing.T) {
 
 	t.Run("enter", func(t *testing.T) {
 		mv := v.(*Mesh)
+		before := a.Config.ActiveNamespace()
 		mv.showIstiod(a, nil, nil, "beta")
 
-		assert.Equal(t, "istio-system", a.Config.ActiveNamespace())
+		assert.Equal(t, before, a.Config.ActiveNamespace(), "the primary's active namespace is left alone")
 		top, ok := a.Content.Top().(ResourceViewer)
 		require.True(t, ok, "%T", a.Content.Top())
+		ns, own := browserOf(t, top).ownNamespace()
+		assert.True(t, own)
+		assert.Equal(t, "istio-system", ns)
 		assert.Equal(t, "Pod", top.Name())
 		ctx := top.GetContextFn()(context.Background())
 		assert.Equal(t, "beta", ctx.Value(internal.KeyClusterPin), "pinned to the cluster")

@@ -4,6 +4,7 @@
 package dao
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -189,15 +190,36 @@ func (m *Meta) LoadResources(f Factory) error {
 	m.loadMx.Lock()
 	defer m.loadMx.Unlock()
 
+	m.mx.RLock()
+	prev := m.resMetas
+	m.mx.RUnlock()
+
 	rm := make(ResourceMetas)
-	if err := loadPreferred(f, rm); err != nil {
-		return err
+	partial, err := loadPreferred(f, rm)
+	if err != nil {
+		if len(prev) > 0 {
+			// Keep what was last known rather than forget the cluster's resources.
+			return err
+		}
+		if !errors.Is(err, errNoConnection) {
+			return err
+		}
+	}
+	if partial {
+		// Some groups did not answer: what they served before still stands.
+		for gvr, meta := range prev {
+			if _, ok := rm[gvr]; !ok && IsK8sMeta(meta) {
+				rm[gvr] = meta
+			}
+		}
 	}
 	loadNonResource(rm)
 
 	// We've actually loaded all the CRDs in loadPreferred, and we're now adding
 	// some additional CRD properties on top of that.
-	loadCRDs(f, rm)
+	if !loadCRDs(f, rm) {
+		keepCRDProperties(prev, rm)
+	}
 
 	m.mx.Lock()
 	m.resMetas = rm
@@ -361,22 +383,47 @@ func loadRBAC(m ResourceMetas) {
 	}
 }
 
-func loadPreferred(f Factory, m ResourceMetas) error {
+// errNoConnection indicates discovery was not attempted.
+var errNoConnection = errors.New("no API server connection")
+
+// keepCRDProperties carries the CRD and scale categories over from the
+// previous metadata when the CRDs could not be listed again.
+func keepCRDProperties(prev, m ResourceMetas) {
+	for gvr, meta := range m {
+		old, ok := prev[gvr]
+		if !ok {
+			continue
+		}
+		for _, c := range []string{crdCat, scaleCat} {
+			if slices.Contains(old.Categories, c) && !slices.Contains(meta.Categories, c) {
+				meta.Categories = append(meta.Categories, c)
+			}
+		}
+	}
+}
+
+// loadPreferred loads what the API server serves. It tells if only part of it
+// could be discovered.
+func loadPreferred(f Factory, m ResourceMetas) (partial bool, err error) {
 	if f == nil || f.Client() == nil || !f.Client().ConnectionOK() {
 		// Only log as error if we have a context configured
 		if f != nil && f.Client() != nil && f.Client().ActiveContext() != "" {
 			slog.Error("Load cluster resources - No API server connection")
 		}
-		return nil
+		return false, errNoConnection
 	}
 
 	dial, err := f.Client().CachedDiscovery()
 	if err != nil {
-		return err
+		return false, err
 	}
 	rr, err := dial.ServerPreferredResources()
 	if err != nil {
 		slog.Debug("Failed to load preferred resources", slogs.Error, err)
+		if len(rr) == 0 {
+			return false, err
+		}
+		partial = true
 	}
 	for _, r := range rr {
 		for i := range r.APIResources {
@@ -399,7 +446,7 @@ func loadPreferred(f Factory, m ResourceMetas) error {
 		}
 	}
 
-	return nil
+	return partial, nil
 }
 
 func isStandardGroup(gv string) bool {
@@ -420,15 +467,16 @@ func isDeprecated(gvr *client.GVR) bool {
 }
 
 // loadCRDs Wait for the cache to synced and then add some additional properties to CRD.
-func loadCRDs(f Factory, m ResourceMetas) {
+// loadCRDs tells if the CRDs could be read.
+func loadCRDs(f Factory, m ResourceMetas) bool {
 	if f == nil || f.Client() == nil || !f.Client().ConnectionOK() {
-		return
+		return false
 	}
 
 	oo, err := f.List(client.CrdGVR, client.ClusterScope, true, labels.Everything())
 	if err != nil {
 		slog.Warn("CRDs load Fail", slogs.Error, err)
-		return
+		return false
 	}
 
 	for _, o := range oo {
@@ -440,6 +488,8 @@ func loadCRDs(f Factory, m ResourceMetas) {
 		}
 		addCRDProperties(m, &crd)
 	}
+
+	return true
 }
 
 func addCRDProperties(m ResourceMetas, crd *apiext.CustomResourceDefinition) {

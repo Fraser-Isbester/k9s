@@ -5,12 +5,10 @@ package view
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/istio"
-	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 )
 
@@ -44,9 +42,8 @@ func (m *Mesh) meshContext(ctx context.Context) context.Context {
 func (*Mesh) showIstiod(app *App, _ ui.Tabular, _ *client.GVR, cluster string) {
 	v := NewPod(client.PodGVR)
 	v.SetContextFn(pinned(cluster, nil))
-	if err := app.Config.SetActiveNamespace(app.istioRootNS()); err != nil {
-		slog.Error("Unable to set active namespace during show istio pods", slogs.Error, err)
-	}
+	// The view's own namespace: the primary's active one is not this row's.
+	v.SetOwnNamespace(app.istioRootNS())
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}

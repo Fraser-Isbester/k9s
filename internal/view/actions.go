@@ -89,28 +89,9 @@ func hotKeyActions(r Runner, aa *ui.KeyActions) error {
 			)
 		}
 
-		env, err := r.EnvFn()()
-		if err != nil {
-			// Don't run what can't tell which cluster it is for.
-			aa.Add(key, ui.NewKeyActionWithOpts(
-				hk.Description,
-				refuse(r, "hotkey", err),
-				ui.ActionOpts{
-					Shared: true,
-					HotKey: true,
-				},
-			))
-			continue
-		}
-		command, err := env.Substitute(hk.Command)
-		if err != nil {
-			slog.Warn("Invalid shortcut command", slogs.Error, err)
-			continue
-		}
-
 		aa.Add(key, ui.NewKeyActionWithOpts(
 			hk.Description,
-			gotoCmd(r, command, "", !hk.KeepHistory),
+			hotKeyCmd(r, hk.Command, !hk.KeepHistory),
 			ui.ActionOpts{
 				Shared: true,
 				HotKey: true,
@@ -119,6 +100,25 @@ func hotKeyActions(r Runner, aa *ui.KeyActions) error {
 	}
 
 	return errs
+}
+
+// hotKeyCmd runs a hotkey for the row selected when it is pressed: bindings
+// outlive the selection they were made under, and so may its cluster.
+func hotKeyCmd(r Runner, command string, clearStack bool) ui.ActionHandler {
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		env, err := r.EnvFn()()
+		if err != nil {
+			// Don't run what can't tell which cluster it is for.
+			return refuse(r, "hotkey", err)(evt)
+		}
+		cmd, err := env.Substitute(command)
+		if err != nil {
+			r.App().Flash().Err(fmt.Errorf("invalid hotkey command: %w", err))
+			return nil
+		}
+
+		return gotoCmd(r, cmd, "", clearStack)(evt)
+	}
 }
 
 // refuse flashes why an action, that needs the environment of the selected
