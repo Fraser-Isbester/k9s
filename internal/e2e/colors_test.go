@@ -7,6 +7,7 @@ package e2e_test
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/derailed/k9s/internal/e2e"
@@ -47,10 +48,22 @@ func TestClusterColorsAreTheSameInEveryView(t *testing.T) {
 	for _, v := range []struct{ cmd, wait string }{
 		{":pods", "web-charlie-3"}, {":mesh", "net-charlie"}, {":ns", "istio-system"}, {":no", "n1"},
 	} {
-		h.Type(v.cmd + "\n")
-		h.WaitFor(v.wait)
-		h.WaitFor("bee")
-		ansi := h.ScreenANSI()
+		// It opens on the pods: asking for them again replaces the view, and
+		// the screen may be caught between the two.
+		if v.cmd != ":pods" {
+			h.Type(v.cmd + "\n")
+		}
+		var ansi string
+		h.Eventually("the clusters of "+v.cmd, func() bool {
+			ansi = h.ScreenANSI()
+			for _, want := range []string{v.wait, "alpha", "bee", "charlie"} {
+				if !strings.Contains(ansi, want) {
+					return false
+				}
+			}
+
+			return true
+		})
 		for _, c := range []string{"alpha", "bee", "charlie"} {
 			got := colorOf(t, ansi, c)
 			if prev, ok := want[c]; ok {
