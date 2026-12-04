@@ -1,0 +1,4 @@
+data: {"choices":[{"delta":{"content":"long answer"},"finish_reason":null}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"length"}]}
+
