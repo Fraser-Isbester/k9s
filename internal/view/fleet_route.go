@@ -15,6 +15,7 @@ import (
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/watch"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // errNoSession indicates the app has no primary session: it runs without a
@@ -281,17 +282,27 @@ func (a *App) fleetCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
-// sessionFactory returns the factory views of a cluster work with: the
-// cluster's own, or the app's if the cluster is blank or can't be found.
-func (a *App) sessionFactory(cluster string) *watch.Factory {
-	if cluster == "" || a.fleet == nil {
-		return a.factory
+// errClusterUnavailable says a cluster a view is bound to has no session, or
+// none that can serve requests.
+func errClusterUnavailable(cluster string) error {
+	return fmt.Errorf("cluster %q is not available", cluster)
+}
+
+// sessionFactory returns the factory views of a cluster work with: the app's
+// if the cluster is blank, else the cluster's own. A cluster that can't be
+// found is an error: what a view bound to a cluster shows must never come from
+// another one.
+func (a *App) sessionFactory(cluster string) (*watch.Factory, error) {
+	if cluster == "" {
+		return a.factory, nil
 	}
-	if s, ok := a.fleet.Get(fleet.ClusterName(cluster)); ok && s.Factory() != nil {
-		return s.Factory()
+	if a.fleet != nil {
+		if s, ok := a.fleet.Get(fleet.ClusterName(cluster)); ok && s.Factory() != nil {
+			return s.Factory(), nil
+		}
 	}
 
-	return a.factory
+	return nil, errClusterUnavailable(cluster)
 }
 
 // pinned wraps a context function so the context it builds is pinned to a
@@ -341,13 +352,24 @@ func (a *App) canListAnywhere(ns string, gvr *client.GVR) error {
 }
 
 // rowConfig returns the configuration of the connection to the cluster owning a
-// row: it names the context, cluster and user the row is reached with.
-func (a *App) rowConfig(path string) *client.Config {
-	if r, err := a.ref(path); err == nil && r.Conn != nil {
-		return r.Conn.Config()
+// row: it names the context, cluster and user the row is reached with. A row
+// whose cluster can't be resolved is an error: its identity must never be that
+// of another cluster.
+func (a *App) rowConfig(path string) (*client.Config, error) {
+	r, err := a.ref(path)
+	if err != nil {
+		if cluster, _ := clusterOf(path); cluster == "" && errors.Is(err, errNoSession) && a.Conn() != nil {
+			// No fleet at all: the app's own connection is the only one there is.
+			return a.Conn().Config(), nil
+		}
+
+		return nil, err
+	}
+	if r.Conn == nil {
+		return nil, errClusterUnavailable(r.Cluster)
 	}
 
-	return a.Conn().Config()
+	return r.Conn.Config(), nil
 }
 
 // perRow runs f on each row of a selection that changes the cluster, once the
@@ -389,13 +411,87 @@ func joinErrs(errs []error) string {
 }
 
 // resMetaOf returns the resource metadata of a cluster, which is the app's if
-// the cluster is blank or unknown.
-func (a *App) resMetaOf(cluster string) *dao.Meta {
-	if cluster != "" && a.fleet != nil {
+// the cluster is blank. A cluster that is not part of the fleet is an error:
+// what it holds is not what the primary knows.
+func (a *App) resMetaOf(cluster string) (*dao.Meta, error) {
+	if cluster == "" {
+		return a.resMeta(), nil
+	}
+	if a.fleet != nil {
 		if s, ok := a.fleet.Get(fleet.ClusterName(cluster)); ok {
-			return s.Meta()
+			return s.Meta(), nil
 		}
 	}
 
-	return a.resMeta()
+	return nil, errClusterUnavailable(cluster)
+}
+
+// metaFor returns what a cluster knows of a resource. Without a cluster, the
+// primary has the first word, then the other clusters that are ready: a
+// resource, a custom one say, may be known to some of them only.
+func (a *App) metaFor(gvr *client.GVR, cluster string) (*metav1.APIResource, error) {
+	if cluster != "" {
+		m, err := a.resMetaOf(cluster)
+		if err != nil {
+			return nil, err
+		}
+
+		return m.MetaFor(gvr)
+	}
+	meta, err := a.resMeta().MetaFor(gvr)
+	if err == nil || !a.isFleet() {
+		return meta, err
+	}
+	for _, s := range a.fleet.Ready() {
+		if m, e := s.Meta().MetaFor(gvr); e == nil {
+			return m, nil
+		}
+	}
+
+	return nil, err
+}
+
+// isNamespaced tells if a resource is namespaced, as the clusters that know it say.
+func (a *App) isNamespaced(gvr *client.GVR) (bool, error) {
+	meta, err := a.metaFor(gvr, "")
+	if err != nil {
+		return false, err
+	}
+
+	return meta.Namespaced, nil
+}
+
+// crdGVR finds the resource a custom resource definition declares, on a cluster.
+func (a *App) crdGVR(cluster, crd string) (*client.GVR, error) {
+	m, err := a.resMetaOf(cluster)
+	if err != nil {
+		return nil, err
+	}
+	for _, gvr := range m.AllGVRs() {
+		meta, err := m.MetaFor(gvr)
+		if err != nil || !dao.IsCRD(meta) {
+			continue
+		}
+		if meta.Name+"."+meta.Group == crd {
+			return gvr, nil
+		}
+	}
+
+	return nil, fmt.Errorf("custom resource %q not found on cluster %q", crd, cluster)
+}
+
+// primaryTag names the primary cluster in fleet mode, for the title of a view
+// that only ever shows the primary. It is blank with a single cluster.
+func (a *App) primaryTag() string {
+	if !a.fleetMode() {
+		return ""
+	}
+
+	return a.clusterLabel("")
+}
+
+// primaryOnlyGVRs are the views that show the primary cluster only.
+var primaryOnlyGVRs = []*client.GVR{
+	client.HmGVR, client.HmhGVR, client.PfGVR, client.WkGVR,
+	client.BeGVR, client.PolGVR, client.DirGVR,
 }

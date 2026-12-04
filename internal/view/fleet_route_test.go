@@ -64,7 +64,7 @@ func asK8sMeta(t *testing.T, gvrs ...*client.GVR) {
 	}
 }
 
-func newRouteEnv(t *testing.T) *routeEnv {
+func newRouteEnv(t *testing.T, tweaks ...func(name string, c *fakecluster.Cluster)) *routeEnv {
 	t.Helper()
 	asK8sMeta(t, client.PodGVR, client.DpGVR, client.NsGVR, client.SvcGVR, client.SecGVR, client.CmGVR)
 	t.Setenv("HOME", t.TempDir())
@@ -77,6 +77,9 @@ func newRouteEnv(t *testing.T) *routeEnv {
 	clusters := make(map[string]*fakecluster.Cluster)
 	for _, n := range []string{cA, cB} {
 		c := fakecluster.New(t, fakecluster.Options{Name: n})
+		for _, tweak := range tweaks {
+			tweak(n, c)
+		}
 		// Widgets are listed through the api server on every refresh, which
 		// shows when a cluster goes away.
 		c.AddCRD("example.com", "v1", "widgets", "Widget", true)
@@ -451,15 +454,20 @@ func TestPluginEnvIsTheRows(t *testing.T) {
 	b := e.browser(t, client.PodGVR)
 	selectPath(t, b, pathOf(cB, "default/web"))
 
-	env := b.GetTable().defaultEnv()
+	env, err := b.GetTable().defaultEnv()
+	require.NoError(t, err)
 	assert.Equal(t, cB, env["CONTEXT"])
 	assert.Equal(t, "web", env["NAME"])
 	assert.Equal(t, "default", env["NAMESPACE"])
 	assert.NotEqual(t, cA, env["CONTEXT"])
-	wantCl, err := e.app.rowConfig(pathOf(cB, "default/web")).CurrentClusterName()
+	cfgB, err := e.app.rowConfig(pathOf(cB, "default/web"))
+	require.NoError(t, err)
+	wantCl, err := cfgB.CurrentClusterName()
 	require.NoError(t, err)
 	assert.Equal(t, wantCl, env["CLUSTER"])
-	prim, err := e.app.rowConfig("default/web").CurrentClusterName()
+	cfgA, err := e.app.rowConfig("default/web")
+	require.NoError(t, err)
+	prim, err := cfgA.CurrentClusterName()
 	require.NoError(t, err)
 	assert.NotEqual(t, prim, env["CLUSTER"])
 
@@ -479,14 +487,18 @@ func TestLogsBoundToRowCluster(t *testing.T) {
 	lv.app = e.app
 	sb, _ := e.app.fleet.Get(cB)
 	assert.Equal(t, cB, lv.cluster)
-	assert.Same(t, sb.Factory(), lv.factory())
+	f, err := lv.factory()
+	require.NoError(t, err)
+	assert.Same(t, sb.Factory(), f)
 	assert.Equal(t, "default/web", lv.model.LogOptions().Path)
 
 	lv, err = lx.newLog("default/web", false)
 	require.NoError(t, err)
 	lv.app = e.app
 	sa, _ := e.app.fleet.Get(cA)
-	assert.Same(t, sa.Factory(), lv.factory())
+	f, err = lv.factory()
+	require.NoError(t, err)
+	assert.Same(t, sa.Factory(), f)
 }
 
 func TestDrillDownIsPinned(t *testing.T) {

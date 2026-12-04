@@ -114,7 +114,11 @@ func (p *Pulse) Init(ctx context.Context) error {
 
 	ns := p.app.Config.ActiveNamespace()
 	frame := p.app.Styles.Frame()
-	p.SetTitle(ui.SkinTitle(fmt.Sprintf(NSTitleFmt, pulseTitle, ns), &frame))
+	title := ui.SkinTitle(fmt.Sprintf(NSTitleFmt, pulseTitle, ns), &frame)
+	if tag := p.app.primaryTag(); tag != "" {
+		title += ui.ClusterTag(tag, &frame)
+	}
+	p.SetTitle(title)
 
 	index, chartRow := 4, 6
 	if client.IsAllNamespace(ns) {
@@ -369,6 +373,9 @@ func (p *Pulse) App() *App {
 
 // SetInstance sets specific resource instance.
 func (*Pulse) SetInstance(string) {}
+
+// SetOwnNamespace is not supported.
+func (*Pulse) SetOwnNamespace(string) {}
 
 // SetEnvFn sets the custom environment function.
 func (*Pulse) SetEnvFn(EnvFunc) {}

@@ -120,6 +120,9 @@ func (x *Xray) ExtraHints() map[string]string {
 // SetInstance sets specific resource instance.
 func (*Xray) SetInstance(string) {}
 
+// SetOwnNamespace is not supported.
+func (*Xray) SetOwnNamespace(string) {}
+
 func (x *Xray) bindDangerousKeys(aa *ui.KeyActions) {
 	if client.Can(x.meta.Verbs, "edit") {
 		aa.Add(ui.KeyE, ui.NewKeyActionWithOpts("Edit", x.editCmd,
@@ -266,12 +269,12 @@ func (x *Xray) EnvFn() EnvFunc {
 	return x.envFn
 }
 
-func (x *Xray) k9sEnv() Env {
+func (x *Xray) k9sEnv() (Env, error) {
 	env := k8sEnv(x.app.Conn().Config())
 
 	spec := x.selectedSpec()
 	if spec == nil {
-		return env
+		return env, nil
 	}
 
 	env["FILTER"] = x.CmdBuff().GetText()
@@ -291,8 +294,11 @@ func (x *Xray) k9sEnv() Env {
 		env["NAMESPACE"], env["NAME"] = ns, n
 	}
 
-	return env
+	return env, nil
 }
+
+// RowPath returns the path of a row, which is the primary's.
+func (*Xray) RowPath(path string) string { return path }
 
 // Aliases returns all available aliases.
 func (x *Xray) Aliases() sets.Set[string] {
@@ -725,6 +731,9 @@ func (x *Xray) styleTitle() string {
 		title = ui.SkinTitle(fmt.Sprintf(ui.TitleFmt, base, render.AsThousands(int64(x.Count))), &styles)
 	} else {
 		title = ui.SkinTitle(fmt.Sprintf(ui.NSTitleFmt, base, ns, render.AsThousands(int64(x.Count))), &styles)
+	}
+	if tag := x.app.primaryTag(); tag != "" {
+		title += ui.ClusterTag(tag, &styles)
 	}
 
 	buff := x.CmdBuff().GetText()

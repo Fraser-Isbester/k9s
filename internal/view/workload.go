@@ -144,9 +144,9 @@ func (w *Workload) resourceDelete(selections []string, msg string) {
 			}
 			if err := w.GetTable().GetModel().Delete(w.defaultContext(gvr, fqn), fqn, propagation, grace); err != nil {
 				w.App().Flash().Errf("Delete failed with `%s", err)
-			} else {
-				w.App().factory.DeleteForwarder(sel)
+				continue
 			}
+			w.App().factory.DeleteForwarder(sel)
 			w.GetTable().DeleteMark(sel)
 		}
 		w.GetTable().Start()

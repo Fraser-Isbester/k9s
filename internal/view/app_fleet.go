@@ -251,16 +251,25 @@ func (a *App) refreshViews() {
 	if a.flashFn != nil || !a.IsRunning() {
 		return
 	}
-	a.QueueUpdateDraw(func() {
-		if top := a.Content.Top(); top != nil {
-			// The summary of the fleet is already on its way to the flash: don't cover it.
-			if q, ok := top.(interface{ quietNextView() }); ok {
-				q.quietNextView()
-			}
-			top.Stop()
-			top.Start()
-		}
-	})
+	a.QueueUpdateDraw(a.restartTopView)
+}
+
+// restartTopView restarts the view on top, once its marks are forgotten: they
+// were made on the rows of a fleet that is not the one the view restarts with.
+func (a *App) restartTopView() {
+	top := a.Content.Top()
+	if top == nil {
+		return
+	}
+	if m, ok := top.(interface{ ClearMarks() }); ok {
+		m.ClearMarks()
+	}
+	// The summary of the fleet is already on its way to the flash: don't cover it.
+	if q, ok := top.(interface{ quietNextView() }); ok {
+		q.quietNextView()
+	}
+	top.Stop()
+	top.Start()
 }
 
 // flashLater shows a message without ever blocking the caller on the UI loop.

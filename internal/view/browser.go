@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config/data"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/slogs"
@@ -46,6 +48,9 @@ type Browser struct {
 	firstView     atomic.Int32
 	// quiet holds back the next "Viewing" flash, so a message that must stay visible is not covered.
 	quiet atomic.Bool
+	// ownNS is the namespace the view lists in, if it is not the active one.
+	ownNS    string
+	hasOwnNS bool
 }
 
 // NewBrowser returns a new browser.
@@ -82,7 +87,7 @@ func (b *Browser) Init(ctx context.Context) error {
 		return err
 	}
 
-	b.meta, err = app.resMeta().MetaFor(b.GVR())
+	b.meta, err = app.metaFor(b.GVR(), b.Pin())
 	if err != nil {
 		return err
 	}
@@ -96,6 +101,9 @@ func (b *Browser) Init(ctx context.Context) error {
 		return e
 	}
 	ns := client.CleanseNamespace(b.app.Config.ActiveNamespace())
+	if own, ok := b.ownNamespace(); ok {
+		ns = client.CleanseNamespace(own)
+	}
 	if dao.IsK8sMeta(b.meta) && b.app.ConOK() {
 		if e := b.app.canListAnywhere(ns, b.GVR()); e != nil {
 			return e
@@ -107,6 +115,9 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetReadOnly(b.app.Config.IsReadOnly())
 	b.SetNoIcon(b.app.Config.K9s.UI.NoIcons)
 	b.SetFullGVR(b.app.Config.K9s.UI.UseFullGVRTitle)
+	if slices.Contains(primaryOnlyGVRs, b.GVR()) {
+		b.SetClusterTag(b.app.primaryTag)
+	}
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
 	b.SetClusterColors(b.app.Config.FleetSelection().Colors)
 
@@ -166,6 +177,24 @@ func (b *Browser) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
+// SetOwnNamespace has the view list in a namespace of its own. The namespace is
+// not made the active one: it is not a choice of the user, and it may not even
+// exist on the cluster the active namespace is read from.
+func (b *Browser) SetOwnNamespace(ns string) {
+	b.mx.Lock()
+	defer b.mx.Unlock()
+
+	b.ownNS, b.hasOwnNS = ns, true
+}
+
+// ownNamespace returns the namespace of the view, if it has one of its own.
+func (b *Browser) ownNamespace() (string, bool) {
+	b.mx.RLock()
+	defer b.mx.RUnlock()
+
+	return b.ownNS, b.hasOwnNS
+}
+
 // SetInstance sets a single instance view. An instance of another cluster
 // pins the view to that cluster.
 func (b *Browser) SetInstance(path string) {
@@ -191,8 +220,11 @@ func (b *Browser) Start() {
 	if n := b.GetModel().GetNamespace(); !client.IsClusterScoped(n) {
 		ns = n
 	}
-	if err := b.app.switchNS(ns); err != nil {
-		slog.Error("Unable to switch namespace", slogs.Error, err)
+	// A view of its own namespace does not make it the active one.
+	if _, own := b.ownNamespace(); !own {
+		if err := b.app.switchNS(ns); err != nil {
+			slog.Error("Unable to switch namespace", slogs.Error, err)
+		}
 	}
 
 	b.Stop()
@@ -201,7 +233,13 @@ func (b *Browser) Start() {
 	b.GetModel().AddListener(b)
 	b.Table.Start()
 	b.CmdBuff().AddListener(b)
-	if err := b.GetModel().Watch(b.prepareContext()); err != nil {
+	ctx := b.prepareContext()
+	if _, ok := ctx.Value(internal.KeyUnavailable).(error); ok {
+		// Nothing of the cluster is left to show, nor to act on.
+		b.Clear()
+		b.SelectTable.ClearMarks()
+	}
+	if err := b.GetModel().Watch(ctx); err != nil {
 		go func() {
 			time.Sleep(500 * time.Millisecond)
 			b.app.QueueUpdateDraw(func() {
@@ -261,7 +299,7 @@ func (b *Browser) BufferActive(state bool, _ model.BufferKind) {
 		)
 	}
 	mdata := b.GetModel().Peek()
-	cdata := b.Update(mdata, b.App().Conn().HasMetrics())
+	cdata := b.Update(mdata, b.hasMetrics())
 	b.app.QueueUpdateDraw(func() {
 		if b.getUpdating() {
 			return
@@ -296,7 +334,12 @@ func (b *Browser) prepareContext() context.Context {
 	}
 	if cluster := b.Pin(); cluster != "" {
 		// What is not merged across clusters is read from the pinned one.
-		ctx = context.WithValue(ctx, internal.KeyFactory, b.app.sessionFactory(cluster))
+		f, err := b.app.sessionFactory(cluster)
+		if err != nil {
+			ctx = unavailable(ctx, err)
+		} else {
+			ctx = context.WithValue(ctx, internal.KeyFactory, f)
+		}
 		ctx = context.WithValue(ctx, internal.KeyClusterPin, cluster)
 	}
 	b.mx.Lock()
@@ -304,6 +347,29 @@ func (b *Browser) prepareContext() context.Context {
 	b.mx.Unlock()
 
 	return ctx
+}
+
+// hasMetrics tells if the table has CPU and MEM columns worth showing. A table
+// merged across clusters has them if any cluster it lists has metrics, each row
+// being rendered with its own cluster's: it is not up to the primary alone.
+func (b *Browser) hasMetrics() bool {
+	if pin := b.Pin(); pin != "" && b.app.fleet != nil {
+		if s, ok := b.app.fleet.Get(fleet.ClusterName(pin)); ok && s.Conn() != nil {
+			return s.Conn().HasMetrics()
+		}
+
+		return false
+	}
+	if b.app.Conn().HasMetrics() {
+		return true
+	}
+	if b.meta == nil || !dao.IsK8sMeta(b.meta) || !b.app.isFleet() {
+		return false
+	}
+
+	return slices.ContainsFunc(b.app.fleet.Ready(), func(s *fleet.Session) bool {
+		return s.Conn() != nil && s.Conn().HasMetrics()
+	})
 }
 
 func (b *Browser) refresh() {
@@ -348,7 +414,11 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 
 	// While the informer cache hasn't synced yet, show a neutral status
 	// instead of a misleading "no resources found" warning.
-	if synced, err := b.app.sessionFactory(b.Pin()).HasSynced(b.GVR(), b.GetNamespace()); !synced {
+	f, err := b.app.sessionFactory(b.Pin())
+	if err != nil {
+		return
+	}
+	if synced, err := f.HasSynced(b.GVR(), b.GetNamespace()); !synced {
 		b.app.QueueUpdateDraw(func() {
 			if err != nil {
 				b.app.Flash().Warnf("Unable to sync %s: %s", b.GVR(), err)
@@ -359,7 +429,7 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 		return
 	}
 
-	cdata := b.Update(mdata, b.app.Conn().HasMetrics())
+	cdata := b.Update(mdata, b.hasMetrics())
 	b.app.QueueUpdateDraw(func() {
 		if b.getUpdating() {
 			return
@@ -385,7 +455,7 @@ func (b *Browser) TableDataChanged(mdata *model1.TableData) {
 		return
 	}
 
-	cdata := b.Update(mdata, b.app.Conn().HasMetrics())
+	cdata := b.Update(mdata, b.hasMetrics())
 	b.app.QueueUpdateDraw(func() {
 		if b.getUpdating() {
 			return
@@ -666,6 +736,9 @@ func (b *Browser) switchNamespaceCmd(evt *tcell.EventKey) *tcell.EventKey {
 		b.App().Flash().Err(err)
 		return nil
 	}
+	b.mx.Lock()
+	b.hasOwnNS = false
+	b.mx.Unlock()
 	b.setNamespace(ns)
 	if client.IsClusterScoped(ns) {
 		b.app.Flash().Infof("Viewing %s...", b.GVR())
@@ -699,8 +772,14 @@ func (b *Browser) setNamespace(ns string) {
 }
 
 func (b *Browser) defaultContext() context.Context {
-	f := b.app.sessionFactory(b.Pin())
-	ctx := context.WithValue(context.Background(), internal.KeyFactory, f)
+	ctx := context.Background()
+	withMetrics := false
+	if f, err := b.app.sessionFactory(b.Pin()); err != nil {
+		ctx = unavailable(ctx, err)
+	} else {
+		ctx = context.WithValue(ctx, internal.KeyFactory, f)
+		withMetrics = f.Client().HasMetrics()
+	}
 	// Model contexts carry the fleet, to merge the tables of every cluster and
 	// to route the actions on their rows.
 	ctx = b.app.fleetCtx(ctx)
@@ -711,10 +790,21 @@ func (b *Browser) defaultContext() context.Context {
 			ctx = context.WithValue(ctx, internal.KeyLabels, sel)
 		}
 	}
-	ctx = context.WithValue(ctx, internal.KeyNamespace, client.CleanseNamespace(b.App().Config.ActiveNamespace()))
-	ctx = context.WithValue(ctx, internal.KeyWithMetrics, f.Client().HasMetrics())
+	ns := b.App().Config.ActiveNamespace()
+	if own, ok := b.ownNamespace(); ok {
+		ns = own
+	}
+	ctx = context.WithValue(ctx, internal.KeyNamespace, client.CleanseNamespace(ns))
+	ctx = context.WithValue(ctx, internal.KeyWithMetrics, withMetrics)
 
 	return ctx
+}
+
+// unavailable makes a context that no table can list from: it names why.
+func unavailable(ctx context.Context, err error) context.Context {
+	ctx = context.WithValue(ctx, internal.KeyFactory, nil)
+
+	return context.WithValue(ctx, internal.KeyUnavailable, err)
 }
 
 func (b *Browser) refreshActions() {
@@ -831,9 +921,9 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 			}
 			if err := nuker.Delete(context.Background(), plainOf(sel), nil, dao.DefaultGrace); err != nil {
 				b.app.Flash().Errf("Delete failed with `%s", err)
-			} else {
-				b.app.factory.DeleteForwarder(plainOf(sel))
+				continue
 			}
+			b.app.factory.DeleteForwarder(plainOf(sel))
 			b.GetTable().DeleteMark(sel)
 		}
 		b.refresh()
@@ -843,7 +933,7 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 // deleteRows deletes rows, each on the cluster it lives on. A cluster that
 // fails, or may not be written to, is reported while the others carry on.
 func (b *Browser) deleteRows(selections []string, propagation *metav1.DeletionPropagation, grace dao.Grace) []error {
-	_, errs := b.app.perRow("delete", selections, func(r rowRef, sel string) error {
+	done, errs := b.app.perRow("delete", selections, func(r rowRef, sel string) error {
 		if err := b.GetModel().Delete(b.defaultContext(), sel, propagation, grace); err != nil {
 			return err
 		}
@@ -851,7 +941,8 @@ func (b *Browser) deleteRows(selections []string, propagation *metav1.DeletionPr
 
 		return nil
 	})
-	for _, sel := range selections {
+	// What failed stays marked: it is still there to retry.
+	for _, sel := range done {
 		b.GetTable().DeleteMark(sel)
 	}
 

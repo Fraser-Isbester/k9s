@@ -7,14 +7,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"text/template"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
-	"github.com/derailed/k9s/internal/slogs"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -99,9 +97,7 @@ func customJump(app *App, sourceGVR *client.GVR, sourcePath string, rule *config
 
 	// Jump to the target namespace if needed
 	if targetNS != "" && targetNS != client.NamespaceAll && targetNS != client.ClusterScope {
-		if err := app.Config.SetActiveNamespace(targetNS); err != nil {
-			slog.Error("Unable to set active namespace during custom jump", slogs.Error, err)
-		}
+		v.SetOwnNamespace(targetNS)
 	}
 
 	// Inject the new view

@@ -100,7 +100,11 @@ func (v *OwnerExtender) jumpOwner(cluster, ns string, owner *metav1.OwnerReferen
 		return err
 	}
 
-	gvr, namespaced, found := v.App().resMetaOf(cluster).GVK2GVR(gv, owner.Kind)
+	meta, err := v.App().resMetaOf(cluster)
+	if err != nil {
+		return err
+	}
+	gvr, namespaced, found := meta.GVK2GVR(gv, owner.Kind)
 	if !found {
 		return errors.Errorf("unsupported GVK: %s/%s", owner.APIVersion, owner.Kind)
 	}

@@ -254,6 +254,9 @@ func (d *Dir) delCmd(evt *tcell.EventKey) *tcell.EventKey {
 	d.Stop()
 	defer d.Start()
 	msg := fmt.Sprintf("Delete resource(s) in %s %s", msgResource, sel)
+	if tag := d.App().primaryTag(); tag != "" {
+		msg += " on cluster " + tag
+	}
 	dlg := d.App().Styles.Dialog()
 	dialog.ShowConfirm(&dlg, d.App().Content.Pages, "Confirm Delete", msg, func() {
 		args := make([]string, 0, 10)

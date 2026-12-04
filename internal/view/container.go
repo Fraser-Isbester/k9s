@@ -95,13 +95,19 @@ func (c *Container) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (c *Container) k9sEnv() Env {
-	path := c.GetTable().GetSelectedItem()
-	row := c.GetTable().GetSelectedRow(path)
-	env := defaultEnv(c.App().rowConfig(c.GetTable().QualifiedPath()), path, c.GetTable().GetModel().Peek().Header(), row)
-	env["NAMESPACE"], env["POD"] = client.Namespaced(c.GetTable().Path)
+func (c *Container) k9sEnv() (Env, error) {
+	tbl := c.GetTable()
+	path := tbl.GetSelectedItem()
+	row := tbl.GetSelectedRow(path)
+	// The container belongs to the cluster of its pod, which is the pin of the view.
+	cfg, err := tbl.rowConfig(tbl.QualifiedPath())
+	if err != nil {
+		return nil, err
+	}
+	env := defaultEnv(cfg, path, tbl.GetModel().Peek().Header(), row)
+	env["NAMESPACE"], env["POD"] = client.Namespaced(tbl.Path)
 
-	return env
+	return env, nil
 }
 
 func (c *Container) logOptions(_ string, prev bool) (*dao.LogOptions, error) {

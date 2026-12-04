@@ -65,11 +65,8 @@ func (*CronJob) showJobs(app *App, _ ui.Tabular, gvr *client.GVR, fqn string) {
 		return
 	}
 
-	ns, _ := client.Namespaced(fqn)
-	if err := app.Config.SetActiveNamespace(ns); err != nil {
-		slog.Error("Unable to set active namespace during show pods", slogs.Error, err)
-	}
 	v := NewJob(client.JobGVR)
+	ownNamespaceOf(v, fqn)
 	cluster, _ := clusterOf(fqn)
 	v.SetContextFn(pinned(cluster, jobCtx(plain, string(cj.UID))))
 	if err := app.inject(v, false); err != nil {

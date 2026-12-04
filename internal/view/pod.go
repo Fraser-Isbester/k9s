@@ -216,7 +216,7 @@ func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
 		p.App().Flash().Infof("Delete resource %s %s", p.GVR(), p.App().displayPath(selections[0]))
 	}
 	p.GetTable().ShowDeleted()
-	_, errs := p.App().perRow("kill", selections, func(r rowRef, _ string) error {
+	done, errs := p.App().perRow("kill", selections, func(r rowRef, _ string) error {
 		res, err := dao.AccessorFor(r.Factory, p.GVR())
 		if err != nil {
 			return err
@@ -232,7 +232,7 @@ func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 		return nil
 	})
-	for _, path := range selections {
+	for _, path := range done {
 		p.GetTable().DeleteMark(path)
 	}
 	if len(errs) > 0 {

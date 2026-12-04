@@ -205,7 +205,7 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 	if cns, ok := p.NSArg(); ok {
 		ns = cns
 	}
-	if ok, err := c.app.resMeta().IsNamespaced(gvr); ok && err == nil {
+	if ok, err := c.app.isNamespaced(gvr); ok && err == nil {
 		if err := c.app.switchNS(ns); err != nil {
 			return err
 		}
@@ -309,6 +309,9 @@ func (c *Command) viewMetaFor(p *cmd.Interpreter) (*client.GVR, *MetaViewer, *cm
 	}
 	gvr, ok := c.alias.Resolve(p)
 	if !ok {
+		gvr, ok = c.resolveOnFleet(p)
+	}
+	if !ok {
 		return client.NoGVR, nil, nil, fmt.Errorf("`%s` command not found", p.Cmd())
 	}
 
@@ -322,6 +325,33 @@ func (c *Command) viewMetaFor(p *cmd.Interpreter) (*client.GVR, *MetaViewer, *cm
 	}
 
 	return gvr, &v, p, nil
+}
+
+// resolveOnFleet resolves a command the primary does not know against the
+// other clusters that are ready: a custom resource may live on some of them only.
+func (c *Command) resolveOnFleet(p *cmd.Interpreter) (*client.GVR, bool) {
+	if c.app == nil || !c.app.isFleet() {
+		return nil, false
+	}
+	primary := c.app.fleet.Primary()
+	for _, s := range c.app.fleet.Ready() {
+		if s == primary || s.Factory() == nil {
+			continue
+		}
+		a := dao.NewAlias(s.Factory())
+		if err := a.Rebuild(c.app.Config.ContextAliasesPath()); err != nil {
+			slog.Warn("Unable to build the aliases of a cluster",
+				slogs.Context, s.Context(),
+				slogs.Error, err,
+			)
+			continue
+		}
+		if gvr, ok := a.Resolve(p); ok {
+			return gvr, true
+		}
+	}
+
+	return nil, false
 }
 
 func (*Command) componentFor(gvr *client.GVR, fqn string, v *MetaViewer) ResourceViewer {

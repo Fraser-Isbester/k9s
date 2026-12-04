@@ -97,6 +97,11 @@ func (l *Log) Init(ctx context.Context) (err error) {
 	if l.app, err = extractApp(ctx); err != nil {
 		return err
 	}
+	// Logs of a cluster that is gone are not read from another one.
+	f, err := l.factory()
+	if err != nil {
+		return err
+	}
 	l.model.Configure(l.app.Config.K9s.Logger)
 
 	l.SetBorder(true)
@@ -125,7 +130,7 @@ func (l *Log) Init(ctx context.Context) (err error) {
 	l.StylesChanged(l.app.Styles)
 	l.toggleFullScreen()
 
-	l.model.Init(l.factory())
+	l.model.Init(f)
 	l.updateTitle()
 
 	l.follow = !l.app.Config.K9s.Logger.DisableAutoscroll
@@ -137,7 +142,7 @@ func (l *Log) Init(ctx context.Context) (err error) {
 }
 
 // factory returns the factory of the cluster the logs come from.
-func (l *Log) factory() *watch.Factory {
+func (l *Log) factory() (*watch.Factory, error) {
 	return l.app.sessionFactory(l.cluster)
 }
 

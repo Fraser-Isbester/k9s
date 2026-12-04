@@ -24,6 +24,18 @@ func NewCRD(gvr *client.GVR) ResourceViewer {
 }
 
 func (*CRD) showCRD(app *App, _ ui.Tabular, _ *client.GVR, path string) {
-	_, crd := client.Namespaced(path)
-	app.gotoResource(crd, "", false, true)
+	cluster, plain := clusterOf(path)
+	_, crd := client.Namespaced(plain)
+	if cluster == "" {
+		app.gotoResource(crd, "", false, true)
+		return
+	}
+	// The definition is the one of its row's cluster: so are the resources it
+	// declares, and the other clusters don't have to know them.
+	gvr, err := app.crdGVR(cluster, crd)
+	if err != nil {
+		app.Flash().Err(err)
+		return
+	}
+	app.gotoResource(gvr.String(), client.ClusterFQN(cluster, ""), false, true)
 }

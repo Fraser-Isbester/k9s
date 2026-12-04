@@ -205,6 +205,15 @@ func (t *Table) GetSelectedItem() string {
 
 // GetSelectedItems returns the marked rows, or else the selected one.
 func (t *Table) GetSelectedItems() []string {
+	// What an action is about to act on, and its confirmation counts, must be
+	// rows that still exist.
+	if t.GetModel() != nil {
+		data := t.GetModel().Peek()
+		t.PruneMarks(func(id string) bool {
+			_, ok := data.FindRow(id)
+			return ok
+		})
+	}
 	items := t.Table.GetSelectedItems()
 	out := make([]string, len(items))
 	for i, it := range items {
@@ -234,10 +243,43 @@ func (t *Table) DeleteMark(k string) {
 	}
 }
 
-func (t *Table) defaultEnv() Env {
+// RowCluster returns the cluster a row belongs to: the one its path names, else
+// the one the view is pinned to, else blank for the primary. It is what every
+// consumer of a selected row, qualified or not, asks.
+func (t *Table) RowCluster(path string) string {
+	if c, _ := clusterOf(path); c != "" {
+		return c
+	}
+
+	return t.Pin()
+}
+
+// RowPath returns the path of a row qualified with the cluster the row belongs to.
+func (t *Table) RowPath(path string) string {
+	if path == "" {
+		return path
+	}
+	if c, _ := clusterOf(path); c != "" {
+		return path
+	}
+
+	return client.ClusterFQN(t.Pin(), path)
+}
+
+// rowConfig returns the configuration of the connection to the cluster the
+// row of a path belongs to.
+func (t *Table) rowConfig(path string) (*client.Config, error) {
+	return t.app.rowConfig(client.ClusterFQN(t.RowCluster(path), plainOf(path)))
+}
+
+func (t *Table) defaultEnv() (Env, error) {
 	path := t.GetSelectedItem()
 	row := t.GetSelectedRow(path)
-	env := defaultEnv(t.app.rowConfig(path), path, t.GetModel().Peek().Header(), row)
+	cfg, err := t.rowConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	env := defaultEnv(cfg, path, t.GetModel().Peek().Header(), row)
 	env["FILTER"] = t.CmdBuff().GetText()
 	if env["FILTER"] == "" {
 		env["NAMESPACE"], env["FILTER"] = client.Namespaced(path)
@@ -246,7 +288,7 @@ func (t *Table) defaultEnv() Env {
 	env["RESOURCE_VERSION"] = t.GVR().V()
 	env["RESOURCE_NAME"] = t.GVR().R()
 
-	return env
+	return env, nil
 }
 
 // App returns the current app handle.
