@@ -1,0 +1,37 @@
+name: K9s End-to-End
+
+on:
+  workflow_dispatch:
+  pull_request:
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+
+      - name: Run End-to-End Tests
+        run: go test -tags e2e ./internal/e2e/... -timeout 15m
+        env:
+          E2E_SCREENS_DIR: ${{ runner.temp }}/e2e-screens
+
+      # No artifact upload action is pinned in this repository: the screens of
+      # the failed tests are printed to the log instead.
+      - name: Print Screens
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/e2e-screens/*.txt; do
+            [ -e "$f" ] || continue
+            echo "::group::$(basename "$f")"
+            cat "$f"
+            echo "::endgroup::"
+          done
