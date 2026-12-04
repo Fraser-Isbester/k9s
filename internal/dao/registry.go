@@ -301,6 +301,15 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
+	m[client.TrafficGVR] = &metav1.APIResource{
+		Name:         "traffic",
+		Kind:         "Traffic",
+		SingularName: "traffic",
+		ShortNames:   []string{"tf"},
+		Namespaced:   true,
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
 	m[client.SdGVR] = &metav1.APIResource{
 		Name:         "screendumps",
 		Kind:         "ScreenDumps",

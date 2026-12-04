@@ -94,6 +94,10 @@ var registry = map[*client.GVR]resourceCtors{
 		DAO:      newDAO[istio.Drift],
 		Renderer: newRenderer[render.Drift],
 	},
+	client.TrafficGVR: {
+		DAO:      newDAO[istio.Traffic],
+		Renderer: newRenderer[render.Traffic],
+	},
 
 	// Discovery...
 	client.EpsGVR: {

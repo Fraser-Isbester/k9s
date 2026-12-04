@@ -71,8 +71,8 @@ func TestMeshView(t *testing.T) {
 
 	rows := fieldsOf(b)
 	require.Len(t, rows, 3)
-	assert.Equal(t, []string{"alpha", "alpha", "ready", "", "net-alpha", "", "", "2"}, rows["alpha"])
-	assert.Equal(t, []string{"beta", "beta", "ready", "", "net-beta", "", "", "1!"}, rows["beta"], "beta knows fewer peers than alpha")
+	assert.Equal(t, []string{"alpha", "alpha", "ready", "", "net-alpha", "", "", "2", "-"}, rows["alpha"])
+	assert.Equal(t, []string{"beta", "beta", "ready", "", "net-beta", "", "", "1!", "-"}, rows["beta"], "beta knows fewer peers than alpha")
 	assert.Equal(t, "gamma", rows["gamma"][0])
 	assert.Equal(t, "ready", rows["gamma"][2], "the health is the fleet's")
 	assert.Equal(t, []string{"", "", "", ""}, rows["gamma"][3:7], "unreachable: nothing else is known")
