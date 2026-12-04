@@ -6,6 +6,9 @@ ARG TARGETOS
 ARG TARGETARCH
 ENV GOOS=$TARGETOS
 ENV GOARCH=$TARGETARCH
+# Stamped into the binary; the Makefile's defaults apply when not given.
+ARG VERSION
+ARG GIT_REV
 
 WORKDIR /k9s
 COPY go.mod go.sum ./
