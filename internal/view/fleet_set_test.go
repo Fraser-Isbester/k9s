@@ -51,7 +51,7 @@ func takeSnapshot(a *App) snapshot {
 	for _, s := range a.Fleet().Sessions() {
 		sn.sessions[s.Name()] = s
 		sn.factories[s.Name()] = s.Factory()
-		sn.pfs[s.Name()] = &countingForwarder{id: "default/p|c|80:80"}
+		sn.pfs[s.Name()] = forwarderOf(string(s.Name()))
 		s.Factory().AddForwarder(sn.pfs[s.Name()])
 	}
 
@@ -174,7 +174,7 @@ func TestSetFleetSingleFleetSingle(t *testing.T) {
 	beta, _ := a.Fleet().Get("beta")
 	gamma, _ := a.Fleet().Get("gamma")
 	bf, gf := beta.Factory(), gamma.Factory()
-	bpf, gpf := &countingForwarder{id: "default/p|c|80:80"}, &countingForwarder{id: "default/p|c|80:80"}
+	bpf, gpf := forwarderOf("beta"), forwarderOf("gamma")
 	bf.AddForwarder(bpf)
 	gf.AddForwarder(gpf)
 
