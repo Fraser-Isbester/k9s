@@ -482,7 +482,7 @@ func (a *APIClient) DialLogs() (kubernetes.Interface, error) {
 	}
 	a.setLogClient(c)
 
-	return a.getLogClient(), nil
+	return c, nil
 }
 
 // Dial returns a handle to api server or die.
@@ -504,7 +504,7 @@ func (a *APIClient) Dial() (kubernetes.Interface, error) {
 	}
 	a.setClient(c)
 
-	return a.getClient(), nil
+	return c, nil
 }
 
 // RestConfig returns a rest api client.
@@ -541,7 +541,7 @@ func (a *APIClient) CachedDiscovery() (*disk.CachedDiscoveryClient, error) {
 	}
 	a.setCachedClient(c)
 
-	return a.getCachedClient(), nil
+	return c, nil
 }
 
 // DynDial returns a handle to a dynamic interface.
@@ -560,7 +560,7 @@ func (a *APIClient) DynDial() (dynamic.Interface, error) {
 	}
 	a.setDClient(c)
 
-	return a.getDClient(), nil
+	return c, nil
 }
 
 // MXDial returns a handle to the metrics server.
@@ -580,7 +580,7 @@ func (a *APIClient) MXDial() (*versioned.Clientset, error) {
 	}
 	a.setMxsClient(c)
 
-	return a.getMxsClient(), err
+	return c, nil
 }
 
 func (a *APIClient) invalidateCache() error {

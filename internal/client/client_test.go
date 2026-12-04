@@ -140,7 +140,7 @@ func TestIsValidNamespace(t *testing.T) {
 		},
 	}
 
-	expiry := 1 * time.Millisecond
+	expiry := time.Minute
 	for k := range uu {
 		u := uu[k]
 		c.cache.Add("validNamespaces", u.cache, expiry)
