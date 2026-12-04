@@ -145,7 +145,7 @@ func (f testFactory) WaitForCacheSync() {}
 func (f testFactory) Forwarders() watch.Forwarders {
 	return nil
 }
-func (f testFactory) DeleteForwarder(string) {}
+func (f testFactory) DeleteForwarder(string) error { return nil }
 
 func makeCMEnvFromContainer(n string, optional bool) *v1.Container {
 	return &v1.Container{

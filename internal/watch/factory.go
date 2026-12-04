@@ -324,27 +324,45 @@ func (f *Factory) AddForwarder(pf Forwarder) {
 	f.forwarders[pf.ID()] = pf
 }
 
-// DeleteForwarder deletes portforward for a given container.
-// A path qualified for another cluster is ignored.
-func (f *Factory) DeleteForwarder(path string) {
+// DeleteForwarder deletes portforward for a given container. A path qualified
+// for another cluster is refused: this factory's forwards are its cluster's.
+func (f *Factory) DeleteForwarder(path string) error {
 	path, err := client.LocalPath(f.client, path)
 	if err != nil {
 		slog.Warn("Refusing to delete portforward", slogs.Error, err)
-		return
+		return err
 	}
+	f.mx.Lock()
 	count := f.forwarders.Kill(path)
+	f.mx.Unlock()
 	slog.Warn("Deleted portforward",
 		slogs.Count, count,
 		slogs.GVR, path,
 	)
+
+	return nil
 }
 
-// Forwarders returns all portforwards.
+// ForwarderHolding returns the forward that holds a local port on an address, if any.
+func (f *Factory) ForwarderHolding(localPort, address string) (Forwarder, bool) {
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+
+	return f.forwarders.Holding(localPort, address)
+}
+
+// Forwarders returns a snapshot of all portforwards. The snapshot is the
+// caller's: forwards added or removed later don't show in it.
 func (f *Factory) Forwarders() Forwarders {
 	f.mx.RLock()
 	defer f.mx.RUnlock()
 
-	return f.forwarders
+	ff := make(Forwarders, len(f.forwarders))
+	for k, v := range f.forwarders {
+		ff[k] = v
+	}
+
+	return ff
 }
 
 // ForwarderFor returns a portforward for a given container or nil if none exists.

@@ -21,6 +21,7 @@ import (
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/ui/dialog"
+	"github.com/derailed/k9s/internal/watch"
 	"github.com/derailed/tcell/v2"
 	"github.com/fatih/color"
 	v1 "k8s.io/api/core/v1"
@@ -67,17 +68,23 @@ func NewPod(gvr *client.GVR) ResourceViewer {
 }
 
 func (p *Pod) portForwardIndicator(data *model1.TableData) {
-	ff := p.App().factory.Forwarders()
-
 	defer decorateCpuMemHeaderRows(p.App(), data)
 	idx, ok := data.IndexOfHeader("PF")
 	if !ok {
 		return
 	}
 
+	// A pod is forwarded by the forwards of its own cluster only.
+	ff := make(map[string]watch.Forwarders)
 	data.RowsRange(func(_ int, re model1.RowEvent) bool {
-		// Port-forwards are those of the primary cluster.
-		if p.App().isPrimaryPath(re.Row.ID) && ff.IsPodForwarded(plainOf(re.Row.ID)) {
+		cluster, plain := clusterOf(re.Row.ID)
+		if _, ok := ff[cluster]; !ok {
+			ff[cluster] = nil
+			if f, err := p.App().sessionFactory(cluster); err == nil {
+				ff[cluster] = f.Forwarders()
+			}
+		}
+		if ff[cluster].IsPodForwarded(plain) {
 			re.Row.Fields[idx] = pfIndicator
 		}
 		return true
@@ -228,9 +235,8 @@ func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
 		if err := nuker.Delete(context.Background(), r.Path, nil, dao.NowGrace); err != nil {
 			return err
 		}
-		r.Factory.DeleteForwarder(r.Path)
 
-		return nil
+		return r.Factory.DeleteForwarder(r.Path)
 	})
 	for _, path := range done {
 		p.GetTable().DeleteMark(path)
@@ -289,13 +295,22 @@ func (p *Pod) attachCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
+// sanitizeCmd sweeps the namespace of the cluster of the selected pod.
 func (p *Pod) sanitizeCmd(*tcell.EventKey) *tcell.EventKey {
-	if p.App().isFleet() {
-		// It sweeps a whole namespace, not the cluster of a row.
-		p.App().Flash().Err(errors.New(notSupportedMsg("sanitize")))
+	path := p.GetTable().GetSelectedItem()
+	if path == "" {
+		if p.App().isFleet() {
+			p.App().Flash().Err(errors.New("sanitize refused: select a pod of the cluster to sweep"))
+			return nil
+		}
+		path = "_"
+	}
+	ref, err := p.App().mutate("sanitize", path)
+	if err != nil {
+		p.App().Flash().Err(err)
 		return nil
 	}
-	res, err := dao.AccessorFor(p.App().factory, p.GVR())
+	res, err := dao.AccessorFor(ref.Factory, p.GVR())
 	if err != nil {
 		p.App().Flash().Err(err)
 		return nil
@@ -306,9 +321,13 @@ func (p *Pod) sanitizeCmd(*tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	msg := fmt.Sprintf("Sanitize deletes all pods in completed/error state\nPlease enter [orange::b]%s[-::-] to proceed.", magicPrompt)
+	where := ""
+	if ref.Cluster != "" {
+		where = " on cluster [orange::b]" + p.App().clusterLabel(ref.Cluster) + "[-::-]"
+	}
+	msg := fmt.Sprintf("Sanitize deletes all pods in completed/error state%s\nPlease enter [orange::b]%s[-::-] to proceed.", where, magicPrompt)
 	dialog.ShowConfirmAck(p.App().App, p.App().Content.Pages, magicPrompt, true, "Sanitize", msg, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*p.App().Conn().Config().CallTimeout())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*ref.Conn.Config().CallTimeout())
 		defer cancel()
 		total, err := s.Sanitize(ctx, p.GetTable().GetModel().GetNamespace())
 		if err != nil {

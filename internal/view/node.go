@@ -6,13 +6,11 @@ package view
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
-	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/ui/dialog"
 	"github.com/derailed/tcell/v2"
@@ -67,12 +65,7 @@ func (n *Node) bindDangerousKeys(aa *ui.KeyActions) {
 			},
 		),
 	})
-	ct, err := n.App().Config.K9s.ActiveContext()
-	if err != nil {
-		slog.Error("No active context located", slogs.Error, err)
-		return
-	}
-	if ct.FeatureGates.NodeShell && n.App().Config.K9s.ShellPod != nil {
+	if n.App().nodeShellAvailable() {
 		aa.Add(ui.KeyS, ui.NewKeyAction("Shell", n.sshCmd, true))
 	}
 }
@@ -187,14 +180,19 @@ func (n *Node) sshCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	if !n.App().primaryOnly("node shell", path) {
+	r, err := n.App().mutate("node shell", path)
+	if err == nil {
+		err = n.App().nodeShellErr(&r)
+	}
+	if err != nil {
+		n.App().Flash().Err(err)
 		return nil
 	}
 
 	n.Stop()
 	defer n.Start()
-	_, node := client.Namespaced(path)
-	launchNodeShell(n, n.App(), node)
+	_, node := client.Namespaced(r.Path)
+	launchNodeShell(n, n.App(), &r, node)
 
 	return nil
 }

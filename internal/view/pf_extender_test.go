@@ -91,5 +91,5 @@ func (testFactory) CanForResource(string, *client.GVR, []string) (informers.Gene
 func (testFactory) Forwarders() watch.Forwarders {
 	return nil
 }
-func (testFactory) WaitForCacheSync()      {}
-func (testFactory) DeleteForwarder(string) {}
+func (testFactory) WaitForCacheSync()            {}
+func (testFactory) DeleteForwarder(string) error { return nil }

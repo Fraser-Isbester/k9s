@@ -49,10 +49,14 @@ func (s *ServiceAccount) policyCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	if !s.App().primaryOnly("policy", path) {
+	r, err := s.App().ref(path)
+	if err != nil {
+		s.App().Flash().Err(err)
 		return nil
 	}
-	if err := s.App().inject(NewPolicy(s.App(), sa, plainOf(path)), false); err != nil {
+	pol := NewPolicy(s.App(), sa, r.Path)
+	pol.SetContextFn(pinned(r.Cluster, pol.subjectCtx))
+	if err := s.App().inject(pol, false); err != nil {
 		s.App().Flash().Err(err)
 	}
 

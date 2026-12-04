@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
@@ -32,6 +33,7 @@ type PortForwarder struct {
 	Factory
 	genericclioptions.IOStreams
 
+	mx                  sync.RWMutex
 	stopChan, readyChan chan struct{}
 	active              bool
 	path                string
@@ -60,11 +62,17 @@ func (p *PortForwarder) Age() time.Time {
 
 // Active returns the forward status.
 func (p *PortForwarder) Active() bool {
+	p.mx.RLock()
+	defer p.mx.RUnlock()
+
 	return p.active
 }
 
 // SetActive mark a portforward as active.
 func (p *PortForwarder) SetActive(b bool) {
+	p.mx.Lock()
+	defer p.mx.Unlock()
+
 	p.active = b
 }
 
@@ -100,6 +108,9 @@ func (p *PortForwarder) Container() string {
 
 // Stop terminates a port forward.
 func (p *PortForwarder) Stop() {
+	p.mx.Lock()
+	defer p.mx.Unlock()
+
 	p.active = false
 	if p.stopChan != nil {
 		close(p.stopChan)
@@ -211,7 +222,11 @@ func (p *PortForwarder) forwardPorts(method string, u *url.URL, addr, portMap st
 		})
 	}
 
-	return portforward.NewOnAddresses(dialer, []string{addr}, []string{portMap}, p.stopChan, p.readyChan, p.Out, p.ErrOut)
+	p.mx.RLock()
+	stop := p.stopChan
+	p.mx.RUnlock()
+
+	return portforward.NewOnAddresses(dialer, []string{addr}, []string{portMap}, stop, p.readyChan, p.Out, p.ErrOut)
 }
 
 // ----------------------------------------------------------------------------

@@ -17,8 +17,8 @@ type HelmChart struct {
 	ResourceViewer
 }
 
-// NewHelmChart returns a new helm-chart view. Helm releases are those of the
-// primary cluster only: the view is not merged across clusters.
+// NewHelmChart returns a new helm-chart view. Helm releases are read through
+// the session of each cluster: with a fleet the view lists those of every cluster.
 func NewHelmChart(gvr *client.GVR) ResourceViewer {
 	c := HelmChart{
 		ResourceViewer: NewValueExtender(NewBrowser(gvr)),
@@ -45,9 +45,12 @@ func (c *HelmChart) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (c *HelmChart) viewReleases(app *App, _ ui.Tabular, _ *client.GVR, _ string) {
+func (*HelmChart) viewReleases(app *App, _ ui.Tabular, _ *client.GVR, path string) {
 	v := NewHistory(client.HmhGVR)
-	v.SetContextFn(c.helmContext)
+	cluster, _ := clusterOf(path)
+	v.SetContextFn(pinned(cluster, func(ctx context.Context) context.Context {
+		return helmPathCtx(ctx, path)
+	}))
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}
@@ -63,11 +66,13 @@ func (c *HelmChart) historyCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
-func (c *HelmChart) helmContext(ctx context.Context) context.Context {
-	path := c.GetTable().GetSelectedItem()
+// helmPathCtx names the release a history is about. The path is that of the
+// cluster the release lives on: what lists it is the session of that cluster.
+func helmPathCtx(ctx context.Context, path string) context.Context {
 	if path == "" {
 		return ctx
 	}
+	path = plainOf(path)
 	ctx = context.WithValue(ctx, internal.KeyFQN, path)
 
 	return context.WithValue(ctx, internal.KeyPath, path)
