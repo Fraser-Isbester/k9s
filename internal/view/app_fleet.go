@@ -217,6 +217,23 @@ func (a *App) startFleet(ctx context.Context) {
 	}()
 }
 
+// refreshWhenDialed refreshes the header once the members are dialed: the
+// first refresh of the cluster updater runs before there are any, and the next
+// one is a whole refresh period away.
+func (a *App) refreshWhenDialed(ctx context.Context) {
+	a.fleetMx.Lock()
+	done := a.dialDone
+	a.fleetMx.Unlock()
+	if done == nil || a.clusterModel == nil {
+		return
+	}
+	select {
+	case <-done:
+		a.clusterModel.Refresh()
+	case <-ctx.Done():
+	}
+}
+
 // dialFleet connects the members that are not the primary and flashes a
 // summary. It returns an error only if ctx ended before dialing completed.
 func (a *App) dialFleet(ctx context.Context) error {
@@ -475,6 +492,7 @@ func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
 		}
 		a.noteSeen(s.Name(), fleet.Ready)
 		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", a.clusterLabel(string(s.Name()))))
+		a.listAgain()
 		return
 	}
 
@@ -485,7 +503,28 @@ func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
 		a.flash(model.FlashWarn, fmt.Sprintf("Cluster %s is unreachable", a.clusterLabel(string(s.Name()))))
 	case (prev == fleet.Degraded || prev == fleet.Failed) && st == fleet.Ready:
 		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", a.clusterLabel(string(s.Name()))))
+		a.listAgain()
 	}
+}
+
+// listAgain has the table on top list again. A cluster that is back is counted
+// ready at once, and would otherwise show its rows at the table's next tick.
+// It is called from health check goroutines, so while the UI runs the restart is
+// queued on the UI goroutine.
+func (a *App) listAgain() {
+	restart := func() {
+		top := a.Content.Top()
+		if _, ok := top.(TableViewer); !ok {
+			return
+		}
+		top.Stop()
+		top.Start()
+	}
+	if !a.IsRunning() {
+		restart()
+		return
+	}
+	a.QueueUpdateDraw(restart)
 }
 
 func keepKey(m map[string]string, k string) map[string]string {

@@ -65,7 +65,7 @@ func (c *Config) ContextHotkeysPath() string {
 		return ""
 	}
 
-	return AppContextHotkeysFile(ct.ClusterName, c.K9s.activeContextName)
+	return AppContextHotkeysFile(ct.ClusterName, c.K9s.ActiveContextName())
 }
 
 // ContextAliasesPath returns a context specific aliases file spec.
@@ -75,7 +75,7 @@ func (c *Config) ContextAliasesPath() string {
 		return ""
 	}
 
-	return AppContextAliasesFile(ct.GetClusterName(), c.K9s.activeContextName)
+	return AppContextAliasesFile(ct.GetClusterName(), c.K9s.ActiveContextName())
 }
 
 // ContextPluginsPath returns a context specific plugins file spec.
@@ -85,7 +85,7 @@ func (c *Config) ContextPluginsPath() (string, error) {
 		return "", err
 	}
 
-	return AppContextPluginsFile(ct.GetClusterName(), c.K9s.activeContextName), nil
+	return AppContextPluginsFile(ct.GetClusterName(), c.K9s.ActiveContextName()), nil
 }
 
 func setK8sTimeout(flags *genericclioptions.ConfigFlags, d time.Duration) {
@@ -280,7 +280,7 @@ func (c *Config) SetConnection(conn client.Connection) {
 }
 
 func (c *Config) ActiveContextName() string {
-	return c.K9s.activeContextName
+	return c.K9s.ActiveContextName()
 }
 
 func (c *Config) Merge(c1 *Config) {

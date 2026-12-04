@@ -604,6 +604,9 @@ func (b *Browser) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(selections) == 0 {
 		return evt
 	}
+	if b.app.refuseReadOnly("delete", selections...) {
+		return nil
+	}
 
 	b.Stop()
 	defer b.Start()

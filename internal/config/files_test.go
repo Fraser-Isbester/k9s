@@ -99,19 +99,19 @@ func TestEnsureBenchmarkCfg(t *testing.T) {
 }
 
 func TestSkinFileFromName(t *testing.T) {
-	config.AppSkinsDir = "/tmp/k9s-test/skins"
-	defer require.NoError(t, os.RemoveAll("/tmp/k9s-test/skins"))
+	config.AppSkinsDir = testDir + "/skins"
+	defer require.NoError(t, os.RemoveAll(testDir+"/skins"))
 
 	uu := map[string]struct {
 		n string
 		e string
 	}{
 		"empty": {
-			e: "/tmp/k9s-test/skins/stock.yaml",
+			e: testDir + "/skins/stock.yaml",
 		},
 		"happy": {
 			n: "fred-blee",
-			e: "/tmp/k9s-test/skins/fred-blee.yaml",
+			e: testDir + "/skins/fred-blee.yaml",
 		},
 	}
 

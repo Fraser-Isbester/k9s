@@ -27,10 +27,10 @@ func init() {
 }
 
 func TestConfigSave(t *testing.T) {
-	config.AppConfigFile = "/tmp/k9s-test/k9s.yaml"
+	config.AppConfigFile = testDir + "/k9s.yaml"
 	sd := "/tmp/k9s-test/screen-dumps"
 	cl, ct := "cl-1", "ct-1-1"
-	_ = os.RemoveAll(("/tmp/k9s-test"))
+	_ = os.RemoveAll((testDir))
 
 	uu := map[string]struct {
 		ct       string
