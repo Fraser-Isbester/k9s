@@ -1,0 +1,34 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all       <a>       Attach       <ctrl… ____  __ ________
+ Primary: alpha                                    <1> default   <ctrl-d>  Delete       <l>   |    |/  /   __   \______
+ K9s Rev: ~ver                                                   <d>       Describe     <shift|       /\____    /  ___/
+ CPU:     n/a                                                    <e>       Edit         <p>   |    \   \  /    /\___  \
+ MEM:     n/a                                                    <?>       Help         <shift|____|\__ \/____//____  /
+                                                                 <shift-j> Jump Owner   <z>            \/           \/
+
+┌─────────────────────────────────────────────── pods(default)[9] ⎈3/3 ────────────────────────────────────────────────┐
+│ CLUSTER      NAME↑              PF     READY      STATUS             RESTARTS IP             NODE         AGE        │
+│ alpha        web-alpha-1        ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ alpha        web-alpha-2        ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ alpha        web-alpha-3        ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ bravo        web-bravo-1        ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ bravo        web-bravo-2        ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ bravo        web-bravo-3        ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ charlie      web-charlie-1      ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ charlie      web-charlie-2      ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│ charlie      web-charlie-3      ●      1/1        Running                   0 10.0.0.1       node-1       ~age       │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <pod>

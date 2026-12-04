@@ -222,6 +222,16 @@ Binaries for Linux, Windows and Mac are available as tarballs in the [release pa
       make build && ./execs/k9s
       ```
 
+### End-to-end tests
+
+ `internal/e2e` runs the real K9s binary in a terminal (a private `tmux`) against in-process fake clusters, and asserts on the screen and on what the clusters received. They are behind the `e2e` build tag, so `go test ./...` stays fast:
+
+ ```shell
+ go test -tags e2e ./internal/e2e/... -timeout 15m   # needs tmux; -update rewrites the golden screens
+ ```
+
+ A test is a few lines: `h := e2e.Start(t, e2e.Options{Clusters: 3, Args: []string{"--contexts", e2e.ContextList(3)}})`, then `h.Type(":pods\n")`, `h.Press("Ctrl-D")`, `h.WaitFor("web-bravo-1")`, `h.Golden("name")`, `h.Cluster("bravo").Requests()`. To look at a feature by hand, `go run -tags e2e ./internal/e2e/cmd/fleetlab -clusters 3 -pods 200` starts seeded fake clusters and prints the kubeconfig and the `k9s` command to run against them, with an isolated configuration. Set `E2E_SCREENS_DIR` to keep the last screen of a failed test as plain text and ANSI.
+
 ---
 
 ## Running with Docker
