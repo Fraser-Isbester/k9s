@@ -126,6 +126,18 @@ func TestClusterOutage(t *testing.T) {
 	h.WaitFor("web-bravo-1")
 }
 
+// A change in any cluster of the fleet shows within moments, whatever the
+// refresh rate is.
+func TestChangesShowWithoutWaitingForTheRefresh(t *testing.T) {
+	h := startFleet(t, e2e.Options{Config: slowRefresh})
+
+	h.Cluster("charlie").Add(e2e.RunningPod("default", "latecomer"))
+	h.WaitFor("latecomer", 5*time.Second)
+
+	h.Cluster("charlie").Delete(podGVR, "default", "latecomer")
+	h.WaitGone("latecomer", 5*time.Second)
+}
+
 const touchPlugin = `plugins:
   touch:
     shortCut: Shift-T

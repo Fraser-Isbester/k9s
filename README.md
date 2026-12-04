@@ -600,6 +600,9 @@ Clipboard behavior can also be controlled via environment variables:
     # The path to screen dump. Default: '%temp_dir%/k9s-screens-%username%' (k9s info)
     screenDumpDir: /tmp/dumps
     # Represents ui poll intervals in seconds. Default 2.0 secs. Minimum value is 2.0 - values below will be capped to the minimum.
+    # Resources k9s watches (pods, nodes, deployments...) show changes within a fraction of a second, and are refreshed
+    # at this rate only to move what depends on time (ages, highlights) and as a safety net. Resources k9s can't
+    # watch (custom resources, some views) are polled at this rate.
     refreshRate: 2
     # Overrides the default k8s api server requests timeout. Defaults 120s
     apiServerTimeout: 15s

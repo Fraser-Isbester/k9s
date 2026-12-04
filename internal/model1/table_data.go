@@ -261,24 +261,30 @@ func (t *TableData) Reset(ns string) {
 }
 
 func (t *TableData) Render(ctx context.Context, r Renderer, oo []runtime.Object) error {
-	return t.RenderCached(ctx, r, oo, nil, time.Time{}, 0)
+	_, _, err := t.RenderCached(ctx, r, oo, nil, time.Time{}, 0)
+
+	return err
 }
 
 // RenderCached is Render, but reuses the rows c holds for objects that did not
-// change, see HydrateCached.
-func (t *TableData) RenderCached(_ context.Context, r Renderer, oo []runtime.Object, c *RenderCache, now time.Time, floor time.Duration) error {
-	rows, hdr, err := RenderRows(t.namespace, r, oo, c, now, floor)
+// change, see HydrateCached. It tells which rows were added or changed and
+// which were removed, see UpdateAt. A changed row stays highlighted for floor.
+func (t *TableData) RenderCached(
+	_ context.Context, r Renderer, oo []runtime.Object, c *RenderCache, now time.Time, floor time.Duration,
+) (changed, deleted []string, err error) {
+	ns := t.GetNamespace()
+	rows, hdr, err := RenderRows(ns, r, oo, c, now, floor)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
-	t.UpdateAt(rows, now, 0)
-	t.SetHeader(t.namespace, hdr)
+	changed, deleted = t.UpdateAt(rows, now, floor)
+	t.SetHeader(ns, hdr)
 	if t.HeaderCount() == 0 {
-		return fmt.Errorf("no data found for resource %s", t.gvr)
+		return nil, nil, fmt.Errorf("no data found for resource %s", t.gvr)
 	}
 
-	return nil
+	return changed, deleted, nil
 }
 
 // RenderRows renders objects to rows and returns them along with the header,
