@@ -1,0 +1,7 @@
+k9s:
+  agent:
+    provider: openai
+    model: test-model
+    mcpServers:
+      - name: Bad_Name
+        command: x

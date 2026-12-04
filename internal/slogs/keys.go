@@ -232,3 +232,17 @@ const (
 	// Minimum tracks a minimum value logger key.
 	Minimum = "minimum"
 )
+
+const (
+	// Tool tracks an agent tool name logger key.
+	Tool = "tool"
+
+	// Provider tracks an agent provider logger key.
+	Provider = "provider"
+
+	// Server tracks an external tool server logger key.
+	Server = "server"
+
+	// Decision tracks an approval decision logger key.
+	Decision = "decision"
+)

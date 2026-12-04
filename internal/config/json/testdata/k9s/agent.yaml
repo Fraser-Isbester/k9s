@@ -1,0 +1,13 @@
+k9s:
+  agent:
+    provider: anthropic
+    model: test-model
+    apiKeyEnv: TEST_AGENT_KEY
+    maxSteps: 8
+    writes: false
+    mcpServers:
+      - name: docs-1
+        command: /usr/bin/true
+        args: ["--stdio"]
+        confirm: writes
+        timeout: 20s

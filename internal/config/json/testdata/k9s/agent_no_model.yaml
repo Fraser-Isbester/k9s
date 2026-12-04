@@ -1,0 +1,3 @@
+k9s:
+  agent:
+    provider: anthropic

@@ -1,0 +1,6 @@
+k9s:
+  agent:
+    provider: openai
+    model: test-model
+    headers:
+      Authorization: not-a-real-key
