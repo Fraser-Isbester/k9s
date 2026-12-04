@@ -63,6 +63,42 @@ func (d *GPUDevice) Key() string {
 	return k
 }
 
+// gpuMemo is the last devices answered, with a generation that tells it from
+// the ones before.
+type gpuMemo struct {
+	devs []GPUDevice
+	gen  uint64
+	at   time.Time
+}
+
+// GPUSnapshot returns the devices GPUDevices does, and where it can, the answer
+// of the last call that is younger than the TTL of the source. The generation
+// changes with every answer that is not that one, so that a caller can tell
+// whether what it made of the devices is still good. The devices are shared:
+// they must not be changed.
+func (m *MetricsServer) GPUSnapshot(ctx context.Context) (devs []GPUDevice, gen uint64, err error) {
+	if _, ok := m.GPUSpec(); !ok {
+		return nil, 0, ErrNoGPUSource
+	}
+
+	m.gpuMx.Lock()
+	defer m.gpuMx.Unlock()
+	if l := m.gpuLast; l != nil && time.Since(l.at) < m.spec.normalized().TTL {
+		return l.devs, l.gen, nil
+	}
+	devs, err = m.GPUDevices(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	gen = 1
+	if m.gpuLast != nil {
+		gen = m.gpuLast.gen + 1
+	}
+	m.gpuLast = &gpuMemo{devs: devs, gen: gen, at: time.Now()}
+
+	return devs, gen, nil
+}
+
 // GPUDevices returns the cluster's GPU devices: 4 cached queries cluster-wide.
 func (m *MetricsServer) GPUDevices(ctx context.Context) ([]GPUDevice, error) {
 	spec, ok := m.GPUSpec()
