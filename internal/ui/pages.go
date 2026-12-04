@@ -29,11 +29,16 @@ func NewPages() *Pages {
 	return &p
 }
 
+// Modal marks a page as a dialog that takes the keyboard from the application.
+type Modal interface {
+	IsModal()
+}
+
 // IsTopDialog checks if front page is a dialog.
 func (p *Pages) IsTopDialog() bool {
 	_, pa := p.GetFrontPage()
 	switch pa.(type) {
-	case *tview.ModalForm, *ModalList:
+	case *tview.ModalForm, *ModalList, Modal:
 		return true
 	default:
 		return false
