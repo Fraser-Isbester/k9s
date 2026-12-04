@@ -73,6 +73,9 @@ func startGPUFleet(t *testing.T, cols, rows int) *e2e.Harness {
 		Cols: cols, Rows: rows, Seed: seedGPUs, Config: gpuConfig,
 	})
 	h.WaitFor("(3/3 ready)", time.Minute)
+	// The pods it opens on: keys sent before they show go to a view about to
+	// be replaced.
+	h.WaitFor("web-charlie-3")
 
 	return h
 }
@@ -120,7 +123,6 @@ func headerOf(screen string) string {
 // as it always did.
 func TestGPUColumns(t *testing.T) {
 	h := startGPUFleet(t, 200, 50)
-	h.Type(":pods\n")
 	h.WaitFor("plain-alpha")
 	h.Press("0") // All namespaces.
 	h.WaitFor("train-alpha")
@@ -152,13 +154,16 @@ func TestGPUColumns(t *testing.T) {
 
 // A single cluster without GPUs has no GPU column anywhere.
 func TestNoGPUNoColumns(t *testing.T) {
-	h := e2e.Start(t, e2e.Options{Args: []string{"--context", "alpha"}, Seed: seedWorkloads, Config: gpuConfig})
-	h.WaitFor("web-alpha-3")
-	for _, cmd := range []string{":pods\n", ":nodes\n"} {
-		h.Type(cmd)
-		s := h.WaitFor("NAME")
+	h := e2e.Start(t, e2e.Options{Args: []string{"--context", "alpha"}, Config: gpuConfig, Seed: func(name string, c *fakecluster.Cluster) {
+		seedWorkloads(name, c)
+		c.Add(fakecluster.NewObject("v1", "Node", "", "plain-node"))
+	}})
+	noGPU := func(s, view string) {
 		for _, col := range []string{"GPU%", "GMEM"} {
-			assert.NotContains(t, s, col, "%s", strings.TrimSpace(cmd))
+			assert.NotContains(t, s, col, view)
 		}
 	}
+	noGPU(h.WaitFor("web-alpha-3"), "pods")
+	h.Type(":nodes\n")
+	noGPU(h.WaitFor("plain-node"), "nodes")
 }
