@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/derailed/k9s/internal/agent/loop"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/color"
 	"github.com/derailed/k9s/internal/config"
@@ -126,6 +127,7 @@ func run(*cobra.Command, []string) error {
 		}
 	}
 	app := view.NewApp(cfg)
+	app.SetAgentOpener(loop.Open)
 	if app.Config.K9s.DefaultView != "" {
 		app.Config.SetActiveView(app.Config.K9s.DefaultView)
 	}

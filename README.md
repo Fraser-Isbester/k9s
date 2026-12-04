@@ -800,6 +800,98 @@ In order to surface hotkeys globally please follow these steps:
 
 ---
 
+## Agent
+
+K9s can open a chat panel beside your views, where a language model answers questions about the clusters you are looking at, and, when you allow it, changes them.
+The panel is off until `k9s.agent` is in your `config.yaml`. Without it, K9s behaves exactly as before and `ctrl-x` is not bound.
+
+```yaml
+# $XDG_CONFIG_HOME/k9s/config.yaml
+k9s:
+  agent:
+    provider: anthropic          # anthropic (Messages API) or openai (Chat Completions API)
+    model: claude-sonnet-4-5
+    apiKeyEnv: ANTHROPIC_API_KEY # the name of the variable holding the key, never the key
+    # apiKeyCommand: pass show anthropic   # or a command that prints it, run without a shell
+    # baseURL: https://llm.internal.example.com/v1   # any compatible endpoint
+    # writes: false              # true by default; false makes the agent read-only
+```
+
+The key is never stored in the file. A bad `agent` section does not stop K9s: the panel opens and says what is wrong.
+
+### Using the panel
+
+| Key        | Action                                                                              |
+|------------|-------------------------------------------------------------------------------------|
+| `ctrl-x`   | Show the panel and focus it. Pressed again: focus it if it is shown, hide it if it has the focus. The conversation is kept. |
+| `esc`      | While the agent works: stop it. Otherwise: give the keyboard back to the views.      |
+| `enter`    | Send. `ctrl-j`, `alt-enter` or `shift-enter` add a new line; a pasted text keeps its lines. |
+| `up`/`down`| Move in the text, then browse what you sent before.                                  |
+| `pgup`/`pgdn` | Scroll. `ctrl-e` jumps to the end and follows the answer again.                   |
+| `ctrl-t`   | Expand or collapse the details of the tool calls.                                    |
+| `ctrl-o`   | Change the width of the panel: narrow, wide, full.                                   |
+| `ctrl-l`   | Start a new conversation.                                                            |
+| `ctrl-c`   | Quits K9s, as everywhere.                                                            |
+
+While the panel has the keyboard, everything you type is text for the agent, `?`, `:`, `/`, `-` and `[` included. Press `esc` to go back to the views.
+The panel takes 35% of the screen (at least 44 columns), 50% when wide. On a small terminal, where the views would be left with fewer than 60 columns, it covers them instead.
+
+The agent sees the view you are on, and the row under the cursor, so "why is this one crashing?" works. Every cluster of a [fleet](#multi-cluster) is shown with the alias and color you gave it.
+
+### Commands
+
+| Command                   | Action                                                                  |
+|---------------------------|-------------------------------------------------------------------------|
+| `:agent`                  | Show the panel and focus it.                                            |
+| `:agent new`              | Drop the conversation and start another.                                |
+| `:agent trust <cluster>`  | Stop asking before writes to a cluster, until the conversation ends. Deletes and exec still ask. |
+| `:agent untrust <cluster>`| Ask again. `untrust all` does it for every cluster.                     |
+
+`<cluster>` is a context name or the alias you gave it in the fleet. An alias named `agent` is shadowed by the command; `agents` still works.
+
+To put the panel on a key of your own, for instance if `ctrl-x` is already one of your hotkeys, add one to `hotkeys.yaml`:
+
+```yaml
+hotKeys:
+  shift-a:
+    shortCut: Shift-A
+    description: Agent
+    command: agent
+```
+
+### What is sent, and what asks first
+
+* What the agent reads, from your clusters or your questions, is sent to the endpoint of your configuration. The panel says which one the first time you open it. Secret values are masked before they leave your machine unless you set `revealSecrets: true`.
+* Anything that changes a cluster shows a dialog with what will change, on which cluster, and defaults to Deny. `Esc` denies.
+* Every tool call, allowed or refused, is written to an audit log (by default `agent-audit.log` next to the K9s log, `auditLog` changes it). Results are not stored in it.
+* In a read-only cluster, or with `writes: false`, the agent cannot write at all.
+
+### `k9s mcp`: the same tools for another client
+
+`k9s mcp` serves the clusters of a [fleet](#multi-cluster) as [MCP](https://modelcontextprotocol.io) tools over standard input and output, for any MCP client to start and use. It takes the cluster flags of K9s (`--kubeconfig`, `--context`, `--contexts`, `--fleet`, ...). Every tool needs the cluster it is about by name, starting with `list_clusters`; results are capped and secrets are masked.
+
+It only reads, unless you say which clusters it may change:
+
+| Flag                          | Effect                                                                                                      |
+|-------------------------------|-------------------------------------------------------------------------------------------------------------|
+| `--allow-writes ctx1,ctx2`    | List the tools that change a cluster, for these contexts alone. Names only, no patterns, and each must be one of the clusters served. A read-only context stays read-only. |
+| `--allow-exec`                | Also list `exec`, for the same contexts. Needs `--allow-writes`.                                             |
+| `--max-writes N`              | The most changes one run may make (default 25, `0` for no limit).                                            |
+| `--audit-log FILE`            | Where every call is recorded (default `agent-audit.log` next to the K9s log).                                |
+
+No dialog asks you there: the contexts of `--allow-writes` are your approval, so name only the ones you mean, and let the client confirm the calls it makes. A client's configuration looks like this, whatever its exact file is called:
+
+```json
+{
+  "mcpServers": {
+    "k9s": {
+      "command": "k9s",
+      "args": ["mcp", "--fleet", "prod", "--allow-writes", "prod-staging"]
+    }
+  }
+}
+```
+
 ## Port Forwarding over websockets
 
 K9s follows `kubectl` feature flag environment variables to enable/disable port-forwarding over websockets. (default enabled in >1.30)

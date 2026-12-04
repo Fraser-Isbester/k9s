@@ -37,7 +37,7 @@ func (p *PageStack) Init(ctx context.Context) (err error) {
 // StackPushed notifies a new page was added.
 func (p *PageStack) StackPushed(c model.Component) {
 	c.Start()
-	p.app.SetFocus(c)
+	p.app.focusContent(c)
 }
 
 // StackPopped notifies a page was removed.
@@ -52,5 +52,5 @@ func (p *PageStack) StackTop(top model.Component) {
 		return
 	}
 	top.Start()
-	p.app.SetFocus(top)
+	p.app.focusContent(top)
 }

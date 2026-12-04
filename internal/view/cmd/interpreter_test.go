@@ -691,6 +691,32 @@ func TestAliasCmd(t *testing.T) {
 	}
 }
 
+func TestAgentCmd(t *testing.T) {
+	uu := map[string]struct {
+		cmd  string
+		ok   bool
+		args string
+	}{
+		"empty":   {},
+		"plain":   {cmd: "agent", ok: true},
+		"new":     {cmd: "agent new", ok: true, args: "new"},
+		"trust":   {cmd: "agent trust use1", ok: true, args: "trust use1"},
+		"plural":  {cmd: "agents"},
+		"another": {cmd: "pods"},
+	}
+
+	for k := range uu {
+		u := uu[k]
+		t.Run(k, func(t *testing.T) {
+			p := cmd.NewInterpreter(u.cmd)
+			assert.Equal(t, u.ok, p.IsAgentCmd())
+			if u.ok {
+				assert.Equal(t, u.args, p.Args())
+			}
+		})
+	}
+}
+
 func TestCowCmd(t *testing.T) {
 	uu := map[string]struct {
 		cmd string

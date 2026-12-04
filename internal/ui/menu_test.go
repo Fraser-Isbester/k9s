@@ -25,6 +25,27 @@ func TestNewMenu(t *testing.T) {
 	assert.Equal(t, " [#1e90ff:-:b]<b> [#ffffff:-:d]bleeB ", v.GetCell(1, 1).Text)
 }
 
+func TestMenuPin(t *testing.T) {
+	v := ui.NewMenu(config.NewStyles())
+	view := model.MenuHints{{Mnemonic: "a", Description: "view", Visible: true}}
+	panel := model.MenuHints{{Mnemonic: "p", Description: "panel", Visible: true}}
+
+	v.HydrateMenu(view)
+	assert.Contains(t, v.GetCell(0, 0).Text, "view")
+
+	v.Pin(panel)
+	assert.Contains(t, v.GetCell(0, 0).Text, "panel")
+
+	// The views refresh their hints all the time: the panel's stay.
+	v.HydrateMenu(view)
+	assert.Contains(t, v.GetCell(0, 0).Text, "panel")
+	assert.NotContains(t, v.GetCell(0, 0).Text, "view")
+
+	v.Pin(nil)
+	v.HydrateMenu(view)
+	assert.Contains(t, v.GetCell(0, 0).Text, "view")
+}
+
 func TestActionHints(t *testing.T) {
 	uu := map[string]struct {
 		aa *ui.KeyActions

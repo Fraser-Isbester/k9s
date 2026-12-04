@@ -267,7 +267,10 @@ func TestCancelDuringStreamKeepsHistoryValid(t *testing.T) {
 	assert.Equal(t, agent.StopCanceled, end.Stop)
 	require.NoError(t, end.Err)
 	assert.Equal(t, "partial", entries(c, agent.EntryAssistant)[0].Text, "partial text stays")
-	assert.Empty(t, entries(c, agent.EntryNotice))
+	notes := entries(c, agent.EntryNotice)
+	require.Len(t, notes, 1, "a stopped turn leaves a mark")
+	assert.Equal(t, "stopped", notes[0].Text)
+	assert.Equal(t, agent.NoticeInfo, notes[0].Level)
 	assert.False(t, c.Busy())
 
 	require.NoError(t, c.Submit("two"))
