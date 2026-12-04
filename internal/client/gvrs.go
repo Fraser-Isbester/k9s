@@ -55,6 +55,7 @@ var (
 	WkGVR  = NewGVR("workloads")
 	CoGVR  = NewGVR("containers")
 	CtGVR  = NewGVR("contexts")
+	FlGVR  = NewGVR("fleets")
 	RefGVR = NewGVR("references")
 	PuGVR  = NewGVR("pulses")
 	ScnGVR = NewGVR("scans")
@@ -93,6 +94,7 @@ var reservedGVRs = sets.New(
 	WkGVR,
 	CoGVR,
 	CtGVR,
+	FlGVR,
 	RefGVR,
 	PuGVR,
 	ScnGVR,

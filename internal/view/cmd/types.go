@@ -40,6 +40,10 @@ var (
 		"context",
 		"contexts",
 	)
+	fleetCmd = sets.New(
+		"fleet",
+		"fleets",
+	)
 	namespaceCmd = sets.New(
 		"ns",
 		"namespace",

@@ -41,7 +41,7 @@ func (l *LogsExtender) bindKeys(aa *ui.KeyActions) {
 		ui.KeyP: ui.NewKeyAction("Logs Previous", l.logsCmd(true), true),
 	})
 	if l.fleetLogs() {
-		aa.Add(ui.KeyShiftL, ui.NewKeyAction("Logs Fleet", l.fleetLogsCmd, true))
+		aa.Add(ui.KeyShiftM, ui.NewKeyAction("Logs Fleet", l.fleetLogsCmd, true))
 	}
 }
 

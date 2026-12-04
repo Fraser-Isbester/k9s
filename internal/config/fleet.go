@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -61,6 +62,19 @@ func (c *Config) SetFleetSelection(s FleetSelection) {
 	defer c.mx.Unlock()
 
 	c.fleet = s
+}
+
+// fleetNameRX is what a fleet can be called: it has to survive being typed as
+// `fleet:<name>` in a command and written as a YAML key.
+var fleetNameRX = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+
+// ValidateFleetName checks a name is one a fleet can be saved under.
+func ValidateFleetName(name string) error {
+	if !fleetNameRX.MatchString(name) {
+		return fmt.Errorf("invalid fleet name %q: use up to 63 letters, digits, '.', '_' or '-', starting with a letter or digit", name)
+	}
+
+	return nil
 }
 
 // FleetNames returns the sorted fleet names found in the config file at path.
@@ -157,6 +171,9 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 // NamedFleet returns the selection of a fleet defined in the config file. Its
 // primary is left unset: see PickPrimary.
 func (c *Config) NamedFleet(name string) (FleetSelection, error) {
+	c.K9s.mx.RLock()
+	defer c.K9s.mx.RUnlock()
+
 	f, ok := c.K9s.Fleets[name]
 	if !ok || f == nil {
 		return FleetSelection{}, fmt.Errorf("fleet %q not found in config, available fleets: %s", name, availableFleets(c.K9s.Fleets))
@@ -176,7 +193,104 @@ func (c *Config) NamedFleet(name string) (FleetSelection, error) {
 
 // FleetNames returns the sorted names of the fleets defined in the config.
 func (c *Config) FleetNames() []string {
+	c.K9s.mx.RLock()
+	defer c.K9s.mx.RUnlock()
+
 	return slices.Sorted(maps.Keys(c.K9s.Fleets))
+}
+
+// HasFleet returns true if a fleet of that name is defined in the config.
+func (c *Config) HasFleet(name string) bool {
+	c.K9s.mx.RLock()
+	defer c.K9s.mx.RUnlock()
+
+	return c.K9s.Fleets[name] != nil
+}
+
+// FleetDef returns a copy of the fleet defined under a name.
+func (c *Config) FleetDef(name string) (Fleet, bool) {
+	c.K9s.mx.RLock()
+	defer c.K9s.mx.RUnlock()
+
+	f := c.K9s.Fleets[name]
+	if f == nil {
+		return Fleet{}, false
+	}
+
+	return Fleet{
+		Contexts: slices.Clone(f.Contexts),
+		Aliases:  maps.Clone(f.Aliases),
+		Colors:   maps.Clone(f.Colors),
+	}, true
+}
+
+// SaveFleet defines a fleet from a selection and writes the config file. The
+// aliases and colors of the selected contexts are kept, with the contexts in
+// their current order. If the file can't be written, the fleet is not defined.
+func (c *Config) SaveFleet(name string, sel FleetSelection) error {
+	if err := ValidateFleetName(name); err != nil {
+		return err
+	}
+	if len(sel.Contexts) < 2 {
+		return errors.New("a fleet needs at least two contexts")
+	}
+	f := &Fleet{
+		Contexts: slices.Clone(sel.Contexts),
+		Aliases:  restrictTo(sel.Aliases, sel.Contexts),
+		Colors:   restrictTo(sel.Colors, sel.Contexts),
+	}
+
+	return c.writeFleets(func(ff map[string]*Fleet) { ff[name] = f })
+}
+
+// DeleteFleet removes a fleet from the config and writes the config file.
+func (c *Config) DeleteFleet(name string) error {
+	if !c.HasFleet(name) {
+		return fmt.Errorf("fleet %q not found in config, available fleets: %s", name, strings.Join(c.FleetNames(), ", "))
+	}
+
+	return c.writeFleets(func(ff map[string]*Fleet) { delete(ff, name) })
+}
+
+// writeFleets applies a change to a copy of the fleets and keeps it only if
+// the config file could be written.
+func (c *Config) writeFleets(change func(map[string]*Fleet)) error {
+	c.K9s.mx.Lock()
+	prev := c.K9s.Fleets
+	next := maps.Clone(prev)
+	if next == nil {
+		next = make(map[string]*Fleet)
+	}
+	change(next)
+	if len(next) == 0 {
+		next = nil
+	}
+	c.K9s.Fleets = next
+	c.K9s.mx.Unlock()
+
+	if err := c.SaveFile(AppConfigFile); err != nil {
+		c.K9s.mx.Lock()
+		c.K9s.Fleets = prev
+		c.K9s.mx.Unlock()
+
+		return fmt.Errorf("unable to save the fleet to %s: %w", AppConfigFile, err)
+	}
+
+	return nil
+}
+
+func restrictTo(m map[string]string, keys []string) map[string]string {
+	var out map[string]string
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if out == nil {
+				out = make(map[string]string)
+			}
+			out[k] = v
+		}
+	}
+
+	return out
 }
 
 // PickPrimary returns the first of the preferred contexts that is a member, or

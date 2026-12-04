@@ -62,6 +62,7 @@ func (a *App) applyFleet(sel config.FleetSelection, ci *cmd.Interpreter, force b
 func (a *App) reconcileFleet(sel config.FleetSelection) {
 	cur := a.Config.FleetSelection()
 	if sameSelection(cur, sel) {
+		a.takeFleetNote()
 		return
 	}
 
@@ -95,9 +96,15 @@ func (a *App) reconcileFleet(sel config.FleetSelection) {
 		a.refreshHeader()
 		return
 	}
-	if primary != nil {
+	switch {
+	case primary == nil:
+	case sel.IsFleet():
 		lvl, msg := a.fleetSummary(sel)
 		a.flashLater(lvl, msg)
+	default:
+		if note := a.takeFleetNote(); note != "" {
+			a.flashLater(model.FlashInfo, note+" | Using "+sel.Primary+" alone")
+		}
 	}
 	a.refreshViews()
 	a.refreshHeader()
@@ -216,10 +223,10 @@ func (a *App) selectionFor(arg string) (config.FleetSelection, error) {
 		return config.FleetSelection{}, err
 	}
 
-	return a.resolveSelector(s)
+	return a.resolveSelector(&s)
 }
 
-func (a *App) resolveSelector(s cmd.ContextSelector) (config.FleetSelection, error) {
+func (a *App) resolveSelector(s *cmd.ContextSelector) (config.FleetSelection, error) {
 	known, err := a.kubeContexts()
 	if err != nil {
 		return config.FleetSelection{}, err
@@ -250,6 +257,12 @@ func (a *App) resolveSelector(s cmd.ContextSelector) (config.FleetSelection, err
 		}
 	case cmd.SelectIstio:
 		return a.istioSelection(known, active)
+	case cmd.SelectAdjust, cmd.SelectPrimary:
+		ch, err := a.planFor(s, known)
+		if err != nil {
+			return config.FleetSelection{}, err
+		}
+		sel = ch.sel
 	default:
 		return config.FleetSelection{}, errors.New("unsupported context selector")
 	}
@@ -357,7 +370,14 @@ func (a *App) useContextArg(p *cmd.Interpreter) error {
 	if !ok {
 		return nil
 	}
-	sel, err := a.selectionFor(arg)
+	s, err := cmd.ParseContextSelector(arg)
+	if err != nil {
+		return err
+	}
+	if s.Kind == cmd.SelectAdjust || s.Kind == cmd.SelectPrimary {
+		return a.adjustFleet(&s)
+	}
+	sel, err := a.resolveSelector(&s)
 	if err != nil {
 		return err
 	}

@@ -52,6 +52,7 @@ func (c *Context) fleetContext(ctx context.Context) context.Context {
 func (c *Context) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftA)
 	aa.Add(ui.KeyU, ui.NewKeyAction("Use as Fleet", c.useFleetCmd, true))
+	aa.Add(ui.KeyP, ui.NewKeyAction("Make Primary", c.makePrimaryCmd, true))
 	if !c.App().Config.IsReadOnly() {
 		c.bindDangerousKeys(aa)
 	}
@@ -151,6 +152,27 @@ func (c *Context) showRenameModal(name string, ok func(form *tview.Form, context
 	}
 }
 
+// makePrimaryCmd makes the context under the cursor the primary of the fleet.
+// The members stay as they are: nothing is dialed or rebuilt.
+func (c *Context) makePrimaryCmd(evt *tcell.EventKey) *tcell.EventKey {
+	app := c.App()
+	name := c.GetTable().GetSelectedItem()
+	if name == "" {
+		return evt
+	}
+	if !app.fleetMode() {
+		app.Flash().Warn("Not in a fleet: mark contexts and press u, or use `ctx +<name>`")
+		return nil
+	}
+	if err := app.adjustFleet(&cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{name}}); err != nil {
+		app.Flash().Err(err)
+		return nil
+	}
+	c.Refresh()
+
+	return nil
+}
+
 // useFleetCmd makes the marked contexts the fleet.
 func (c *Context) useFleetCmd(*tcell.EventKey) *tcell.EventKey {
 	app := c.App()
@@ -188,7 +210,14 @@ func (c *Context) useCtx(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
 
 // useContext switches to the context, or sets the fleet, the argument names.
 func useContext(app *App, arg string) error {
-	sel, err := app.selectionFor(arg)
+	s, err := cmd.ParseContextSelector(arg)
+	if err != nil {
+		return err
+	}
+	if s.Kind == cmd.SelectAdjust || s.Kind == cmd.SelectPrimary {
+		return app.adjustFleet(&s)
+	}
+	sel, err := app.resolveSelector(&s)
 	if err != nil {
 		return err
 	}

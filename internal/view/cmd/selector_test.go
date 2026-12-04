@@ -37,6 +37,37 @@ func TestParseContextSelector(t *testing.T) {
 		"fleet_list":   {in: "fleet:a,b", err: "invalid fleet selector"},
 		"star_mixed":   {in: "a,*", err: "can't be combined"},
 		"fleet_mixed":  {in: "a,fleet:b", err: "can't be combined"},
+
+		"add":             {in: "+a", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a"}}},
+		"add_many":        {in: "+a,+b", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a", "b"}}},
+		"add_spaced":      {in: " + a , +b ", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a", "b"}}},
+		"add_dupes":       {in: "+a,+a", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a"}}},
+		"remove":          {in: "-a", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Remove: []string{"a"}}},
+		"remove_many":     {in: "-a,-b", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Remove: []string{"a", "b"}}},
+		"both":            {in: "+a,-b", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a"}, Remove: []string{"b"}}},
+		"both_reordered":  {in: "-b,+a,+c", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a", "c"}, Remove: []string{"b"}}},
+		"trailing_signed": {in: "+a,", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"a"}}},
+		"dash_inside":     {in: "-prod-eu-1", want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Remove: []string{"prod-eu-1"}}},
+		"sign_quoted_all": {in: `"+a,-b"`, want: cmd.ContextSelector{Kind: cmd.SelectList, Contexts: []string{"+a", "-b"}}},
+		"quoted_plus":     {in: `"+odd"`, want: cmd.ContextSelector{Kind: cmd.SelectOne, Contexts: []string{"+odd"}}},
+		"quoted_minus":    {in: `"-odd"`, want: cmd.ContextSelector{Kind: cmd.SelectOne, Contexts: []string{"-odd"}}},
+		"quoted_caret":    {in: `"^odd"`, want: cmd.ContextSelector{Kind: cmd.SelectOne, Contexts: []string{"^odd"}}},
+		"quoted_in_list":  {in: `"+odd",b`, want: cmd.ContextSelector{Kind: cmd.SelectList, Contexts: []string{"+odd", "b"}}},
+		"sign_then_quote": {in: `+"odd"`, want: cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: []string{"odd"}}},
+		"primary":         {in: "^a", want: cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{"a"}}},
+		"primary_spaced":  {in: " ^ a ", want: cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{"a"}}},
+		"primary_dupes":   {in: "^a,^a", want: cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{"a"}}},
+
+		"mixed_plain_after":  {in: "+a,b", err: "can't mix signed"},
+		"mixed_plain_before": {in: "a,-b", err: "can't mix signed"},
+		"mixed_quoted_plain": {in: `"odd",+a`, err: "can't mix signed"},
+		"sign_only":          {in: "+", err: `no context given after "+"`},
+		"sign_only_in_list":  {in: "+a,-", err: `no context given after "-"`},
+		"add_and_remove":     {in: "+a,-a", err: "both added and removed"},
+		"primary_two":        {in: "^a,^b", err: "single context"},
+		"primary_with_add":   {in: "^a,+b", err: "can't be combined with + or -"},
+		"signed_star":        {in: "+*", err: "can't be combined"},
+		"signed_fleet":       {in: "-fleet:x", err: "can't be combined"},
 	}
 
 	for k, u := range uu {
@@ -59,6 +90,9 @@ func TestInterpreterContextSelector(t *testing.T) {
 	list := func(cc ...string) cmd.ContextSelector {
 		return cmd.ContextSelector{Kind: cmd.SelectList, Contexts: cc}
 	}
+	adjust := func(add, remove []string) cmd.ContextSelector {
+		return cmd.ContextSelector{Kind: cmd.SelectAdjust, Contexts: add, Remove: remove}
+	}
 	all := cmd.ContextSelector{Kind: cmd.SelectAll}
 	named := cmd.ContextSelector{Kind: cmd.SelectFleet, Fleet: "prod"}
 
@@ -78,7 +112,7 @@ func TestInterpreterContextSelector(t *testing.T) {
 		"pods_list_comma_sep": {line: "pods @a ,b", ok: true, sel: list("a", "b")},
 		"pods_all":            {line: "pods @*", ok: true, sel: all},
 		"pods_fleet":          {line: "pods @fleet:prod", ok: true, sel: named},
-		"pods_quoted":         {line: `pods @"a, b"`, ok: true, sel: list("a", "b")},
+		"pods_quoted_list":    {line: `pods @"a, b"`, ok: true, sel: list("a", "b")},
 		"pods_trailing":       {line: "pods @a,b,", ok: true, sel: list("a", "b")},
 		"pods_dupes":          {line: "pods @a,b,a", ok: true, sel: list("a", "b")},
 		"pods_bad_fleet":      {line: "pods @fleet:", ok: true, err: true},
@@ -103,6 +137,18 @@ func TestInterpreterContextSelector(t *testing.T) {
 		"ctx_at":         {line: "ctx @a,b", ok: true, sel: list("a", "b")},
 		"context_alias":  {line: "context a,b", ok: true, sel: list("a", "b")},
 		"ctx_blank":      {line: "ctx"},
+		"ctx_add":        {line: "ctx +a", ok: true, sel: adjust([]string{"a"}, nil)},
+		"ctx_remove":     {line: "ctx -a", ok: true, sel: adjust(nil, []string{"a"})},
+		"ctx_both":       {line: "ctx +a,-b", ok: true, sel: adjust([]string{"a"}, []string{"b"})},
+		"ctx_both_space": {line: "ctx +a, -b", ok: true, sel: adjust([]string{"a"}, []string{"b"})},
+		"ctx_primary":    {line: "ctx ^a", ok: true, sel: cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{"a"}}},
+		"ctx_remove_l":   {line: "ctx -l", ok: true, sel: adjust(nil, []string{"l"})},
+		"pods_add":       {line: "pods @+a", ok: true, sel: adjust([]string{"a"}, nil)},
+		"pods_remove":    {line: "pods @-a,-b", ok: true, sel: adjust(nil, []string{"a", "b"})},
+		"pods_primary":   {line: "pods @^a", ok: true, sel: cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{"a"}}},
+		"pods_quoted":    {line: `pods @"-odd"`, ok: true, sel: one("-odd")},
+		"pods_mixed":     {line: "pods @+a,b", ok: true, err: true},
+		"pods_add_ns":    {line: "pods kube-system @+a", ok: true, sel: adjust([]string{"a"}, nil), ns: "kube-system"},
 	}
 
 	for k, u := range uu {

@@ -195,6 +195,30 @@ func (c *Interpreter) IsContextCmd() bool {
 	return contextCmd.Has(c.cmd)
 }
 
+// IsFleetCmd returns true if a fleet sub command is detected: `fleet save
+// <name>`. A bare `fleet`, or one with a filter, is the view of the fleets.
+func (c *Interpreter) IsFleetCmd() bool {
+	if !fleetCmd.Has(c.cmd) {
+		return false
+	}
+	_, _, ok := c.FleetArgs()
+
+	return ok
+}
+
+// FleetArgs returns the sub command of a fleet command and its arguments.
+func (c *Interpreter) FleetArgs() (sub string, args []string, ok bool) {
+	if !fleetCmd.Has(c.cmd) {
+		return "", nil, false
+	}
+	ff := strings.Fields(c.line)
+	if len(ff) < 2 || strings.HasPrefix(ff[1], filterFlag) || strings.HasPrefix(ff[1], "-") {
+		return "", nil, false
+	}
+
+	return strings.ToLower(ff[1]), ff[2:], true
+}
+
 // IsNamespaceCmd returns true if ns cmd is detected.
 func (c *Interpreter) IsNamespaceCmd() bool {
 	return namespaceCmd.Has(c.cmd)

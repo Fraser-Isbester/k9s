@@ -51,7 +51,7 @@ func newArgs(p *Interpreter, aa []string) args {
 		case strings.Index(a, contextFlag) == 0:
 			arguments[contextKey] = a[1:]
 
-		case a == labelFlag:
+		case a == labelFlag && !p.IsContextCmd():
 			// Just skip -l, the selector after it is picked up as a label.
 			// Quoted selectors get moved to the end, so don't grab the next word.
 

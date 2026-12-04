@@ -285,6 +285,14 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
+	m[client.FlGVR] = &metav1.APIResource{
+		Name:         client.FlGVR.String(),
+		Kind:         "Fleets",
+		SingularName: "fleet",
+		ShortNames:   []string{"fleet"},
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
 	m[client.MeshGVR] = &metav1.APIResource{
 		Name:         "mesh",
 		Kind:         "Mesh",
