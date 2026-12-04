@@ -70,9 +70,10 @@ type Table struct {
 
 // fleetTally counts the clusters of a fleet that contribute to the table: ok
 // of the total that have the resource are healthy. The clusters that do not
-// have the resource are counted apart, they are not unhealthy.
+// have the resource are counted apart, they are not unhealthy, and so are those
+// that have not been listed yet.
 type fleetTally struct {
-	ok, total, na int
+	ok, total, na, pending int
 }
 
 // NewTable returns a new table view.
@@ -121,7 +122,24 @@ func (t *Table) SetFleetTally(ok, total, na int) {
 	t.mx.Lock()
 	defer t.mx.Unlock()
 
-	t.tally = fleetTally{ok: ok, total: total, na: na}
+	t.tally = fleetTally{ok: ok, total: total, na: na, pending: t.tally.pending}
+}
+
+// SetFleetPending records how many clusters of the fleet have not been listed
+// yet. They are in no other count.
+func (t *Table) SetFleetPending(n int) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.tally.pending = n
+}
+
+// FleetPending returns how many clusters have not been listed yet.
+func (t *Table) FleetPending() int {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.tally.pending
 }
 
 // SetClusterTag sets a function that names the cluster the table is about, to
@@ -1001,11 +1019,12 @@ func (t *Table) styleTitle() string {
 }
 
 // tallyTitle renders how many of the merged clusters are healthy, in the
-// warning color if some are not. It is blank for a table that is not merged.
+// warning color if some are not. Clusters still to be listed follow, and do not
+// warn. It is blank for a table that is not merged.
 func (t *Table) tallyTitle(styles *config.Frame) string {
 	ok, total := t.FleetTally()
-	na := t.FleetNA()
-	if total == 0 && na == 0 {
+	na, pending := t.FleetNA(), t.FleetPending()
+	if total == 0 && na == 0 && pending == 0 {
 		return ""
 	}
 
@@ -1018,6 +1037,9 @@ func (t *Table) tallyTitle(styles *config.Frame) string {
 	}
 	if na > 0 {
 		title += SkinTitle(fmt.Sprintf(TallyNAFmt, na), styles)
+	}
+	if pending > 0 {
+		title += SkinTitle(fmt.Sprintf(TallyPendingFmt, pending), styles)
 	}
 
 	return title

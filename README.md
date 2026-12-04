@@ -563,7 +563,7 @@ In a fleet:
 | Health of one member                     | `:pulse @<name>`| `enter` on a gauge lists that member alone          |
 | Back to one cluster                      | `:ctx <name>`   |                                                     |
 
-Table titles count the clusters that answered (`⎈2/3`). The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
+Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2 +1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
 ### Istio multi-cluster
 

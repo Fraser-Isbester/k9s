@@ -33,6 +33,9 @@ const (
 	// TallyNAFmt represents the clusters of a fleet that do not have the resource.
 	TallyNAFmt = "[fg:bg:-]+%dn/a[fg:bg:-] "
 
+	// TallyPendingFmt represents the clusters of a fleet that are not listed yet.
+	TallyPendingFmt = "[fg:bg:-]+%d…[fg:bg:-] "
+
 	// TallyWarnFmt represents the tally of a fleet where some cluster is not healthy.
 	TallyWarnFmt = "[%s::b]⎈%d/%d[-::-] "
 

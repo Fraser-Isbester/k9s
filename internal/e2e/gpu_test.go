@@ -104,8 +104,7 @@ func TestGPUView(t *testing.T) {
 func TestGPUHeaderLine(t *testing.T) {
 	h := startGPUFleet(t, 200, 50)
 
-	s := h.WaitFor("GPU:")
-	assert.Regexp(t, `GPU: +alloc 6/8 · util \d+%`, s)
+	s := h.WaitFor(regexp.MustCompile(`GPU: +alloc 6/8 · util \d+%`))
 	assert.Contains(t, s, "Metrics:")
 	assert.LessOrEqual(t, strings.Count(headerOf(s), "\n"), 7, "the header has room for no more")
 }
@@ -126,8 +125,16 @@ func TestGPUColumns(t *testing.T) {
 	h.WaitFor("plain-alpha")
 	h.Press("0") // All namespaces.
 	h.WaitFor("train-alpha")
-	h.WaitFor("web-bravo-1")
-	s := h.WaitFor("GPU%")
+	// The clusters fill the table in as they answer.
+	s := h.WaitUntil("the pods of every cluster", func(s string) bool {
+		for _, want := range []string{"web-bravo-1", "job-charlie", "dns-charlie-1", "GPU%"} {
+			if !strings.Contains(s, want) {
+				return false
+			}
+		}
+
+		return true
+	})
 
 	hdr := regexp.MustCompile(`(?m)^│ ?CLUSTER.*$`).FindString(s)
 	require.NotEmpty(t, hdr, s)
