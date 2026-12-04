@@ -31,10 +31,24 @@ import (
 type countingFactory struct {
 	*watch.Factory
 	lists atomic.Int64
+
+	mx sync.Mutex
+	at []time.Time
+}
+
+// listedAt returns when the pods were listed, from the n-th listing on.
+func (f *countingFactory) listedAt(n int64) []time.Time {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+
+	return slices.Clone(f.at[n:])
 }
 
 func (f *countingFactory) List(gvr *client.GVR, ns string, wait bool, sel labels.Selector) ([]kruntime.Object, error) {
 	if gvr == client.PodGVR {
+		f.mx.Lock()
+		f.at = append(f.at, time.Now())
+		f.mx.Unlock()
 		f.lists.Add(1)
 	}
 
@@ -293,12 +307,18 @@ func TestTableEventBurst(t *testing.T) {
 	took := time.Since(start)
 	e.settle(t)
 
-	// One refresh per minimum interval at most, plus those that end the burst:
-	// events are still being delivered when the last one is sent.
-	bound := int64((took+250*time.Millisecond)/(50*time.Millisecond)) + 3
+	// The events reach the table long after they were sent when the machine is
+	// busy, so what the burst took says nothing of how many refreshes they
+	// make. What holds is that a refresh starts at least the minimum interval
+	// after the previous one ended, whatever the rate of events.
 	got := e.factor.lists.Load() - lists
-	t.Logf("%d events over %s: %d listings, bound %d", n, took, got, bound)
-	assert.LessOrEqual(t, got, bound)
+	at := e.factor.listedAt(lists)
+	require.NotEmpty(t, at)
+	t.Logf("%d events over %s: %d listings over %s", n, took, got, at[len(at)-1].Sub(at[0]))
+	for i := 1; i < len(at); i++ {
+		assert.GreaterOrEqual(t, at[i].Sub(at[i-1]), 50*time.Millisecond, "listings %d and %d", i-1, i)
+	}
+	assert.LessOrEqual(t, got, int64(at[len(at)-1].Sub(at[0])/(50*time.Millisecond))+1)
 	assert.Less(t, got, int64(n/20))
 
 	fresh := model.NewTable(client.PodGVR)
