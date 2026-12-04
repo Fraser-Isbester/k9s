@@ -9,6 +9,31 @@ for changes and offers subsequent commands to interact with your observed resour
 
 ---
 
+## Multi-cluster
+
+This build connects to several clusters in one session. Tables merge the rows of every cluster behind a `CLUSTER` column, and every action (describe, logs, edit, delete, scale, shell...) goes to the cluster of the row it is run on.
+
+```shell
+k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @* / @istio from inside
+```
+
+- A set of clusters is a [fleet](#fleets): named in the config, given on the command line, or picked from the Contexts view.
+- The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
+- A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
+- A row whose cluster can't be resolved is never acted on through another cluster: the action is refused.
+- Read-only is per context. Port-forwards, node shell, benchmarks, image scans and the Helm, Pulse and XRay views work on the primary cluster and say so.
+- With Istio, `@istio` finds the clusters of the mesh, `:mesh` shows what each is to it and `:drift` what differs between them: see [Istio multi-cluster](#istio-multi-cluster).
+
+Install from this repository's [releases](https://github.com/Fraser-Isbester/k9s/releases), or run the image:
+
+```shell
+docker run --rm -it -v ~/.kube/config:/root/.kube/config ghcr.io/fraser-isbester/k9s --contexts a,b
+```
+
+To try it on a laptop, `hack/fleet-kind.sh up 3` creates three [kind](https://kind.sigs.k8s.io) clusters with a workload that differs between them and prints the command to run.
+
+---
+
 ## Note...
 
 K9s is not pimped out by a big corporation with deep pockets.
@@ -499,7 +524,18 @@ The fleet can be changed from inside K9s. The `@` argument of a command, and the
 :pods @fleet:prod  /  :ctx fleet:prod   # a fleet from config
 ```
 
-In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health, and the header lists the members. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
+In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
+
+In a fleet:
+
+| Action                                   | Command         | Comment                                             |
+|------------------------------------------|-----------------|-----------------------------------------------------|
+| Use the marked contexts as the fleet     | `u`             | Contexts view                                       |
+| Logs of a workload from every cluster    | `Shift-L`       | Pods and workloads                                  |
+| What differs between clusters            | `Shift-D`       | Deployments/StatefulSets/DaemonSets, or `:drift`    |
+| Back to one cluster                      | `:ctx <name>`   |                                                     |
+
+Table titles count the clusters that answered (`⎈2/3`), and a plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
 ### Istio multi-cluster
 
