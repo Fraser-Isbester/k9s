@@ -533,9 +533,11 @@ In a fleet:
 | Use the marked contexts as the fleet     | `u`             | Contexts view                                       |
 | Logs of a workload from every cluster    | `Shift-L`       | Pods and workloads                                  |
 | What differs between clusters            | `Shift-D`       | Deployments/StatefulSets/DaemonSets, or `:drift`    |
+| Health of the fleet                      | `:pulse`        | Sums of every cluster; `c` cycles fleet, each member |
+| Health of one member                     | `:pulse @<name>`| `enter` on a gauge lists that member alone          |
 | Back to one cluster                      | `:ctx <name>`   |                                                     |
 
-Table titles count the clusters that answered (`⎈2/3`), and a plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
+Table titles count the clusters that answered (`⎈2/3`). The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
 ### Istio multi-cluster
 
