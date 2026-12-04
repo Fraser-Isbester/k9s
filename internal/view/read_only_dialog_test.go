@@ -4,6 +4,7 @@
 package view
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/derailed/k9s/internal/client"
@@ -67,14 +68,27 @@ func TestReadOnlyContextRefusesBeforeAnyDialog(t *testing.T) {
 			}
 
 			pages := e.app.Content.GetPageCount()
-			before := len(e.b.Requests())
+			before := writesTo(e.b)
 			assert.Nil(t, handle(tcell.NewEventKey(u.key, 0, tcell.ModNone)))
 
 			want := u.action + ` refused: context "beta" is read-only`
 			eventually(t, "the refusal", func() bool { return e.flashed(want) })
 			assert.Equal(t, pages, e.app.Content.GetPageCount(), "no dialog is shown")
 			assert.False(t, e.app.Content.IsTopDialog())
-			assert.Len(t, e.b.Requests(), before, "nothing is sent to beta")
+			assert.Equal(t, before, writesTo(e.b), "nothing is written to beta")
 		})
 	}
+}
+
+// writesTo counts what changed the cluster: informers read in the background
+// whatever the test does.
+func writesTo(c *fakecluster.Cluster) int {
+	var n int
+	for _, r := range c.Requests() {
+		if r.Method != http.MethodGet {
+			n++
+		}
+	}
+
+	return n
 }
