@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,25 @@ import (
 const (
 	patchMerge     = "application/merge-patch+json"
 	patchStrategic = "application/strategic-merge-patch+json"
+	patchApply     = "application/apply-patch+yaml"
 )
+
+// dryRun tells if a write is only to be checked: it answers as it would, but
+// leaves the store alone.
+func dryRun(r *http.Request) bool {
+	return r.URL.Query().Get("dryRun") == "All"
+}
+
+// dryRunBody tells if the DeleteOptions of a delete ask for a dry run, which
+// clients send in the body.
+func dryRunBody(r *http.Request) bool {
+	var opts metav1.DeleteOptions
+	if body, err := io.ReadAll(r.Body); err == nil && json.Unmarshal(body, &opts) == nil {
+		return slices.Contains(opts.DryRun, metav1.DryRunAll)
+	}
+
+	return false
+}
 
 func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 	c.mx.Lock()
@@ -152,7 +171,7 @@ func (c *Cluster) serveResource(w http.ResponseWriter, r *http.Request, gv schem
 	case http.MethodPatch:
 		c.patch(w, r, gvr, ns, name)
 	case http.MethodDelete:
-		c.remove(w, gvr, ns, name)
+		c.remove(w, r, gvr, ns, name)
 	default:
 		status(w, http.StatusMethodNotAllowed, metav1.StatusReasonMethodNotAllowed, r.Method+" is not supported")
 	}
@@ -390,7 +409,9 @@ func (c *Cluster) create(w http.ResponseWriter, r *http.Request, gvr schema.Grou
 		status(w, http.StatusConflict, metav1.StatusReasonAlreadyExists, fmt.Sprintf("%s %q already exists", gvr.Resource, o.GetName()))
 		return
 	}
-	c.upsertLocked(gvr, o)
+	if !dryRun(r) {
+		c.upsertLocked(gvr, o)
+	}
 	reply(w, http.StatusCreated, o.Object)
 }
 
@@ -410,13 +431,15 @@ func (c *Cluster) replace(w http.ResponseWriter, r *http.Request, gvr schema.Gro
 		notFound(w, gvr, name)
 		return
 	}
-	c.upsertLocked(gvr, o)
+	if !dryRun(r) {
+		c.upsertLocked(gvr, o)
+	}
 	reply(w, http.StatusOK, o.Object)
 }
 
 func (c *Cluster) patch(w http.ResponseWriter, r *http.Request, gvr schema.GroupVersionResource, ns, name string) {
 	ct := r.Header.Get("Content-Type")
-	if ct != patchMerge && ct != patchStrategic {
+	if ct != patchMerge && ct != patchStrategic && ct != patchApply {
 		status(w, http.StatusUnsupportedMediaType, metav1.StatusReasonUnsupportedMediaType, "only merge patches are supported, got "+ct)
 		return
 	}
@@ -434,13 +457,28 @@ func (c *Cluster) patch(w http.ResponseWriter, r *http.Request, gvr schema.Group
 	c.mx.Lock()
 	defer c.mx.Unlock()
 	cur, exists := c.store[gvr][key(ns, name)]
+	if !exists && ct == patchApply {
+		// Server side apply creates what is missing.
+		o := &unstructured.Unstructured{Object: patch}
+		o.SetName(name)
+		if ns != "" {
+			o.SetNamespace(ns)
+		}
+		if !dryRun(r) {
+			c.upsertLocked(gvr, o)
+		}
+		reply(w, http.StatusCreated, o.Object)
+		return
+	}
 	if !exists {
 		notFound(w, gvr, name)
 		return
 	}
 	o := cur.DeepCopy()
 	mergePatch(o.Object, patch)
-	c.upsertLocked(gvr, o)
+	if !dryRun(r) {
+		c.upsertLocked(gvr, o)
+	}
 	reply(w, http.StatusOK, o.Object)
 }
 
@@ -462,7 +500,7 @@ func mergePatch(dst, patch map[string]any) {
 	}
 }
 
-func (c *Cluster) remove(w http.ResponseWriter, gvr schema.GroupVersionResource, ns, name string) {
+func (c *Cluster) remove(w http.ResponseWriter, r *http.Request, gvr schema.GroupVersionResource, ns, name string) {
 	if name == "" {
 		status(w, http.StatusMethodNotAllowed, metav1.StatusReasonMethodNotAllowed, "collection delete is not supported")
 		return
@@ -474,7 +512,9 @@ func (c *Cluster) remove(w http.ResponseWriter, gvr schema.GroupVersionResource,
 		notFound(w, gvr, name)
 		return
 	}
-	c.deleteLocked(gvr, ns, name)
+	if !dryRun(r) && !dryRunBody(r) {
+		c.deleteLocked(gvr, ns, name)
+	}
 	reply(w, http.StatusOK, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: verV1}, Status: metav1.StatusSuccess})
 }
 
