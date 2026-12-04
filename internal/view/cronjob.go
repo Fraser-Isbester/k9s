@@ -96,6 +96,9 @@ func (c *CronJob) triggerCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(fqns) == 0 {
 		return evt
 	}
+	if c.App().refuseReadOnly("trigger", fqns...) {
+		return nil
+	}
 	msg := fmt.Sprintf("Trigger CronJob: %s?", c.App().displayPath(fqns[0]))
 	if len(fqns) > 1 {
 		msg = fmt.Sprintf("Trigger %d CronJobs?", len(fqns))
@@ -132,6 +135,9 @@ func (c *CronJob) toggleSuspendCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 	if sel == "" {
 		return evt
+	}
+	if c.App().refuseReadOnly("suspend", sel) {
+		return nil
 	}
 
 	// The column follows its header: a merged table has other columns in front.

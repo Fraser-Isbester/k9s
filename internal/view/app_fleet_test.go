@@ -61,8 +61,15 @@ type countingForwarder struct {
 	stops atomic.Int32
 }
 
-func (c *countingForwarder) ID() string { return c.id }
-func (c *countingForwarder) Stop()      { c.stops.Add(1) }
+func (c *countingForwarder) ID() string   { return c.id }
+func (c *countingForwarder) Stop()        { c.stops.Add(1) }
+func (*countingForwarder) Age() time.Time { return time.Now() }
+
+// forwarderOf is a forwarder of the pod a fleet app's cluster holds. The app
+// drops forwarders of pods that are gone, whenever it checks its cluster.
+func forwarderOf(cluster string) *countingForwarder {
+	return &countingForwarder{id: "default/pod-" + cluster + "|c|80:80"}
+}
 
 type fleetEnv struct {
 	app      *App
@@ -134,6 +141,12 @@ func eventually(t *testing.T, what string, cond func() bool) {
 func podsOf(t *testing.T, f *watch.Factory, ns string) []string {
 	t.Helper()
 
+	// A list waits for its informer for a moment only, which a loaded machine
+	// can outlast: an unsynced cache is not what the cluster holds.
+	eventually(t, "the pod informer to sync", func() bool {
+		ok, err := f.HasSynced(client.PodGVR, ns)
+		return err == nil && ok
+	})
 	oo, err := f.List(client.PodGVR, ns, true, labels.Everything())
 	require.NoError(t, err)
 	names := make([]string, 0, len(oo))
@@ -328,7 +341,7 @@ func TestSwapConnectionCollapsesFleet(t *testing.T) {
 	a := e.app
 	pfs := make(map[fleet.ClusterName]*countingForwarder)
 	for _, s := range a.Fleet().Sessions() {
-		pf := &countingForwarder{id: "default/p|c|80:80"}
+		pf := forwarderOf(string(s.Name()))
 		s.Factory().AddForwarder(pf)
 		pfs[s.Name()] = pf
 	}
@@ -363,7 +376,7 @@ func TestSwapConnectionCollapsesFleet(t *testing.T) {
 func TestSwapConnectionSingleModeReplacesSession(t *testing.T) {
 	e := newFleetApp(t, false, "alpha", "beta")
 	a := e.app
-	pf := &countingForwarder{id: "default/p|c|80:80"}
+	pf := forwarderOf("alpha")
 	a.factory.AddForwarder(pf)
 
 	_, err := a.swapConnection("beta")
@@ -391,7 +404,7 @@ func TestFailedSwapLeavesFleetIntact(t *testing.T) {
 	pfs := make([]*countingForwarder, len(before))
 	for i, s := range before {
 		factories[i] = s.Factory()
-		pfs[i] = &countingForwarder{id: "default/p|c|80:80"}
+		pfs[i] = forwarderOf(string(s.Name()))
 		factories[i].AddForwarder(pfs[i])
 	}
 	selBefore := a.Config.FleetSelection()

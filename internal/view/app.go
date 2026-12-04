@@ -367,6 +367,11 @@ func (a *App) Resume() {
 		a.clusterUpdater(ctx)
 	}()
 	a.startFleet(ctx)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.refreshWhenDialed(ctx)
+	}()
 
 	if a.Config.K9s.UI.Reactive {
 		if err := a.ConfigWatcher(ctx, a); err != nil {

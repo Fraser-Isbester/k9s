@@ -59,6 +59,9 @@ func (s *ScaleExtender) scaleCmd(*tcell.EventKey) *tcell.EventKey {
 	if len(paths) == 0 {
 		return nil
 	}
+	if s.App().refuseReadOnly("scale", paths...) {
+		return nil
+	}
 
 	s.Stop()
 	defer s.Start()

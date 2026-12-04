@@ -35,7 +35,7 @@ func TestFleetLook(t *testing.T) {
 				Cols: sz.cols, Rows: sz.rows, Seed: seedWorkloads,
 			})
 
-			h.WaitFor("(3/3 ready)", time.Minute)
+			h.WaitFor("(3/3 ready)", 10*time.Second)
 			s := h.WaitFor("web-charlie-3")
 			assert.Contains(t, s, "CLUSTER")
 			assert.Contains(t, s, "Fleet:")

@@ -26,10 +26,13 @@ const podsPath = "/api/v1/namespaces/default/pods/"
 // fleetSize is the number of clusters of a fleet in these tests.
 const fleetSize = 3
 
+// startupReady bounds how long the header takes to count the clusters of a
+// fleet ready at startup: well below the 15 seconds between health checks, so
+// that waiting for the next check does not pass.
+const startupReady = 10 * time.Second
+
 // startFleet starts k9s on a fleet of fleetSize clusters and waits for the pods
-// of seedWorkloads. The header takes a health check, which is
-// every 15 seconds, to count all clusters ready: scenarios that depend on it
-// wait for it with allReady.
+// of seedWorkloads and for the header to count every cluster ready.
 func startFleet(t *testing.T, opts e2e.Options) *e2e.Harness { //nolint:gocritic // options are a value type by design.
 	t.Helper()
 
@@ -40,13 +43,14 @@ func startFleet(t *testing.T, opts e2e.Options) *e2e.Harness { //nolint:gocritic
 	}
 	h := e2e.Start(t, opts)
 	h.WaitFor(fmt.Sprintf("web-%s-3", e2e.SpecsFor(fleetSize)[fleetSize-1].Name))
+	allReady(h, startupReady)
 
 	return h
 }
 
 // allReady waits for the header to count all the clusters ready.
-func allReady(h *e2e.Harness) {
-	h.WaitFor(fmt.Sprintf("(%d/%d ready)", fleetSize, fleetSize), time.Minute)
+func allReady(h *e2e.Harness, timeout ...time.Duration) {
+	h.WaitFor(fmt.Sprintf("(%d/%d ready)", fleetSize, fleetSize), append(timeout, time.Minute)[0])
 }
 
 // filterTo narrows the table to the rows matching text, so that the cursor,

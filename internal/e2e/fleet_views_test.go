@@ -7,6 +7,7 @@ package e2e_test
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,16 +92,17 @@ const readOnlyBravo = `k9s:
   readOnly: true
 `
 
-// A context can be read-only on its own: a delete is refused on its rows, once
-// confirmed, and goes through on the others'.
+// A context can be read-only on its own: a delete is refused on its rows, before
+// any dialog, and goes through on the others'.
 func TestPerContextReadOnly(t *testing.T) {
 	h := startFleet(t, e2e.Options{Files: map[string]string{"clusters/bravo/bravo/config.yaml": readOnlyBravo}})
 
 	filterTo(h, "web-bravo-1", 1)
 	h.Press("Ctrl-D")
-	h.WaitFor("Delete pods default/web-bravo-1@bravo?")
-	h.Press("Tab", "Enter")
 	h.WaitFlash("delete refused", "bravo", "is read-only")
+	h.Never("a delete dialog was offered", func() bool {
+		return strings.Contains(h.Screen(), "Delete pods")
+	}, time.Second)
 	h.Never("a delete reached the read-only cluster", func() bool {
 		return len(h.Lab.Writes(t, "bravo", "DELETE", "/")) > 0
 	}, 2*time.Second)

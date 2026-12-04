@@ -213,6 +213,11 @@ func (f *Fleet) dialInto(ctx context.Context, s *Session) error {
 }
 
 func (f *Fleet) dial(ctx context.Context, name string) (client.Connection, error) {
+	// A select picks at random among ready cases: a context that ended must
+	// not lose to a free slot, or to a dialer that ignores it.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case f.sem <- struct{}{}:
 		defer func() { <-f.sem }()
@@ -253,6 +258,9 @@ func (f *Fleet) dial(ctx context.Context, name string) (client.Connection, error
 	// The dialer may ignore its context: stop waiting for it, whatever it does.
 	select {
 	case r := <-ch:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if r.err == nil && r.conn == nil {
 			return nil, fmt.Errorf("dialing context %q returned no connection", name)
 		}

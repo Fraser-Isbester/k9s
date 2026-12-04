@@ -91,6 +91,9 @@ func (n *Node) drainCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(sels) == 0 {
 		return evt
 	}
+	if n.App().refuseReadOnly("drain", sels...) {
+		return nil
+	}
 
 	opts := dao.DrainOptions{
 		GracePeriodSeconds: -1,
@@ -134,6 +137,13 @@ func (n *Node) toggleCordonCmd(cordon bool) func(evt *tcell.EventKey) *tcell.Eve
 		if len(sels) == 0 {
 			return evt
 		}
+		action := "cordon"
+		if !cordon {
+			action = "uncordon"
+		}
+		if n.App().refuseReadOnly(action, sels...) {
+			return nil
+		}
 
 		title, msg := "Confirm ", ""
 		if cordon {
@@ -148,10 +158,6 @@ func (n *Node) toggleCordonCmd(cordon bool) func(evt *tcell.EventKey) *tcell.Eve
 		}
 		d := n.App().Styles.Dialog()
 		dialog.ShowConfirm(&d, n.App().Content.Pages, title, msg, func() {
-			action := "cordon"
-			if !cordon {
-				action = "uncordon"
-			}
 			_, errs := n.App().perRow(action, sels, func(r rowRef, _ string) error {
 				res, err := dao.AccessorFor(r.Factory, n.GVR())
 				if err != nil {

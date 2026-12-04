@@ -89,13 +89,16 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 		return nil, err
 	}
 
+	// Sampled before reading: a cache that syncs meanwhile has not been read
+	// whole, and its answer must not pass for the synced one.
+	synced := inf.Informer().HasSynced()
 	var oo []runtime.Object
 	if client.IsClusterScoped(ns) {
 		oo, err = inf.Lister().List(lbls)
 	} else {
 		oo, err = inf.Lister().ByNamespace(ns).List(lbls)
 	}
-	if !wait || (wait && inf.Informer().HasSynced()) {
+	if !wait || synced {
 		return oo, err
 	}
 
@@ -138,8 +141,9 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 
 		return inf.Lister().ByNamespace(ns).Get(n)
 	}
+	synced := inf.Informer().HasSynced() // Sampled before reading, as in List.
 	o, err := fromCache()
-	if inf.Informer().HasSynced() || (!wait && err == nil) {
+	if synced || (!wait && err == nil) {
 		return o, err
 	}
 	if wait {
