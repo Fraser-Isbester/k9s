@@ -364,10 +364,8 @@ func TestScaleAndRestartRouteToRowCluster(t *testing.T) {
 
 	ctx := t.Context()
 	sx := NewScaleExtender(b).(*ScaleExtender)
-	// The fake api server has no scale subresource: the call fails, but we
-	// see where it went.
-	_ = sx.scale(ctx, &ref, 3)
-	assert.Positive(t, count(e.b, http.MethodGet, "deployments/api/scale"))
+	require.NoError(t, sx.scale(ctx, &ref, 3))
+	assert.Equal(t, 1, count(e.b, http.MethodPut, "deployments/api/scale"))
 	assert.Zero(t, count(e.a, http.MethodGet, "deployments/api/scale"))
 
 	rx := NewRestartExtender(b).(*RestartExtender)
@@ -375,7 +373,7 @@ func TestScaleAndRestartRouteToRowCluster(t *testing.T) {
 	assert.Equal(t, 1, count(e.b, http.MethodPatch, "deployments/api"))
 	assert.Zero(t, count(e.a, http.MethodPatch, ""))
 	assert.Zero(t, count(e.a, http.MethodPut, ""))
-	assert.Zero(t, count(e.b, http.MethodPut, ""))
+	assert.Equal(t, 1, count(e.b, http.MethodPut, ""), "only the scale update")
 }
 
 func TestDescribeAndYAMLReadFromRowCluster(t *testing.T) {
