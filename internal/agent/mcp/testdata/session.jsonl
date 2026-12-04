@@ -1,0 +1,23 @@
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"golden","version":"1"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"k9s","version":"test"}}}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"ping"}
+< {"jsonrpc":"2.0","id":2,"result":{}}
+> {"jsonrpc":"2.0","id":"three","method":"tools/list"}
+< {"jsonrpc":"2.0","id":"three","result":{"tools":[{"name":"look","description":"Look at a thing.","inputSchema":{"type":"object","properties":{"what":{"type":"string"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}},{"name":"change","description":"Change a thing.","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}]}}
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"look","arguments":{"what":"sky"}}}
+< {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"you looked at sky"}]}}
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"change"}}
+< {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"refused: read-only"}],"isError":true}}
+> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}}
+< {"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"unknown tool: nope"}}
+> {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"arguments":{}}}
+< {"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"tools/call needs a tool name"}}
+> {"jsonrpc":"2.0","id":8,"method":"resources/list"}
+< {"jsonrpc":"2.0","id":8,"error":{"code":-32601,"message":"method not found: resources/list"}}
+> {"jsonrpc":"2.0","id":9,"method":"tools/list","params":{"cursor":"garbage"}}
+< {"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"invalid cursor"}}
+> {bad json
+< {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}
+> [{"jsonrpc":"2.0","id":10,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":11,"method":"nope"}]
+< [{"jsonrpc":"2.0","id":10,"result":{}},{"jsonrpc":"2.0","id":11,"error":{"code":-32601,"message":"method not found: nope"}}]

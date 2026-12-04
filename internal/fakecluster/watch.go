@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -40,7 +41,19 @@ func matchSelectors(o *unstructured.Unstructured, lbl labels.Selector, fld field
 		return false
 	}
 
-	return fld.Matches(fields.Set{"metadata.name": o.GetName(), "metadata.namespace": o.GetNamespace()})
+	set := fields.Set{"metadata.name": o.GetName(), "metadata.namespace": o.GetNamespace()}
+	// Other fields are read from the object when a selector asks for them, as
+	// events are selected by involvedObject.name and type.
+	for _, req := range fld.Requirements() {
+		if _, known := set[req.Field]; known {
+			continue
+		}
+		if v, found, _ := unstructured.NestedString(o.Object, strings.Split(req.Field, ".")...); found {
+			set[req.Field] = v
+		}
+	}
+
+	return fld.Matches(set)
 }
 
 // emitLocked records an event and hands it to the matching watchers. A watcher

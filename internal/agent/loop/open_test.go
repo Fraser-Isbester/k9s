@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package loop_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/derailed/k9s/internal/agent"
+	"github.com/derailed/k9s/internal/agent/agenttest"
+	"github.com/derailed/k9s/internal/agent/loop"
+	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/fakecluster"
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// anthropicToolUse is a stream in which the model calls a tool.
+func anthropicToolUse(name, input string) string {
+	in, _ := json.Marshal(input)
+
+	return fmt.Sprintf(`event: message_start
+data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":%q,"input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%s}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`, name, in)
+}
+
+const anthropicDone = `event: message_start
+data: {"type":"message_start","message":{"id":"m2","type":"message","role":"assistant","content":[],"usage":{"input_tokens":20,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done."}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+
+type recordedModel struct {
+	srv *httptest.Server
+
+	mx     sync.Mutex
+	bodies []string
+}
+
+// newModel serves the streams in order, recording the requests.
+func newModel(t *testing.T, streams ...string) *recordedModel {
+	t.Helper()
+
+	m := &recordedModel{}
+	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		m.mx.Lock()
+		n := len(m.bodies)
+		m.bodies = append(m.bodies, string(raw))
+		m.mx.Unlock()
+		_, _ = w.Write([]byte(streams[min(n, len(streams)-1)]))
+	}))
+	t.Cleanup(m.srv.Close)
+
+	return m
+}
+
+// request returns what the model was sent: the system prompt, the tools and
+// the messages, as plain text.
+func (m *recordedModel) request(t *testing.T, i int) string {
+	t.Helper()
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
+	var body any
+	require.NoError(t, json.Unmarshal([]byte(m.bodies[i]), &body))
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	require.NoError(t, enc.Encode(body))
+
+	return out.String()
+}
+
+func TestOpenRunsTheFleetTools(t *testing.T) {
+	east := fakecluster.New(t, fakecluster.Options{Name: "east"})
+	east.Add(fakecluster.Pod("default", "web-east"))
+	west := fakecluster.New(t, fakecluster.Options{Name: "west"})
+	west.Add(fakecluster.Pod("default", "web-west"))
+	kc := fakecluster.Kubeconfig(t, east, west)
+	f := fleet.New(fakecluster.Config(t, kc, "east"), fleet.Options{DialTimeout: 5 * time.Second})
+	t.Cleanup(f.Close)
+	require.NoError(t, f.Dial(context.Background(), "east", "west"))
+
+	model := newModel(t,
+		anthropicToolUse("list_resources", `{"cluster":"west","resource":"pods","namespace":"default"}`),
+		anthropicDone,
+	)
+	writes := false
+	cfg := &config.Agent{
+		Provider: config.AgentProviderAnthropic, Model: "test-model", BaseURL: model.srv.URL,
+		Writes: &writes, AuditLog: filepath.Join(t.TempDir(), "audit.log"),
+	}
+	require.NoError(t, cfg.Validate())
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	cfg.APIKeyEnv = "ANTHROPIC_API_KEY"
+
+	conv, err := loop.Open(context.Background(), agent.Deps{
+		Config: cfg, Fleet: f,
+		ReadOnly: func(c string) bool { return c == "west" },
+		Aliases:  func() map[string]string { return map[string]string{"west": "prod-w"} },
+		Approver: agenttest.Always(agent.Deny),
+		View: agenttest.ViewFunc(func(context.Context) (agent.ViewSnapshot, error) {
+			return agent.ViewSnapshot{Command: "pods", GVR: "v1/pods", Namespace: "default"}, nil
+		}),
+		AuditPath: cfg.AuditLog, Source: "panel",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conv.Close() })
+
+	info := conv.Info()
+	assert.Equal(t, "anthropic", info.Provider)
+	assert.Equal(t, "test-model", info.Model)
+	assert.False(t, info.WritesEnabled)
+	assert.Contains(t, info.Endpoint, "127.0.0.1")
+	assert.Equal(t, 11, info.Tools, "ten reads and the view, no writes")
+
+	ended := make(chan agent.Event, 1)
+	conv.Subscribe(func(ev agent.Event) {
+		if ev.Kind == agent.EventTurnEnded {
+			ended <- ev
+		}
+	})
+	require.NoError(t, conv.Submit("what runs in prod-w?"))
+	select {
+	case ev := <-ended:
+		require.NoError(t, ev.Err)
+		assert.Equal(t, agent.StopEnd, ev.Stop)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn did not end")
+	}
+
+	first := model.request(t, 0)
+	assert.Contains(t, first, "<k9s>")
+	assert.Contains(t, first, "west (alias prod-w): ready, read-only")
+	assert.Contains(t, first, "east: ready, primary")
+	assert.Contains(t, first, "the user is looking at: pods in namespace default")
+	assert.Contains(t, first, "what runs in prod-w?")
+	assert.NotContains(t, first, "scale", "no write tools were offered")
+
+	second := model.request(t, 1)
+	assert.Contains(t, second, "web-west")
+	assert.NotContains(t, second, "web-east")
+	assert.Equal(t, len(east.Requests()), countGets(east), "east saw reads only")
+
+	raw, err := os.ReadFile(cfg.AuditLog)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"tool":"list_resources"`)
+	assert.Contains(t, string(raw), `"cluster":"west"`)
+	assert.Contains(t, string(raw), `"source":"panel"`)
+}
+
+func countGets(c *fakecluster.Cluster) int {
+	n := 0
+	for _, r := range c.Requests() {
+		if r.Method == http.MethodGet {
+			n++
+		}
+	}
+
+	return n
+}
+
+func TestOpenRefusesChangesWithoutAnAuditLog(t *testing.T) {
+	cfg := &config.Agent{Provider: config.AgentProviderAnthropic, Model: "m", BaseURL: "http://127.0.0.1:1"}
+	require.NoError(t, cfg.Validate())
+	cfg.AuditLog = ""
+
+	_, err := loop.Open(context.Background(), agent.Deps{Config: cfg, Fleet: agenttest.NewFleet("east")})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "audit log")
+
+	off := false
+	cfg.Writes = &off
+	conv, err := loop.Open(context.Background(), agent.Deps{Config: cfg, Fleet: agenttest.NewFleet("east")})
+	require.NoError(t, err, "read only needs no audit log")
+	require.NoError(t, conv.Close())
+
+	_, err = loop.Open(context.Background(), agent.Deps{})
+	require.Error(t, err)
+}

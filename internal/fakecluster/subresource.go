@@ -64,7 +64,9 @@ func (c *Cluster) serveScale(w http.ResponseWriter, r *http.Request, gvr schema.
 			status(w, http.StatusInternalServerError, metav1.StatusReasonInternalError, err.Error())
 			return
 		}
-		c.Update(cur)
+		if !dryRun(r) {
+			c.Update(cur)
+		}
 	}
 
 	replicas, _, _ := unstructured.NestedInt64(cur.Object, "spec", "replicas")
