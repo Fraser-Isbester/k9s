@@ -374,7 +374,9 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 func (t *Table) changes(force bool) (TableChange, bool) {
 	chg := t.takeChange()
 	hdr, ns := t.data.GetHeader(), t.data.GetNamespace()
-	if t.owed.Swap(false) || force || !t.published || t.failed.Load() || ns != t.pubNS || hdr.Diff(t.pubHdr) {
+	// An empty table is always told: views take the first as still loading
+	// and say there is nothing only from the second.
+	if owed := t.owed.Swap(false); owed || t.data.RowCount() == 0 || force || !t.published || t.failed.Load() || ns != t.pubNS || hdr.Diff(t.pubHdr) {
 		chg = TableChange{Reset: true}
 	}
 	if !chg.Reset && len(chg.Changed)+len(chg.Deleted) == 0 {

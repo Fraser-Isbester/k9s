@@ -1,0 +1,49 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all       <d> Diff                                                                                                      ____  __ ________
+ Primary: alpha                                    <1> shop      <?> Help                                                                                                     |    |/  /   __   \______
+ K9s Rev: ~ver                                     <2> default   <t> Toggle Flagged Only                                                                                      |       /\____    /  ___/
+ CPU:     n/a                                                    <w> Warp To Namespace                                                                                        |    \   \  /    /\___  \
+ MEM:     n/a                                                                                                                                                                 |____|\__ \/____//____  /
+                                                                                                                                                                                       \/           \/
+
+┌───────────────────────────────────────────────────────────────────────────────────────── traffic(shop)[2/3] ─────────────────────────────────────────────────────────────────────────────────────────┐
+│ NAME          FLAGS↓                                   CLUSTERS                    ENDPOINTS           FAILOVER                        VS         LOCALITIES                                         │
+│ db            single-cluster                           alpha|-    |-               1/1|  -|  -         none                            0          us-east-1/a|-          |-                          │
+│ web           no-endpoints,no-outlier,dr-drift         alpha|bravo|charlie         3/3|2/3|0/1         locality|locality|none          0          us-east-1/a|eu-west-1/b|-                          │
+│ cache                                                  alpha|bravo|charlie         2/2|2/2|2/2         none                            0          us-east-1/a|eu-west-1/b|ap-southeast-2/c           │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <traffic>
