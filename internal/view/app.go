@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -37,6 +36,7 @@ var ExitStatus = ""
 const (
 	splashDelay      = 1 * time.Second
 	clusterRefresh   = 15 * time.Second
+	clusterRetryMax  = 2 * time.Minute
 	clusterInfoWidth = 50
 	clusterInfoPad   = 15
 )
@@ -52,7 +52,7 @@ type App struct {
 	clusterModel  *model.ClusterInfo
 	cmdHistory    *model.History
 	filterHistory *model.History
-	conRetry      int32
+	health        *model.HealthTracker
 	showHeader    bool
 	showLogo      bool
 	showCrumbs    bool
@@ -65,6 +65,7 @@ func NewApp(cfg *config.Config) *App {
 		cmdHistory:    model.NewHistory(model.MaxHistory),
 		filterHistory: model.NewHistory(model.MaxHistory),
 		Content:       NewPageStack(),
+		health:        model.NewHealthTracker(int(cfg.K9s.MaxConnRetry)),
 	}
 	a.ReloadStyles()
 
@@ -88,7 +89,8 @@ func (a *App) UpdateClusterInfo() {
 
 // ConOK checks the connection is cool, returns false otherwise.
 func (a *App) ConOK() bool {
-	return atomic.LoadInt32(&a.conRetry) == 0
+	st := a.health.State()
+	return st == model.Connecting || st == model.Ready
 }
 
 // Init initializes the application.
@@ -365,13 +367,14 @@ func (a *App) clusterUpdater(ctx context.Context) {
 		return
 	}
 
-	if err := a.refreshCluster(ctx); err != nil {
-		slog.Error("Cluster updater failed!", slogs.Error, err)
-		return
-	}
-
-	bf := model.NewExpBackOff(ctx, clusterRefresh, 2*time.Minute)
+	bf := model.NewExpBackOff(ctx, clusterRefresh, clusterRetryMax)
 	delay := clusterRefresh
+	if err := a.refreshCluster(ctx); err != nil {
+		slog.Warn("Cluster check failed. Will keep retrying", slogs.Error, err)
+		if delay = bf.NextBackOff(); delay == backoff.Stop {
+			delay = clusterRetryMax
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -379,10 +382,9 @@ func (a *App) clusterUpdater(ctx context.Context) {
 			return
 		case <-time.After(delay):
 			if err := a.refreshCluster(ctx); err != nil {
-				slog.Error("Cluster updates failed. Giving up ;(", slogs.Error, err)
+				slog.Warn("Cluster check failed. Will keep retrying", slogs.Error, err)
 				if delay = bf.NextBackOff(); delay == backoff.Stop {
-					a.BailOut(1)
-					return
+					delay = clusterRetryMax
 				}
 			} else {
 				bf.Reset()
@@ -398,10 +400,17 @@ func (a *App) refreshCluster(context.Context) error {
 	}
 
 	c := a.Content.Top()
-	if ok := a.Conn().CheckConnectivity(); ok {
-		if atomic.LoadInt32(&a.conRetry) > 0 {
-			atomic.StoreInt32(&a.conRetry, 0)
+	prev := a.health.State()
+	state, _ := a.health.Observe(a.Conn().CheckConnectivity())
+	maxConnRetry := a.Config.K9s.MaxConnRetry
+	count := a.health.Failures()
+
+	switch state {
+	case model.Ready:
+		if prev == model.Degraded || prev == model.Failed {
+			slog.Info("K8s connectivity restored", "previous", prev.String())
 			a.Status(model.FlashInfo, "K8s connectivity OK")
+			a.Flash().Info("K8s connectivity restored")
 			if c != nil {
 				c.Start()
 			}
@@ -409,22 +418,22 @@ func (a *App) refreshCluster(context.Context) error {
 			a.ClearStatus(true)
 		}
 		a.factory.ValidatePortForwards()
-	} else if c != nil {
-		atomic.AddInt32(&a.conRetry, 1)
-		c.Stop()
-	}
+	case model.Degraded, model.Failed:
+		if prev == model.Connecting || prev == model.Ready {
+			if c != nil {
+				c.Stop()
+			}
+		}
+		if state == model.Failed {
+			if prev != model.Failed {
+				slog.Error("K8s cluster unreachable", slogs.Retry, count, slogs.MaxRetries, maxConnRetry)
+				a.Flash().Errf("K8s cluster unreachable after %d attempts. k9s will keep retrying", count)
+			}
+			a.Status(model.FlashErr, "K8s unreachable, retrying")
+		} else {
+			a.Status(model.FlashWarn, fmt.Sprintf("Dial K8s Toast [%d/%d]", count, maxConnRetry))
+		}
 
-	count, maxConnRetry := atomic.LoadInt32(&a.conRetry), a.Config.K9s.MaxConnRetry
-	if count >= maxConnRetry {
-		slog.Error("Conn check failed. Bailing out!",
-			slogs.Retry, count,
-			slogs.MaxRetries, maxConnRetry,
-		)
-		ExitStatus = fmt.Sprintf("Lost K8s connection (%d). Bailing out!", count)
-		a.BailOut(1)
-	}
-	if count > 0 {
-		a.Status(model.FlashWarn, fmt.Sprintf("Dial K8s Toast [%d/%d]", count, maxConnRetry))
 		return fmt.Errorf("conn check failed (%d/%d)", count, maxConnRetry)
 	}
 

@@ -48,6 +48,8 @@ type Table struct {
 	labelSelector labels.Selector
 	mx            sync.RWMutex
 	vs            *config.ViewSetting
+	// retryBound caps a single backoff retry cycle. Zero means default.
+	retryBound time.Duration
 }
 
 // NewTable returns a new table model.
@@ -202,7 +204,11 @@ func (t *Table) Peek() *model1.TableData {
 
 func (t *Table) updater(ctx context.Context) {
 	bf := backoff.NewExponentialBackOff()
-	bf.InitialInterval, bf.MaxElapsedTime = initRefreshRate, maxReaderRetryInterval
+	bound := t.retryBound
+	if bound <= 0 {
+		bound = maxReaderRetryInterval
+	}
+	bf.InitialInterval, bf.MaxElapsedTime = initRefreshRate, bound
 	rate := initRefreshRate
 	for {
 		select {
@@ -218,9 +224,13 @@ func (t *Table) updater(ctx context.Context) {
 				return nil
 			}, backoff.WithContext(bf, ctx))
 			if err != nil {
-				slog.Warn("Reconciler exited", slogs.Error, err)
+				if ctx.Err() != nil {
+					return
+				}
+				// Keep the loop alive: the next tick retries and the table
+				// recovers on its own once listing succeeds again.
+				slog.Warn("Reconciler gave up, will retry", slogs.Error, err)
 				t.fireTableLoadFailed(err)
-				return
 			}
 		}
 	}
