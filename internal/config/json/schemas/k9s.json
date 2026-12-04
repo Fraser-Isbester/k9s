@@ -60,6 +60,54 @@
             "rootNamespace": { "type": "string", "minLength": 1 }
           }
         },
+        "agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "model"],
+          "properties": {
+            "provider": { "enum": ["openai", "anthropic"] },
+            "model": { "type": "string", "minLength": 1 },
+            "baseURL": { "type": "string", "format": "uri" },
+            "apiKeyEnv": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+            "apiKeyCommand": { "type": "string", "minLength": 1 },
+            "authHeader": { "type": "string" },
+            "headers": {
+              "type": "object",
+              "propertyNames": { "not": { "pattern": "^(?i)(authorization|x-api-key|api-key)$" } },
+              "additionalProperties": { "type": "string" }
+            },
+            "queryParams": { "type": "object", "additionalProperties": { "type": "string" } },
+            "maxTokensParam": { "enum": ["max_tokens", "max_completion_tokens"] },
+            "maxTokens": { "type": "integer", "minimum": 1 },
+            "maxSteps": { "type": "integer", "minimum": 1, "maximum": 64 },
+            "contextBudget": { "type": "integer", "minimum": 4000 },
+            "requestTimeout": { "type": "string" },
+            "systemPrompt": { "type": "string" },
+            "writes": { "type": "boolean" },
+            "revealSecrets": { "type": "boolean" },
+            "maxResultBytes": { "type": "integer", "minimum": 4096, "maximum": 1048576 },
+            "auditLog": { "type": "string" },
+            "mcpServers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "command"],
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" },
+                  "command": { "type": "string", "minLength": 1 },
+                  "args": { "type": "array", "items": { "type": "string" } },
+                  "env": { "type": "object", "additionalProperties": { "type": "string" } },
+                  "passEnv": { "type": "array", "items": { "type": "string" } },
+                  "confirm": { "enum": ["always", "writes"] },
+                  "timeout": { "type": "string" },
+                  "disabled": { "type": "boolean" }
+                }
+              }
+            }
+          },
+          "not": { "required": ["apiKeyEnv", "apiKeyCommand"] }
+        },
         "portForwardAddress": { "type": "string" },
         "ui": {
           "type": "object",

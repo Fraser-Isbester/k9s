@@ -1,0 +1,10 @@
+k9s:
+  agent:
+    provider: openai
+    model: test-model
+    baseURL: http://localhost:11434/v1
+    apiKeyCommand: "pass show agent/key"
+    authHeader: api-key
+    queryParams:
+      api-version: "2024-01-01"
+    maxTokensParam: max_completion_tokens

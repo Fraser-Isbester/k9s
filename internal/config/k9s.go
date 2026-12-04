@@ -54,6 +54,8 @@ type K9s struct {
 	DefaultView         string            `json:"defaultView" yaml:"defaultView"`
 	Fleets              map[string]*Fleet `json:"fleets,omitempty" yaml:"fleets,omitempty"`
 	Istio               *Istio            `json:"istio,omitempty" yaml:"istio,omitempty"`
+	Agent               *Agent            `json:"agent,omitempty" yaml:"agent,omitempty"`
+	agentErr            error
 	manualRefreshRate   float32
 	manualReadOnly      *bool
 	manualCommand       *string
@@ -188,6 +190,9 @@ func (k *K9s) Merge(k1 *K9s) {
 	}
 	if k1.Istio != nil {
 		k.Istio = k1.Istio
+	}
+	if k1.Agent != nil {
+		k.Agent = k1.Agent
 	}
 }
 
@@ -561,6 +566,7 @@ func (k *K9s) Validate(c client.Connection, contextName, clusterName string) {
 	}
 	k.Logger = k.Logger.Validate()
 	k.Thresholds = k.Thresholds.Validate()
+	k.validateAgent()
 
 	if cfg := k.getActiveConfig(); cfg != nil {
 		cfg.Validate(c, contextName, clusterName)
