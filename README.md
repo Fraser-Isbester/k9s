@@ -524,14 +524,30 @@ The fleet can be changed from inside K9s. The `@` argument of a command, and the
 :pods @fleet:prod  /  :ctx fleet:prod   # a fleet from config
 ```
 
-In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
+Members can also be added and removed one at a time, without dialing again the clusters that stay. Only the contexts that join are connected, only the ones that leave are closed:
+
+| Selector                          | Effect                                                                                       |
+|-----------------------------------|----------------------------------------------------------------------------------------------|
+| `@+dev` / `:ctx +dev`             | Add a member. On a single cluster, the fleet is the current context plus `dev`.              |
+| `@-dev` / `:ctx -dev`             | Remove a member. Down to one, K9s leaves fleet mode.                                         |
+| `@+a,-b`                          | Add and remove in one go. Signed and plain names can't be mixed in one selector.             |
+| `@^dev` / `:ctx ^dev`             | Make a member the primary. Nothing is rebuilt; views of the primary restart on the new one.  |
+
+Names are contexts or the aliases of members. Adding a member, or removing a context that is not one, changes nothing and says so. Removing the primary promotes the next member in the listed order, and the flash says which. Removing every member is refused, and so is an unknown context. Quote a context whose name starts with a sign, as in `@"+odd"`.
+
+Save the fleet you built with `:fleet save <name>`: it is written to `k9s.fleets.<name>` in `config.yaml`, with the contexts in their current order and the aliases and colors they already had, and the header shows the name instead of `ad-hoc`. A name that is already used asks before it is replaced; names are letters, digits, `.`, `_` and `-`. `:fleet` lists the fleets of the config (the active one is marked, `enter` uses one, `ctrl-d` or `:fleet rm <name>` deletes it once confirmed).
+
+In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. `p` ("Make Primary") makes the context under the cursor the primary of the current fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
 
 In a fleet:
 
 | Action                                   | Command         | Comment                                             |
 |------------------------------------------|-----------------|-----------------------------------------------------|
 | Use the marked contexts as the fleet     | `u`             | Contexts view                                       |
-| Logs of a workload from every cluster    | `Shift-L`       | Pods and workloads                                  |
+| Make a member the primary                | `p`             | Contexts view, or `:ctx ^<name>`                    |
+| Add / remove members                     | `:ctx +a` `-b`  | Also `@+a`, `@-b` after any command                 |
+| Save the fleet / list / delete           | `:fleet save <name>` `:fleet` `:fleet rm <name>` |                                    |
+| Logs of a workload from every cluster    | `Shift-M`       | Pods and workloads                                  |
 | What differs between clusters            | `Shift-D`       | Deployments/StatefulSets/DaemonSets, or `:drift`    |
 | Health of the fleet                      | `:pulse`        | Sums of every cluster; `c` cycles fleet, each member |
 | Health of one member                     | `:pulse @<name>`| `enter` on a gauge lists that member alone          |

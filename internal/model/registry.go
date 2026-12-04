@@ -54,6 +54,10 @@ var registry = map[*client.GVR]resourceCtors{
 		DAO:      newDAO[dao.Context],
 		Renderer: newRenderer[render.Context],
 	},
+	client.FlGVR: {
+		DAO:      newDAO[dao.Fleets],
+		Renderer: newRenderer[render.Fleet],
+	},
 	client.SdGVR: {
 		DAO:      newDAO[dao.ScreenDump],
 		Renderer: newRenderer[render.ScreenDump],
