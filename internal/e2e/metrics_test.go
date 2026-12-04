@@ -19,10 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-const (
-	promNS  = "monitoring"
-	promSvc = "http:prometheus:9090"
-)
+const mxPromSvc = "http:prometheus:9090"
 
 // metricsConfig binds the contexts to Prometheus: pn has no metrics-server to
 // fall back on, p has. A short ttl lets an answer go stale within a test.
@@ -89,12 +86,12 @@ func TestFleetHeaderWithMetricsSources(t *testing.T) {
 			c.Add(nodeWithCapacity("n1"))
 			switch name {
 			case "alpha":
-				c.SetPrometheus(promNS, promSvc, promNodes(2))
+				c.SetPrometheus(promNS, mxPromSvc, promNodes(2))
 			case "bravo":
 				c.EnableMetricsServer()
 				c.SetNodeMetrics("n1", 1000, 2<<30)
 			default:
-				c.SetPrometheus(promNS, promSvc, promFails)
+				c.SetPrometheus(promNS, mxPromSvc, promFails)
 			}
 		},
 	})
@@ -138,7 +135,7 @@ func TestSingleClusterHeaderWithMetricsSource(t *testing.T) {
 				Seed: func(name string, c *fakecluster.Cluster) {
 					seedWorkloads(name, c)
 					c.Add(nodeWithCapacity("n1"))
-					c.SetPrometheus(promNS, promSvc, answer)
+					c.SetPrometheus(promNS, mxPromSvc, answer)
 					if tc.msServer {
 						c.EnableMetricsServer()
 						c.SetNodeMetrics("n1", 1000, 2<<30)
