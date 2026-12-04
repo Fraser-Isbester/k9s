@@ -15,6 +15,7 @@ import (
 	"github.com/derailed/k9s/internal/watch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -90,6 +91,25 @@ func TestInformerListAndWatch(t *testing.T) {
 
 	c.Delete(podRes, "default", "p1")
 	eventually(t, func() bool { return len(podNames(t, f)) == 2 }, "deleted pod must go away")
+}
+
+// A cache that is still filling must not report an object as missing.
+func TestGetBeforeTheCacheHasSynced(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "east"})
+	c.Add(fakecluster.Pod("default", "p1"))
+	conn := connect(t, fakecluster.Kubeconfig(t, c), "east")
+	c.SetLatency(300 * time.Millisecond)
+
+	f := watch.NewFactory(conn)
+	f.Start(client.BlankNamespace)
+	t.Cleanup(f.Terminate)
+
+	o, err := f.Get(client.PodGVR, "default/p1", false, labels.Everything())
+	require.NoError(t, err)
+	require.NotNil(t, o)
+
+	_, err = f.Get(client.PodGVR, "default/ghost", false, labels.Everything())
+	assert.True(t, apierrors.IsNotFound(err), "%v", err)
 }
 
 func TestTable(t *testing.T) {

@@ -125,33 +125,35 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 	if err != nil {
 		return nil, err
 	}
-	var o runtime.Object
-	if client.IsClusterScoped(ns) {
-		o, err = inf.Lister().Get(n)
-	} else {
-		o, err = inf.Lister().ByNamespace(ns).Get(n)
+	fromCache := func() (runtime.Object, error) {
+		if client.IsClusterScoped(ns) {
+			return inf.Lister().Get(n)
+		}
+
+		return inf.Lister().ByNamespace(ns).Get(n)
 	}
-	if !wait || (wait && inf.Informer().HasSynced()) {
+	o, err := fromCache()
+	if inf.Informer().HasSynced() || (!wait && err == nil) {
 		return o, err
 	}
+	if wait {
+		f.waitForCacheSync(ns)
+		if inf.Informer().HasSynced() {
+			return fromCache()
+		}
+	}
 
-	f.waitForCacheSync(ns)
-	if !inf.Informer().HasSynced() {
-		// Cold cache on a large LIST would report not found, so ask the api server.
-		dial, err := f.client.DynDial()
-		if err != nil {
-			return nil, err
-		}
-		if client.IsClusterScoped(ns) {
-			return dial.Resource(gvr.GVR()).Get(context.Background(), n, metav1.GetOptions{})
-		}
-		return dial.Resource(gvr.GVR()).Namespace(ns).Get(context.Background(), n, metav1.GetOptions{})
+	// A cache that is still filling can't tell an object is missing: ask the
+	// api server.
+	dial, err := f.client.DynDial()
+	if err != nil {
+		return nil, err
 	}
 	if client.IsClusterScoped(ns) {
-		return inf.Lister().Get(n)
+		return dial.Resource(gvr.GVR()).Get(context.Background(), n, metav1.GetOptions{})
 	}
 
-	return inf.Lister().ByNamespace(ns).Get(n)
+	return dial.Resource(gvr.GVR()).Namespace(ns).Get(context.Background(), n, metav1.GetOptions{})
 }
 
 func (f *Factory) waitForCacheSync(ns string) {
