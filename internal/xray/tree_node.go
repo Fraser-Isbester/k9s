@@ -347,8 +347,8 @@ func (t *TreeNode) Find(gvr *client.GVR, id string) *TreeNode {
 }
 
 // Title computes the node title.
-func (t *TreeNode) Title(noIcons bool) string {
-	return t.computeTitle(noIcons)
+func (t *TreeNode) Title(noIcons bool, m *dao.Meta) string {
+	return t.computeTitle(noIcons, m)
 }
 
 // ----------------------------------------------------------------------------
@@ -386,8 +386,8 @@ func dumpStdOut(n *TreeNode, level int) {
 	}
 }
 
-func category(gvr *client.GVR) string {
-	meta, err := dao.MetaAccess.MetaFor(gvr)
+func category(m *dao.Meta, gvr *client.GVR) string {
+	meta, err := m.MetaFor(gvr)
 	if err != nil {
 		return ""
 	}
@@ -395,12 +395,12 @@ func category(gvr *client.GVR) string {
 	return meta.SingularName
 }
 
-func (t TreeNode) computeTitle(noIcons bool) string {
+func (t TreeNode) computeTitle(noIcons bool, m *dao.Meta) string {
 	if !noIcons {
 		return t.toEmojiTitle()
 	}
 
-	return t.toTitle()
+	return t.toTitle(m)
 }
 
 const (
@@ -409,7 +409,7 @@ const (
 	toast       = "TOAST"
 )
 
-func (t TreeNode) toTitle() (title string) {
+func (t TreeNode) toTitle(m *dao.Meta) (title string) {
 	_, n := client.Namespaced(t.ID)
 	color, status := "white", "OK"
 	if v, ok := t.Extras[StatusKey]; ok {
@@ -426,7 +426,7 @@ func (t TreeNode) toTitle() (title string) {
 		}
 	}()
 
-	categ := category(t.GVR)
+	categ := category(m, t.GVR)
 	if categ == "" {
 		title = fmt.Sprintf(topTitleFmt, color, n)
 	} else {

@@ -35,7 +35,7 @@ func (s *ScaleExtender) bindKeys(aa *ui.KeyActions) {
 		return
 	}
 
-	meta, err := dao.MetaAccess.MetaFor(s.GVR())
+	meta, err := s.App().resMeta().MetaFor(s.GVR())
 	if err != nil {
 		slog.Error("No meta information found",
 			slogs.GVR, s.GVR(),
@@ -135,7 +135,7 @@ func (s *ScaleExtender) makeScaleForm(fqns []string) (*tview.Form, error) {
 	if len(fqns) == 1 {
 		// If the CRD resource supports scaling, then first try to
 		// read the replicas directly from the CRD.
-		if meta, _ := dao.MetaAccess.MetaFor(s.GVR()); dao.IsScalable(meta) {
+		if meta, _ := s.App().resMeta().MetaFor(s.GVR()); dao.IsScalable(meta) {
 			replicas, err := s.replicasFromScaleSubresource(fqns[0])
 			if err == nil && replicas != "" {
 				factor = replicas

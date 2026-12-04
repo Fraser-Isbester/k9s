@@ -19,6 +19,7 @@ import (
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -827,4 +828,13 @@ func (a *App) clusterInfo() *ClusterInfo {
 
 func (a *App) statusIndicator() *ui.StatusIndicator {
 	return a.Views()["statusIndicator"].(*ui.StatusIndicator)
+}
+
+// resMeta returns the resource metadata bound to this app's factory.
+func (a *App) resMeta() *dao.Meta {
+	if a.factory == nil {
+		return dao.MetaFor(nil)
+	}
+
+	return dao.MetaFor(a.factory)
 }

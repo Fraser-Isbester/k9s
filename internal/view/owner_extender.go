@@ -100,7 +100,7 @@ func (v *OwnerExtender) jumpOwner(ns string, owner *metav1.OwnerReference) error
 		return err
 	}
 
-	gvr, namespaced, found := dao.MetaAccess.GVK2GVR(gv, owner.Kind)
+	gvr, namespaced, found := v.App().resMeta().GVK2GVR(gv, owner.Kind)
 	if !found {
 		return errors.Errorf("unsupported GVK: %s/%s", owner.APIVersion, owner.Kind)
 	}

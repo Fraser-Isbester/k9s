@@ -70,12 +70,12 @@ func (x *Xray) Init(ctx context.Context) error {
 	x.SetKeyListenerFn(x.keyEntered)
 
 	var err error
-	x.meta, err = dao.MetaAccess.MetaFor(x.gvr)
-	if err != nil {
+	if x.app, err = extractApp(ctx); err != nil {
 		return err
 	}
 
-	if x.app, err = extractApp(ctx); err != nil {
+	x.meta, err = x.app.resMeta().MetaFor(x.gvr)
+	if err != nil {
 		return err
 	}
 
@@ -176,7 +176,7 @@ func (x *Xray) refreshActions() {
 
 	gvr := spec.GVR()
 	var err error
-	x.meta, err = dao.MetaAccess.MetaFor(gvr)
+	x.meta, err = x.app.resMeta().MetaFor(gvr)
 	if err != nil {
 		slog.Warn("No meta found!",
 			slogs.GVR, gvr,
@@ -414,7 +414,7 @@ func (x *Xray) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	x.Stop()
 	defer x.Start()
 	{
-		meta, err := dao.MetaAccess.MetaFor(spec.GVR())
+		meta, err := x.app.resMeta().MetaFor(spec.GVR())
 		if err != nil {
 			slog.Warn("No meta found!",
 				slogs.GVR, spec.GVR(),
@@ -566,7 +566,7 @@ func (x *Xray) TreeLoadFailed(err error) {
 }
 
 func (x *Xray) update(node *xray.TreeNode) {
-	root := makeTreeNode(node, x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
+	root := makeTreeNode(node, x.app.resMeta(), x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
 	if node == nil {
 		x.app.QueueUpdateDraw(func() {
 			x.SetRoot(root)
@@ -616,7 +616,7 @@ func (x *Xray) TreeChanged(node *xray.TreeNode) {
 }
 
 func (x *Xray) hydrate(parent *tview.TreeNode, n *xray.TreeNode) {
-	node := makeTreeNode(n, x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
+	node := makeTreeNode(n, x.app.resMeta(), x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
 	for _, c := range n.Children {
 		x.hydrate(node, c)
 	}
@@ -805,10 +805,10 @@ func rxInverseFilter(q, path string) bool {
 	return true
 }
 
-func makeTreeNode(node *xray.TreeNode, expanded, showIcons bool, styles *config.Styles) *tview.TreeNode {
+func makeTreeNode(node *xray.TreeNode, meta *dao.Meta, expanded, showIcons bool, styles *config.Styles) *tview.TreeNode {
 	n := tview.NewTreeNode("No data...")
 	if node != nil {
-		n.SetText(node.Title(showIcons))
+		n.SetText(node.Title(showIcons, meta))
 		n.SetReference(node.Spec())
 	}
 	n.SetSelectable(true)

@@ -214,7 +214,7 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 	if cns, ok := p.NSArg(); ok {
 		ns = cns
 	}
-	if ok, err := dao.MetaAccess.IsNamespaced(gvr); ok && err == nil {
+	if ok, err := c.app.resMeta().IsNamespaced(gvr); ok && err == nil {
 		if err := c.app.switchNS(ns); err != nil {
 			return err
 		}

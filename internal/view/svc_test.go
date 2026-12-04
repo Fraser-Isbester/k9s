@@ -15,13 +15,13 @@ import (
 )
 
 func init() {
-	dao.MetaAccess.RegisterMeta(client.DirGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.DirGVR.String(), &metav1.APIResource{
 		Name:         "dirs",
 		SingularName: "dir",
 		Kind:         "Directory",
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.PodGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.PodGVR.String(), &metav1.APIResource{
 		Name:         "pods",
 		SingularName: "pod",
 		Namespaced:   true,
@@ -29,7 +29,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.NsGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.NsGVR.String(), &metav1.APIResource{
 		Name:         "namespaces",
 		SingularName: "namespace",
 		Namespaced:   true,
@@ -37,7 +37,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.SvcGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.SvcGVR.String(), &metav1.APIResource{
 		Name:         "services",
 		SingularName: "service",
 		Namespaced:   true,
@@ -45,7 +45,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.SecGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.SecGVR.String(), &metav1.APIResource{
 		Name:         "secrets",
 		SingularName: "secret",
 		Namespaced:   true,
@@ -53,7 +53,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.PcGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.PcGVR.String(), &metav1.APIResource{
 		Name:         "priorityclasses",
 		SingularName: "priorityclass",
 		Namespaced:   false,
@@ -61,7 +61,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.CmGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.CmGVR.String(), &metav1.APIResource{
 		Name:         "configmaps",
 		SingularName: "configmap",
 		Namespaced:   true,
@@ -70,7 +70,7 @@ func init() {
 		Categories:   []string{"k9s"},
 	})
 
-	dao.MetaAccess.RegisterMeta(client.RefGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.RefGVR.String(), &metav1.APIResource{
 		Name:         "references",
 		SingularName: "reference",
 		Namespaced:   true,
@@ -78,7 +78,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.AliGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.AliGVR.String(), &metav1.APIResource{
 		Name:         "aliases",
 		SingularName: "alias",
 		Namespaced:   true,
@@ -86,7 +86,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.CoGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.CoGVR.String(), &metav1.APIResource{
 		Name:         "containers",
 		SingularName: "container",
 		Namespaced:   true,
@@ -94,7 +94,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.CtGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.CtGVR.String(), &metav1.APIResource{
 		Name:         "contexts",
 		SingularName: "context",
 		Namespaced:   true,
@@ -102,7 +102,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta("subjects", &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta("subjects", &metav1.APIResource{
 		Name:         "subjects",
 		SingularName: "subject",
 		Namespaced:   true,
@@ -110,7 +110,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.RbacGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.RbacGVR.String(), &metav1.APIResource{
 		Name:         "rbacs",
 		SingularName: "rbac",
 		Namespaced:   true,
@@ -118,7 +118,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.PfGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.PfGVR.String(), &metav1.APIResource{
 		Name:         "portforwards",
 		SingularName: "portforward",
 		Namespaced:   true,
@@ -127,7 +127,7 @@ func init() {
 		Categories:   []string{"k9s"},
 	})
 
-	dao.MetaAccess.RegisterMeta(client.SdGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.SdGVR.String(), &metav1.APIResource{
 		Name:         "screendumps",
 		SingularName: "screendump",
 		Namespaced:   true,
@@ -135,7 +135,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.StsGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.StsGVR.String(), &metav1.APIResource{
 		Name:         "statefulsets",
 		SingularName: "statefulset",
 		Namespaced:   true,
@@ -143,7 +143,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.DsGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.DsGVR.String(), &metav1.APIResource{
 		Name:         "daemonsets",
 		SingularName: "daemonset",
 		Namespaced:   true,
@@ -151,7 +151,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.DpGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.DpGVR.String(), &metav1.APIResource{
 		Name:         "deployments",
 		SingularName: "deployment",
 		Namespaced:   true,
@@ -159,7 +159,7 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-	dao.MetaAccess.RegisterMeta(client.PvcGVR.String(), &metav1.APIResource{
+	dao.MetaFor(nil).RegisterMeta(client.PvcGVR.String(), &metav1.APIResource{
 		Name:         "persistentvolumeclaims",
 		SingularName: "persistentvolumeclaim",
 		Namespaced:   true,

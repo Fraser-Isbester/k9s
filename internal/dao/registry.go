@@ -50,19 +50,41 @@ var scalableRes = sets.New(client.DpGVR, client.StsGVR, client.RsGVR, client.RcG
 // ResourceMetas represents a collection of resource metadata.
 type ResourceMetas map[*client.GVR]*metav1.APIResource
 
-func (m ResourceMetas) clear() {
-	for k := range m {
-		delete(m, k)
+var (
+	metas   = make(map[Factory]*Meta)
+	metasMx sync.Mutex
+)
+
+// MetaFor returns the resource metadata bound to f, creating it on first use.
+// A nil factory yields a shared Meta holding only the static (non discovered)
+// entries.
+func MetaFor(f Factory) *Meta {
+	metasMx.Lock()
+	defer metasMx.Unlock()
+
+	if m, ok := metas[f]; ok {
+		return m
 	}
+	m := NewMeta()
+	loadNonResource(m.resMetas)
+	metas[f] = m
+
+	return m
 }
 
-// MetaAccess tracks resources metadata.
-var MetaAccess = NewMeta()
+// ReleaseMeta drops the metadata bound to f.
+func ReleaseMeta(f Factory) {
+	metasMx.Lock()
+	defer metasMx.Unlock()
+
+	delete(metas, f)
+}
 
 // Meta represents available resource metas.
 type Meta struct {
 	resMetas ResourceMetas
 	mx       sync.RWMutex
+	loadMx   sync.Mutex // serializes loads, which are not safe on a shared discovery cache.
 }
 
 // NewMeta returns a resource meta.
@@ -161,19 +183,25 @@ func IsScalable(m *metav1.APIResource) bool {
 }
 
 // LoadResources hydrates server preferred+CRDs resource metadata.
+// Discovery happens outside of the lock so readers are not blocked on the
+// network; the result is swapped in atomically.
 func (m *Meta) LoadResources(f Factory) error {
-	m.mx.Lock()
-	defer m.mx.Unlock()
+	m.loadMx.Lock()
+	defer m.loadMx.Unlock()
 
-	m.resMetas.clear()
-	if err := loadPreferred(f, m.resMetas); err != nil {
+	rm := make(ResourceMetas)
+	if err := loadPreferred(f, rm); err != nil {
 		return err
 	}
-	loadNonResource(m.resMetas)
+	loadNonResource(rm)
 
 	// We've actually loaded all the CRDs in loadPreferred, and we're now adding
 	// some additional CRD properties on top of that.
-	loadCRDs(f, m.resMetas)
+	loadCRDs(f, rm)
+
+	m.mx.Lock()
+	m.resMetas = rm
+	m.mx.Unlock()
 
 	return nil
 }

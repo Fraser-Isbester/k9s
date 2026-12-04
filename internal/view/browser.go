@@ -72,9 +72,12 @@ func (b *Browser) SetCommand(i *cmd.Interpreter) {
 
 // Init watches all running pods in given namespace.
 func (b *Browser) Init(ctx context.Context) error {
-	var err error
+	app, err := extractApp(ctx)
+	if err != nil {
+		return err
+	}
 
-	b.meta, err = dao.MetaAccess.MetaFor(b.GVR())
+	b.meta, err = app.resMeta().MetaFor(b.GVR())
 	if err != nil {
 		return err
 	}

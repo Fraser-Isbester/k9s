@@ -68,7 +68,7 @@ func (*Alias) Get(_ context.Context, _ string) (runtime.Object, error) {
 
 // Ensure makes sure alias are loaded.
 func (a *Alias) Ensure(path string) (config.Alias, error) {
-	if err := MetaAccess.LoadResources(a.Factory); err != nil {
+	if err := MetaFor(a.Factory).LoadResources(a.Factory); err != nil {
 		return config.Alias{}, err
 	}
 	return a.Alias, a.load(path)
@@ -79,9 +79,10 @@ func (a *Alias) load(path string) error {
 		return err
 	}
 
+	m := MetaFor(a.Factory)
 	crdGVRS := make(client.GVRs, 0, 50)
-	for _, gvr := range MetaAccess.AllGVRs() {
-		meta, err := MetaAccess.MetaFor(gvr)
+	for _, gvr := range m.AllGVRs() {
+		meta, err := m.MetaFor(gvr)
 		if err != nil {
 			return err
 		}
@@ -105,7 +106,7 @@ func (a *Alias) load(path string) error {
 	}
 
 	for _, gvr := range crdGVRS {
-		meta, err := MetaAccess.MetaFor(gvr)
+		meta, err := m.MetaFor(gvr)
 		if err != nil {
 			return err
 		}

@@ -88,7 +88,7 @@ func (t *Table) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 	}
 
 	namespaced := true
-	if res, e := MetaAccess.MetaFor(t.gvr); e == nil && !res.Namespaced {
+	if res, e := MetaFor(t.Factory).MetaFor(t.gvr); e == nil && !res.Namespaced {
 		namespaced = false
 	}
 	ta, err := decodeTable(ctx, o.(*metav1.Table), namespaced)
