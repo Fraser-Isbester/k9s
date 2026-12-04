@@ -7,9 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/derailed/k9s/internal"
@@ -19,7 +20,6 @@ import (
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
-	"github.com/derailed/k9s/internal/slogs"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -48,6 +48,8 @@ const (
 	ClusterSkipped
 	// ClusterDenied means the user may not list the resource on the cluster.
 	ClusterDenied
+	// ClusterPending means the cluster has not been listed yet.
+	ClusterPending
 )
 
 // String returns the state name.
@@ -63,6 +65,8 @@ func (s ClusterState) String() string {
 		return "Skipped"
 	case ClusterDenied:
 		return "Denied"
+	case ClusterPending:
+		return "Pending"
 	}
 
 	return "Unknown"
@@ -97,13 +101,6 @@ type ClusterStatusListener interface {
 	TableClustersChanged([]ClusterStatus)
 }
 
-// clusterCache holds the last good fetch of a cluster.
-type clusterCache struct {
-	header    model1.Header
-	rows      model1.Rows
-	fetchedAt time.Time
-}
-
 // clusterRender holds the rows a cluster's objects were last rendered to.
 type clusterRender struct {
 	// busy is held while a listing uses the cache. A listing that outlives its
@@ -116,10 +113,24 @@ type clusterRender struct {
 
 // fanState tracks the state of a table merged across a fleet.
 type fanState struct {
-	mx       sync.Mutex
-	cache    map[fleet.ClusterName]clusterCache
-	renders  map[fleet.ClusterName]*clusterRender
+	mx sync.Mutex
+	// feeds lists each cluster of the merge, guarded by mx. run is set while the
+	// table is watched: feeds list on their own then.
+	feeds    map[fleet.ClusterName]*clusterFeed
+	run      *liveRun
 	statuses []ClusterStatus
+	// sig tells a table waiting on its first paint that a feed has news.
+	sig chan struct{}
+	// holding is set while no cluster has answered: there is nothing to show,
+	// and what is not shown yet is not empty.
+	holding atomic.Bool
+	// mg is owned by reconcile.
+	mg merger
+}
+
+// liveRun is a watch of the table: what the feeds run under.
+type liveRun struct {
+	ctx context.Context
 }
 
 // ClusterStatuses returns the per cluster statuses, in fleet order. It is nil
@@ -182,13 +193,17 @@ func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	return ss
 }
 
-// resetFanout forgets everything about a previous merge.
+// resetFanout forgets everything about a previous merge, and stops its feeds.
 func (t *Table) resetFanout() {
 	t.fan.mx.Lock()
 	changed := t.fan.statuses != nil
-	t.fan.cache, t.fan.renders, t.fan.statuses = nil, nil, nil
+	t.fan.statuses = nil
+	feeds := t.fan.take()
 	t.fan.mx.Unlock()
 
+	stopFeeds(feeds)
+	t.fan.holding.Store(false)
+	t.fan.mg = merger{}
 	if changed {
 		t.fireClustersChanged(nil)
 	}
@@ -216,80 +231,162 @@ type fetched struct {
 	notReady bool
 }
 
-// reconcileFleet lists the resource on every cluster in parallel, and merges
-// the results behind a cluster column. A cluster that is slow, unreachable or
-// forbidden never fails the table: it keeps its last good rows, if any.
+// reconcileFleet merges what the feeds of the clusters hold behind a cluster
+// column. A cluster that is slow, unreachable or forbidden never fails the
+// table: it keeps its last good rows, if any, and one that has not answered yet
+// is left out. A table that is not watched lists the clusters itself, in
+// parallel, and waits for them.
 func (t *Table) reconcileFleet(ctx context.Context, ss []*fleet.Session) error {
 	if len(ss) == 0 {
 		t.resetFanout()
 
 		return fmt.Errorf("unknown cluster %q", clusterPin(ctx))
 	}
-	timeout, ttl := t.fanoutTimings()
-	t.mx.RLock()
-	vs := t.vs
-	t.mx.RUnlock()
-	listVS, pos := render.WithoutClusterCol(vs)
-	ns := t.data.GetNamespace()
-
-	renders := t.clusterRenders(ss)
-	results := make([]fetched, len(ss))
-	var wg sync.WaitGroup
-	for i, s := range ss {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i] = t.fetchCluster(ctx, s, renders[i], vs != nil, listVS, ns, timeout)
-		}()
+	feeds := t.fan.reconcileFeeds(t, ss)
+	switch {
+	case !t.fan.watched() || isSync(ctx):
+		fetchAll(ctx, feeds)
+	case isFirstPaint(ctx):
+		t.awaitFirst(ctx, feeds)
 	}
-	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	parts, statuses := t.collect(ss, results, ttl, time.Now())
-	t.updateStatuses(statuses)
-	if len(parts) == 0 {
-		return noClusterData(t.gvr, statuses)
+	return t.mergeFeeds(ctx, feeds)
+}
+
+// fetchAll lists every cluster and waits for them all.
+func fetchAll(ctx context.Context, feeds []*clusterFeed) {
+	var wg sync.WaitGroup
+	for _, f := range feeds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f.refresh(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+// firstGrace is how long a table that has a cluster to show waits for the
+// others, so those that answer together are painted together.
+const firstGrace = 100 * time.Millisecond
+
+// awaitFirst waits until a cluster has rows to show, or all of them answered,
+// and then briefly for the others.
+func (t *Table) awaitFirst(ctx context.Context, feeds []*clusterFeed) {
+	var (
+		grace   <-chan time.Time
+		graceTm *time.Timer
+	)
+	defer func() {
+		if graceTm != nil {
+			graceTm.Stop()
+		}
+	}()
+	for {
+		some, all := answered(feeds)
+		if all {
+			return
+		}
+		if some && graceTm == nil {
+			graceTm = time.NewTimer(firstGrace)
+			grace = graceTm.C
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-grace:
+			return
+		case <-t.fan.sig:
+		}
+	}
+}
+
+// answered tells if some cluster has rows to show, and if all have answered.
+func answered(feeds []*clusterFeed) (some, all bool) {
+	all = true
+	for _, f := range feeds {
+		p := f.part.Load()
+		if p == nil {
+			all = false
+			continue
+		}
+		some = some || p.contributes()
 	}
 
-	hdr, rows := mergeClusters(parts, pos)
+	return some, all
+}
+
+// mergeFeeds merges what the feeds hold into the table.
+func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
+	t.mx.RLock()
+	vs := t.vs
+	t.mx.RUnlock()
+	_, pos := render.WithoutClusterCol(vs)
+	ns := t.data.GetNamespace()
+	epoch := t.feedEpoch(ctx, vs, ns)
+
+	var (
+		in       = make([]mergeIn, 0, len(feeds))
+		statuses = make([]ClusterStatus, len(feeds))
+		pending  int
+	)
+	for i, f := range feeds {
+		name := string(f.name)
+		p := f.part.Load()
+		if p != nil && p.epoch != epoch {
+			// Listed for something else than what the table shows now.
+			p = nil
+			f.nudge()
+		}
+		if p == nil {
+			statuses[i] = ClusterStatus{Cluster: name, State: ClusterPending}
+			pending++
+			continue
+		}
+		statuses[i] = p.status(name)
+		if p.contributes() {
+			in = append(in, mergeIn{clusterPart: clusterPart{name: name, header: p.header, rows: p.rows}, ver: p.ver, hver: p.hver})
+		}
+	}
+	t.updateStatuses(statuses)
+
+	if len(in) == 0 {
+		if pending == 0 {
+			return noClusterData(t.gvr, statuses)
+		}
+		// Whatever the table holds is not about the clusters it lists now.
+		if !t.data.Empty() {
+			t.data.Clear()
+			t.noteReset()
+		}
+		t.fan.holding.Store(true)
+
+		return nil
+	}
+
+	hdr, rows := t.fan.mg.merge(in, pos)
 	if len(hdr) == 0 {
 		return fmt.Errorf("no data found for resource %s", t.gvr)
 	}
 	changed, deleted := t.data.UpdateAt(rows, time.Now(), t.refreshRate)
 	t.data.SetHeader(ns, hdr)
 	t.note(changed, deleted)
+	t.fan.holding.Store(pending > 0 && t.data.RowCount() == 0)
 
 	return nil
 }
 
-// clusterRenders returns the render cache of each session, in order.
-func (t *Table) clusterRenders(ss []*fleet.Session) []*clusterRender {
-	t.fan.mx.Lock()
-	defer t.fan.mx.Unlock()
-
-	if t.fan.renders == nil {
-		t.fan.renders = make(map[fleet.ClusterName]*clusterRender, len(ss))
-	}
-	live := make(map[fleet.ClusterName]struct{}, len(ss))
-	rr := make([]*clusterRender, len(ss))
-	for i, s := range ss {
-		live[s.Name()] = struct{}{}
-		cr, ok := t.fan.renders[s.Name()]
-		if !ok {
-			cr = &clusterRender{rc: model1.NewRenderCache()}
-			t.fan.renders[s.Name()] = cr
-		}
-		rr[i] = cr
-	}
-	for n := range t.fan.renders {
-		if _, ok := live[n]; !ok {
-			delete(t.fan.renders, n)
-		}
+// feedEpoch identifies what the rows of the feeds are listed for.
+func (t *Table) feedEpoch(ctx context.Context, vs *config.ViewSetting, ns string) string {
+	e := renderEpoch(ctx, ns, vs, "")
+	if sel := t.GetLabelSelector(); sel != nil {
+		e += "|" + sel.String()
 	}
 
-	return rr
+	return e
 }
 
 func noClusterData(gvr *client.GVR, statuses []ClusterStatus) error {
@@ -391,65 +488,6 @@ func isDenied(err error) bool {
 	return strings.Contains(msg, "access denied") || strings.Contains(msg, "not authorized")
 }
 
-// collect folds the fetch results into the per cluster cache, and returns what
-// each cluster contributes to the merged table along with the statuses.
-func (t *Table) collect(ss []*fleet.Session, results []fetched, ttl time.Duration, now time.Time) (parts []clusterPart, statuses []ClusterStatus) {
-	t.fan.mx.Lock()
-	defer t.fan.mx.Unlock()
-
-	if t.fan.cache == nil {
-		t.fan.cache = make(map[fleet.ClusterName]clusterCache, len(ss))
-	}
-	live := make(map[fleet.ClusterName]struct{}, len(ss))
-	for _, s := range ss {
-		live[s.Name()] = struct{}{}
-	}
-	for n := range t.fan.cache {
-		if _, ok := live[n]; !ok {
-			delete(t.fan.cache, n)
-		}
-	}
-
-	for i, s := range ss {
-		name, r := s.Name(), results[i]
-		st := ClusterStatus{Cluster: string(name), Err: r.err}
-		c, cached := t.fan.cache[name]
-		if cached && now.Sub(c.fetchedAt) > ttl {
-			delete(t.fan.cache, name)
-			cached = false
-		}
-
-		switch {
-		case r.err == nil:
-			c = clusterCache{header: r.header, rows: r.rows, fetchedAt: now}
-			t.fan.cache[name] = c
-			st.State, st.Rows, st.FetchedAt = ClusterOK, len(c.rows), now
-			parts = append(parts, clusterPart{name: string(name), header: c.header, rows: c.rows})
-		case r.skipped:
-			delete(t.fan.cache, name)
-			st.State = ClusterSkipped
-		case r.denied:
-			delete(t.fan.cache, name)
-			st.State = ClusterDenied
-		case cached:
-			st.State, st.Rows, st.FetchedAt = ClusterStale, len(c.rows), c.fetchedAt
-			parts = append(parts, clusterPart{name: string(name), header: c.header, rows: c.rows})
-		default:
-			st.State = ClusterFailed
-		}
-		if st.State == ClusterFailed || st.State == ClusterStale {
-			slog.Debug("Cluster listing failed",
-				slogs.GVR, t.gvr,
-				slogs.Cluster, st.Cluster,
-				slogs.Error, st.Err,
-			)
-		}
-		statuses = append(statuses, st)
-	}
-
-	return parts, statuses
-}
-
 // updateStatuses records the statuses and tells interested listeners if they
 // changed.
 func (t *Table) updateStatuses(statuses []ClusterStatus) {
@@ -488,11 +526,28 @@ type clusterPart struct {
 	rows   model1.Rows
 }
 
-// mergeClusters merges per cluster tables into one. The header is the union of
-// the cluster headers in first seen order, topped with the cluster column
-// (at index clusterPos if the view setting named it). Rows are qualified with
-// their cluster. A column a cluster lacks is left blank.
+// mergeClusters merges per cluster tables into one: see mergeHeaders and
+// qualify.
 func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.Rows) {
+	hdr, dst, pos := mergeHeaders(parts, clusterPos)
+
+	var total int
+	for _, p := range parts {
+		total += len(p.rows)
+	}
+	rows := make(model1.Rows, 0, total)
+	for k, p := range parts {
+		rows = append(rows, qualify(p, dst[k], pos, len(hdr))...)
+	}
+
+	return hdr, rows
+}
+
+// mergeHeaders returns the header of a merged table, and where each column of
+// each part goes in it. The header is the union of the cluster headers in first
+// seen order, topped with the cluster column (at index clusterPos if the view
+// setting named it, which pos is). A column a cluster lacks is left blank.
+func mergeHeaders(parts []clusterPart, clusterPos int) (hdr model1.Header, dst [][]int, pos int) {
 	var (
 		merged model1.Header
 		index  = make(map[string]int)
@@ -519,47 +574,120 @@ func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.R
 	}
 	merged, maps = ageLast(merged, maps, parts)
 
-	pos := 0
 	if clusterPos > 0 {
 		pos = min(clusterPos, len(merged))
 	}
 	if ai, ok := merged.IndexOf("AGE", true); ok && ai == len(merged)-1 && ageIsLast(parts) {
 		pos = min(pos, ai)
 	}
-	hdr := make(model1.Header, 0, len(merged)+1)
+	hdr = make(model1.Header, 0, len(merged)+1)
 	hdr = append(hdr, merged[:pos]...)
 	hdr = append(hdr, model1.HeaderColumn{Name: model1.ClusterColName})
 	hdr = append(hdr, merged[pos:]...)
 
-	var total int
-	for _, p := range parts {
-		total += len(p.rows)
-	}
-	rows := make(model1.Rows, 0, total)
-	for k, p := range parts {
-		for _, r := range p.rows {
-			ff := make(model1.Fields, len(hdr))
-			for i, v := range r.Fields {
-				if i >= len(maps[k]) {
-					break
-				}
-				idx := maps[k][i]
-				if idx >= pos {
-					idx++
-				}
-				ff[idx] = v
+	for _, m := range maps {
+		for i, idx := range m {
+			if idx >= pos {
+				m[i] = idx + 1
 			}
-			ff[pos] = p.name
-			rows = append(rows, model1.Row{
-				ID:      client.ClusterFQN(p.name, r.ID),
-				Fields:  ff,
-				Age:     r.Age,
-				Cluster: p.name,
-			})
 		}
 	}
 
-	return hdr, rows
+	return hdr, maps, pos
+}
+
+// qualify returns the rows of a part as rows of the merged table, of width
+// columns, tagged with their cluster.
+func qualify(p clusterPart, dst []int, pos, width int) model1.Rows {
+	rows := make(model1.Rows, 0, len(p.rows))
+	for _, r := range p.rows {
+		ff := make(model1.Fields, width)
+		for i, v := range r.Fields {
+			if i >= len(dst) {
+				break
+			}
+			ff[dst[i]] = v
+		}
+		ff[pos] = p.name
+		rows = append(rows, model1.Row{
+			ID:      client.ClusterFQN(p.name, r.ID),
+			Fields:  ff,
+			Age:     r.Age,
+			Cluster: p.name,
+		})
+	}
+
+	return rows
+}
+
+// mergeIn is a part along with the versions of what it holds.
+type mergeIn struct {
+	clusterPart
+	// ver changes when the rows of the part do, and hver when its header does.
+	ver, hver uint64
+}
+
+// merger merges parts incrementally: the header is kept for as long as the
+// headers of the parts are, and the rows of a part until they change.
+type merger struct {
+	key  []mergeKey
+	cpos int
+	hdr  model1.Header
+	dst  [][]int
+	pos  int
+	gen  uint64
+	qual map[string]qualified
+}
+
+type mergeKey struct {
+	name string
+	hver uint64
+}
+
+// qualified holds the rows of a part as of a version, in the merged table of a
+// generation.
+type qualified struct {
+	gen, ver uint64
+	rows     model1.Rows
+}
+
+// merge returns the merged table of the parts, that gives the same as
+// mergeClusters.
+func (m *merger) merge(in []mergeIn, clusterPos int) (model1.Header, model1.Rows) {
+	key := make([]mergeKey, len(in))
+	for i := range in {
+		key[i] = mergeKey{name: in[i].name, hver: in[i].hver}
+	}
+	if m.hdr == nil || clusterPos != m.cpos || !slices.Equal(key, m.key) {
+		parts := make([]clusterPart, len(in))
+		for i := range in {
+			parts[i] = in[i].clusterPart
+		}
+		m.hdr, m.dst, m.pos = mergeHeaders(parts, clusterPos)
+		m.key, m.cpos = key, clusterPos
+		m.gen++
+	}
+
+	var total int
+	for i := range in {
+		total += len(in[i].rows)
+	}
+	var (
+		rows = make(model1.Rows, 0, total)
+		qual = make(map[string]qualified, len(in))
+	)
+	for k := range in {
+		p := &in[k]
+		q, ok := m.qual[p.name]
+		if !ok || q.gen != m.gen || q.ver != p.ver {
+			q = qualified{gen: m.gen, ver: p.ver, rows: qualify(p.clusterPart, m.dst[k], m.pos, len(m.hdr))}
+		}
+		qual[p.name] = q
+		rows = append(rows, q.rows...)
+	}
+	m.qual = qual
+
+	return m.hdr.Clone(), rows
 }
 
 // ageIsLast returns true if every header that has an AGE column ends with it.

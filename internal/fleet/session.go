@@ -64,6 +64,9 @@ func (s *Session) bind(ctx context.Context) (context.Context, context.CancelFunc
 	}
 }
 
+// Done is closed once the session is closed.
+func (s *Session) Done() <-chan struct{} { return s.life.Done() }
+
 // Name returns the cluster name.
 func (s *Session) Name() ClusterName { return s.name }
 

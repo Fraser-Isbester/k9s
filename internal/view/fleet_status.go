@@ -16,19 +16,21 @@ import (
 var _ model.ClusterStatusListener = (*Browser)(nil)
 
 // tally counts the clusters of a merged table that are healthy, out of the
-// clusters that have the resource. The clusters that do not have it are counted
-// apart: they are not unhealthy.
-func tally(statuses []model.ClusterStatus) (ok, total, na int) {
+// clusters that have the resource. The clusters that do not have it, and those
+// that are not listed yet, are counted apart: they are not unhealthy.
+func tally(statuses []model.ClusterStatus) (ok, total, na, pending int) {
 	for i := range statuses {
 		switch statuses[i].State {
 		case model.ClusterOK:
 			ok++
 		case model.ClusterSkipped:
 			na++
+		case model.ClusterPending:
+			pending++
 		}
 	}
 
-	return ok, len(statuses) - na, na
+	return ok, len(statuses) - na - pending, na, pending
 }
 
 // The health checker, see checkFleet, owns what happens to a cluster as a whole:
@@ -118,7 +120,9 @@ func (a *App) newFaults(res string, statuses []model.ClusterStatus) []model.Clus
 // TableClustersChanged updates the fleet tally in the title, and tells the user
 // of what is wrong with the resource on a cluster that is otherwise fine.
 func (b *Browser) TableClustersChanged(statuses []model.ClusterStatus) {
-	b.SetFleetTally(tally(statuses))
+	ok, total, na, pending := tally(statuses)
+	b.SetFleetTally(ok, total, na)
+	b.SetFleetPending(pending)
 	if b.app.IsRunning() && b.app.flashFn == nil {
 		go b.app.QueueUpdateDraw(b.UpdateTitle)
 	}
