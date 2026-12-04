@@ -1,0 +1,1 @@
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"node":"n1"},"value":[1735689600,"5"]}]},"warnings":["store 10.0.0.1:10901 is slow"]}

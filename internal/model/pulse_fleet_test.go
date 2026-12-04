@@ -135,7 +135,10 @@ func newPulse() *model.Pulse {
 func TestPulseFleetSumsClusters(t *testing.T) {
 	e := newPulseEnv(t)
 
-	r := awaitPulse(pulseCtx(e), t, newPulse(), false, podTotal(9))
+	// Each resource has its own informer per cluster: wait for the last of them.
+	r := awaitPulse(pulseCtx(e), t, newPulse(), false, func(r *round) bool {
+		return r.pods().Total == 9 && r.points[client.DpGVR].Total == 3
+	})
 
 	assert.Equal(t, model.HealthPoint{GVR: client.PodGVR, Total: 4 + 4 + 1, Faults: 1 + 2}, r.pods())
 	assert.Equal(t, model.HealthPoint{GVR: client.DpGVR, Total: 3}, r.points[client.DpGVR])
@@ -165,7 +168,9 @@ func TestPulseFleetLeavesOutUnreachableCluster(t *testing.T) {
 	e := newPulseEnv(t)
 	e.cc["stage"].SetReachable(false)
 
-	r := awaitPulse(pulseCtx(e), t, newPulse(), false, podTotal(5))
+	r := awaitPulse(pulseCtx(e), t, newPulse(), false, func(r *round) bool {
+		return r.pods().Total == 5 && r.points[client.DpGVR].Total == 2
+	})
 
 	assert.Equal(t, model.HealthPoint{GVR: client.PodGVR, Total: 5, Faults: 1}, r.pods(), "stage is in no sum")
 	assert.Equal(t, 2, r.points[client.DpGVR].Total)

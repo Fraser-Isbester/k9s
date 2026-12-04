@@ -56,6 +56,7 @@ type Cluster struct {
 	latency   time.Duration
 	denied    map[string]struct{}
 	forbidden map[string]struct{}
+	proxies   map[string]http.Handler
 	reqs      []Request
 
 	// groups lists group versions in registration order, the first version

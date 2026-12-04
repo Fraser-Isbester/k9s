@@ -368,8 +368,13 @@ func (a *APIClient) Config() *Config {
 	return a.config
 }
 
-// HasMetrics checks if the cluster supports metrics.
+// HasMetrics checks if the connection's metrics source can serve.
 func (a *APIClient) HasMetrics() bool {
+	return a.Metrics().HasMetrics()
+}
+
+// hasMetricsServer checks if the cluster runs a metrics-server.
+func (a *APIClient) hasMetricsServer() bool {
 	return a.supportsMetricsResources() == nil
 }
 
@@ -605,7 +610,9 @@ func (a *APIClient) reset() {
 func (a *APIClient) Metrics() *MetricsServer {
 	a.mx.Lock()
 	defer a.mx.Unlock()
-	if a.mxServer == nil {
+	// The source follows the config, which fleets and context switches set
+	// after the connection is made.
+	if a.mxServer == nil || a.mxServer.spec != a.config.MetricsSpec() {
 		a.mxServer = NewMetricsServer(a)
 	}
 

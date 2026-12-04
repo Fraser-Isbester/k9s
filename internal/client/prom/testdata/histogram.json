@@ -1,0 +1,1 @@
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"pod":"h"},"histogram":[1735689600,{"count":"1","sum":"2","buckets":[]}]},{"metric":{"pod":"ok"},"value":[1735689600,"1"]}]}}

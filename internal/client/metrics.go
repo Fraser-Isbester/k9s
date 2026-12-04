@@ -5,14 +5,12 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/cache"
 	mv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 )
@@ -42,15 +40,21 @@ func DialMetrics(c Connection) *MetricsServer {
 type MetricsServer struct {
 	Connection
 
-	cache *cache.LRUExpireCache
+	cache  *cache.LRUExpireCache
+	src    MetricsBackend
+	spec   *MetricsSpec
+	status *statusTracker
 }
 
 // NewMetricsServer return a metric server instance.
 func NewMetricsServer(c Connection) *MetricsServer {
-	return &MetricsServer{
+	m := &MetricsServer{
 		Connection: c,
 		cache:      cache.NewLRUExpireCache(mxCacheSize),
 	}
+	m.initSource(c)
+
+	return m
 }
 
 // ClusterLoad retrieves all cluster nodes metrics.
@@ -83,21 +87,6 @@ func (*MetricsServer) ClusterLoad(nos *v1.NodeList, nmx *mv1beta1.NodeMetricsLis
 	mx.PercCPU, mx.PercMEM = ToPercentage(ccpu, tcpu), ToPercentage(cmem, tmem)
 	mx.UsedCPU, mx.AllocCPU, mx.UsedMEM, mx.AllocMEM = ccpu, tcpu, cmem, tmem
 
-	return nil
-}
-
-func (m *MetricsServer) checkAccess(ns string, gvr *GVR, msg string) error {
-	if !m.HasMetrics() {
-		return errors.New("no metrics-server detected on cluster")
-	}
-
-	auth, err := m.CanI(ns, gvr, "", ListAccess)
-	if err != nil {
-		return err
-	}
-	if !auth {
-		return errors.New(msg)
-	}
 	return nil
 }
 
@@ -148,55 +137,11 @@ func (m *MetricsServer) FetchNodesMetricsMap(ctx context.Context) (NodesMetricsM
 
 // FetchNodesMetrics return all metrics for nodes.
 func (m *MetricsServer) FetchNodesMetrics(ctx context.Context) (*mv1beta1.NodeMetricsList, error) {
-	const msg = "user is not authorized to list node metrics"
-
-	mx := new(mv1beta1.NodeMetricsList)
-	if err := m.checkAccess(ClusterScope, NmxGVR, msg); err != nil {
-		return mx, err
-	}
-
-	const key = "nodes"
-	if entry, ok := m.cache.Get(key); ok && entry != nil {
-		mxList, ok := entry.(*mv1beta1.NodeMetricsList)
-		if !ok {
-			return nil, fmt.Errorf("expected nodemetricslist but got %T", entry)
-		}
-		return mxList, nil
-	}
-
-	client, err := m.MXDial()
-	if err != nil {
-		return mx, err
-	}
-	mxList := &mv1beta1.NodeMetricsList{
-		Items: make([]mv1beta1.NodeMetrics, 0, metricsPageSize),
-	}
-	opts := metav1.ListOptions{Limit: metricsPageSize}
-	for {
-		page, err := client.MetricsV1beta1().NodeMetricses().List(ctx, opts)
-		if err != nil {
-			return mx, err
-		}
-		mxList.Items = append(mxList.Items, page.Items...)
-		if page.Continue == "" {
-			break
-		}
-		opts.Continue = page.Continue
-	}
-	m.cache.Add(key, mxList, mxCacheExpiry)
-
-	return mxList, nil
+	return m.src.FetchNodesMetrics(ctx)
 }
 
 // FetchNodeMetrics return all metrics for nodes.
 func (m *MetricsServer) FetchNodeMetrics(ctx context.Context, n string) (*mv1beta1.NodeMetrics, error) {
-	const msg = "user is not authorized to list node metrics"
-
-	mx := new(mv1beta1.NodeMetrics)
-	if err := m.checkAccess(ClusterScope, NmxGVR, msg); err != nil {
-		return mx, err
-	}
-
 	mmx, err := m.FetchNodesMetricsMap(ctx)
 	if err != nil {
 		return nil, err
@@ -227,47 +172,7 @@ func (m *MetricsServer) FetchPodsMetricsMap(ctx context.Context, ns string) (Pod
 
 // FetchPodsMetrics return all metrics for pods in a given namespace.
 func (m *MetricsServer) FetchPodsMetrics(ctx context.Context, ns string) (*mv1beta1.PodMetricsList, error) {
-	mx := new(mv1beta1.PodMetricsList)
-	const msg = "user is not authorized to list pods metrics"
-
-	if ns == NamespaceAll {
-		ns = BlankNamespace
-	}
-	if err := m.checkAccess(ns, PmxGVR, msg); err != nil {
-		return mx, err
-	}
-
-	key := FQN(ns, "pods")
-	if entry, ok := m.cache.Get(key); ok {
-		mxList, ok := entry.(*mv1beta1.PodMetricsList)
-		if !ok {
-			return mx, fmt.Errorf("expected PodMetricsList but got %T", entry)
-		}
-		return mxList, nil
-	}
-
-	client, err := m.MXDial()
-	if err != nil {
-		return mx, err
-	}
-	mxList := &mv1beta1.PodMetricsList{
-		Items: make([]mv1beta1.PodMetrics, 0, metricsPageSize),
-	}
-	opts := metav1.ListOptions{Limit: metricsPageSize}
-	for {
-		page, err := client.MetricsV1beta1().PodMetricses(ns).List(ctx, opts)
-		if err != nil {
-			return mx, err
-		}
-		mxList.Items = append(mxList.Items, page.Items...)
-		if page.Continue == "" {
-			break
-		}
-		opts.Continue = page.Continue
-	}
-	m.cache.Add(key, mxList, mxCacheExpiry)
-
-	return mxList, nil
+	return m.src.FetchPodsMetrics(ctx, ns)
 }
 
 // FetchContainersMetrics returns a pod's containers metrics.
@@ -288,15 +193,9 @@ func (m *MetricsServer) FetchContainersMetrics(ctx context.Context, fqn string) 
 
 // FetchPodMetrics return all metrics for pods in a given namespace.
 func (m *MetricsServer) FetchPodMetrics(ctx context.Context, fqn string) (*mv1beta1.PodMetrics, error) {
-	var mx *mv1beta1.PodMetrics
-	const msg = "user is not authorized to list pod metrics"
-
 	ns, _ := Namespaced(fqn)
 	if ns == NamespaceAll {
 		ns = BlankNamespace
-	}
-	if err := m.checkAccess(ns, PmxGVR, msg); err != nil {
-		return mx, err
 	}
 
 	mmx, err := m.FetchPodsMetricsMap(ctx, ns)
