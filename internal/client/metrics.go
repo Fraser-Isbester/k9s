@@ -81,6 +81,7 @@ func (*MetricsServer) ClusterLoad(nos *v1.NodeList, nmx *mv1beta1.NodeMetricsLis
 		tmem += mx.AllocatableMEM
 	}
 	mx.PercCPU, mx.PercMEM = ToPercentage(ccpu, tcpu), ToPercentage(cmem, tmem)
+	mx.UsedCPU, mx.AllocCPU, mx.UsedMEM, mx.AllocMEM = ccpu, tcpu, cmem, tmem
 
 	return nil
 }

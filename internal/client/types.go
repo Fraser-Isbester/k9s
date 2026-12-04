@@ -159,6 +159,9 @@ type NodeMetrics struct {
 // ClusterMetrics summarizes total node metrics as percentages.
 type ClusterMetrics struct {
 	PercCPU, PercMEM, PercEphemeral int
+	// Usage and allocatable totals behind the percentages: CPU in millicores,
+	// memory in bytes. Summing them is how several clusters are averaged.
+	UsedCPU, AllocCPU, UsedMEM, AllocMEM int64
 }
 
 // NodesMetrics tracks usage metrics per nodes.

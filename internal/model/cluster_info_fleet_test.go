@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,4 +145,36 @@ func TestClusterMetaDeltasFleet(t *testing.T) {
 	assert.True(t, (&ClusterMeta{}).Deltas(&ClusterMeta{Fleet: a}), "entering fleet mode")
 	assert.True(t, (&ClusterMeta{Fleet: a}).Deltas(&ClusterMeta{}), "leaving fleet mode")
 	assert.False(t, (&ClusterMeta{}).Deltas(&ClusterMeta{}))
+}
+
+func TestFleetMetaLoadIsSumOverSum(t *testing.T) {
+	c := newFleetInfo(5 * time.Second)
+	ver := func(context.Context) (string, error) { return "v1.30.1", nil }
+	load := func(usedCPU, allocCPU, usedMEM, allocMEM int64) func(context.Context) (client.ClusterMetrics, error) {
+		return func(context.Context) (client.ClusterMetrics, error) {
+			return client.ClusterMetrics{UsedCPU: usedCPU, AllocCPU: allocCPU, UsedMEM: usedMEM, AllocMEM: allocMEM}, nil
+		}
+	}
+	down := func(context.Context) (client.ClusterMetrics, error) {
+		return client.ClusterMetrics{}, errors.New("no metrics")
+	}
+	view := &FleetView{Members: []FleetRef{
+		// 90% of a small cluster and 10% of a big one: 18%, not the 50% mean.
+		{Name: "small", Health: fleet.Ready, Version: ver, Load: load(900, 1000, 90, 100)},
+		{Name: "big", Health: fleet.Ready, Version: ver, Load: load(900, 9000, 90, 900)},
+		{Name: "nometrics", Health: fleet.Ready, Version: ver},
+		{Name: "failing", Health: fleet.Ready, Version: ver, Load: down},
+		{Name: "away", Health: fleet.Failed, Version: ver, Load: load(1000, 1000, 100, 100)},
+	}}
+
+	meta := c.fleetMeta(view)
+	assert.Equal(t, 2, meta.Measured)
+	assert.Equal(t, 18, meta.Cpu)
+	assert.Equal(t, 18, meta.Mem)
+
+	// A member that stops answering no longer counts.
+	view.Members[1].Load = down
+	meta = c.fleetMeta(view)
+	assert.Equal(t, 1, meta.Measured)
+	assert.Equal(t, 90, meta.Cpu)
 }

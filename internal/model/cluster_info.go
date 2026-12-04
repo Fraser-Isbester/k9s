@@ -82,6 +82,10 @@ type FleetMeta struct {
 	// Name is the fleet name, blank for an ad-hoc fleet.
 	Name    string
 	Members []FleetMember
+	// Cpu and Mem are the usage of the measured members over their capacity.
+	Cpu, Mem int
+	// Measured counts the members that reported their usage.
+	Measured int
 }
 
 // Ready returns the number of members that are ready.
@@ -120,6 +124,9 @@ type FleetRef struct {
 	// Version fetches the server version. It is nil if the cluster has no
 	// connection.
 	Version func(context.Context) (string, error)
+	// Load fetches the cluster's usage. It is nil if the cluster has no
+	// connection.
+	Load func(context.Context) (client.ClusterMetrics, error)
 }
 
 // FleetView lists the clusters of the fleet, the primary first.
@@ -176,6 +183,7 @@ type ClusterInfo struct {
 
 	fleetFn  FleetSource
 	versions map[string]string
+	loads    map[string]client.ClusterMetrics
 	// fetchTimeout bounds the wait for the members of a fleet.
 	fetchTimeout time.Duration
 }
@@ -244,6 +252,15 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 	if c.versions == nil {
 		c.versions = make(map[string]string)
 	}
+	if c.loads == nil {
+		c.loads = make(map[string]client.ClusterMetrics)
+	}
+	for _, m := range v.Members {
+		if m.Load == nil || m.Health != fleet.Ready {
+			// What can't be measured now doesn't count in the fleet's load.
+			delete(c.loads, m.Name)
+		}
+	}
 	timeout := cmp.Or(c.fetchTimeout, fleetFetchTimeout)
 	c.mx.Unlock()
 
@@ -264,6 +281,16 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 				defer func() { <-sem }()
 			case <-ctx.Done():
 				return
+			}
+			if m.Load != nil && m.Health == fleet.Ready {
+				mx, err := m.Load(ctx)
+				c.mx.Lock()
+				if err != nil {
+					delete(c.loads, m.Name)
+				} else {
+					c.loads[m.Name] = mx
+				}
+				c.mx.Unlock()
 			}
 			ver, err := m.Version(ctx)
 			if err != nil || ver == "" {
@@ -295,6 +322,16 @@ wait:
 			Health:  m.Health,
 		})
 	}
+
+	// The load of a fleet is its total usage over its total capacity, not the
+	// mean of its clusters' percentages: big clusters weigh more.
+	var mx client.ClusterMetrics
+	for _, l := range c.loads {
+		mx.UsedCPU, mx.AllocCPU = mx.UsedCPU+l.UsedCPU, mx.AllocCPU+l.AllocCPU
+		mx.UsedMEM, mx.AllocMEM = mx.UsedMEM+l.UsedMEM, mx.AllocMEM+l.AllocMEM
+	}
+	meta.Measured = len(c.loads)
+	meta.Cpu, meta.Mem = client.ToPercentage(mx.UsedCPU, mx.AllocCPU), client.ToPercentage(mx.UsedMEM, mx.AllocMEM)
 
 	return meta
 }
@@ -336,6 +373,11 @@ func (c *ClusterInfo) Refresh() {
 	if fleetFn != nil {
 		if v := fleetFn(); v != nil && len(v.Members) > 1 {
 			data.Fleet = c.fleetMeta(v)
+			if data.Fleet.Measured > 0 {
+				data.Cpu, data.Mem = data.Fleet.Cpu, data.Fleet.Mem
+			} else {
+				data.Cpu, data.Mem = 0, 0
+			}
 		}
 	}
 	data.K9sVer = c.version
