@@ -104,10 +104,21 @@ type clusterCache struct {
 	fetchedAt time.Time
 }
 
+// clusterRender holds the rows a cluster's objects were last rendered to.
+type clusterRender struct {
+	// busy is held while a listing uses the cache. A listing that outlives its
+	// deadline is left to finish on its own: the next one, if it can't have the
+	// cache, renders everything instead.
+	busy  sync.Mutex
+	rc    *model1.RenderCache
+	epoch string
+}
+
 // fanState tracks the state of a table merged across a fleet.
 type fanState struct {
 	mx       sync.Mutex
 	cache    map[fleet.ClusterName]clusterCache
+	renders  map[fleet.ClusterName]*clusterRender
 	statuses []ClusterStatus
 }
 
@@ -175,7 +186,7 @@ func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 func (t *Table) resetFanout() {
 	t.fan.mx.Lock()
 	changed := t.fan.statuses != nil
-	t.fan.cache, t.fan.statuses = nil, nil
+	t.fan.cache, t.fan.renders, t.fan.statuses = nil, nil, nil
 	t.fan.mx.Unlock()
 
 	if changed {
@@ -221,13 +232,14 @@ func (t *Table) reconcileFleet(ctx context.Context, ss []*fleet.Session) error {
 	listVS, pos := render.WithoutClusterCol(vs)
 	ns := t.data.GetNamespace()
 
+	renders := t.clusterRenders(ss)
 	results := make([]fetched, len(ss))
 	var wg sync.WaitGroup
 	for i, s := range ss {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = t.fetchCluster(ctx, s, vs != nil, listVS, ns, timeout)
+			results[i] = t.fetchCluster(ctx, s, renders[i], vs != nil, listVS, ns, timeout)
 		}()
 	}
 	wg.Wait()
@@ -251,6 +263,34 @@ func (t *Table) reconcileFleet(ctx context.Context, ss []*fleet.Session) error {
 	return nil
 }
 
+// clusterRenders returns the render cache of each session, in order.
+func (t *Table) clusterRenders(ss []*fleet.Session) []*clusterRender {
+	t.fan.mx.Lock()
+	defer t.fan.mx.Unlock()
+
+	if t.fan.renders == nil {
+		t.fan.renders = make(map[fleet.ClusterName]*clusterRender, len(ss))
+	}
+	live := make(map[fleet.ClusterName]struct{}, len(ss))
+	rr := make([]*clusterRender, len(ss))
+	for i, s := range ss {
+		live[s.Name()] = struct{}{}
+		cr, ok := t.fan.renders[s.Name()]
+		if !ok {
+			cr = &clusterRender{rc: model1.NewRenderCache()}
+			t.fan.renders[s.Name()] = cr
+		}
+		rr[i] = cr
+	}
+	for n := range t.fan.renders {
+		if _, ok := live[n]; !ok {
+			delete(t.fan.renders, n)
+		}
+	}
+
+	return rr
+}
+
 func noClusterData(gvr *client.GVR, statuses []ClusterStatus) error {
 	var errs []error
 	for i := range statuses {
@@ -270,7 +310,9 @@ func noClusterData(gvr *client.GVR, statuses []ClusterStatus) error {
 // It owns a DAO and renderer of its own, and renders into a scratch table, so
 // clusters never share state. A listing that outlives the deadline is left to
 // finish on its own and its result discarded.
-func (t *Table) fetchCluster(ctx context.Context, s *fleet.Session, includeObj bool, vs *config.ViewSetting, ns string, timeout time.Duration) fetched {
+func (t *Table) fetchCluster(
+	ctx context.Context, s *fleet.Session, cr *clusterRender, includeObj bool, vs *config.ViewSetting, ns string, timeout time.Duration,
+) fetched {
 	factory := s.Factory()
 	if s.Health() != fleet.Ready || factory == nil {
 		err := s.Err()
@@ -287,7 +329,7 @@ func (t *Table) fetchCluster(ctx context.Context, s *fleet.Session, includeObj b
 	defer cancel()
 	done := make(chan fetched, 1)
 	go func() {
-		done <- t.listCluster(cctx, s, factory, includeObj, vs, ns)
+		done <- t.listCluster(cctx, s, factory, cr, includeObj, vs, ns)
 	}()
 	select {
 	case r := <-done:
@@ -297,7 +339,7 @@ func (t *Table) fetchCluster(ctx context.Context, s *fleet.Session, includeObj b
 	}
 }
 
-func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.Factory, includeObj bool, vs *config.ViewSetting, ns string) fetched {
+func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.Factory, cr *clusterRender, includeObj bool, vs *config.ViewSetting, ns string) fetched {
 	ctx = context.WithValue(ctx, internal.KeyFactory, factory)
 	if conn := s.Conn(); conn != nil {
 		// Metrics availability is a property of the cluster, not of the primary.
@@ -319,18 +361,24 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	if err != nil {
 		return fetched{err: err, denied: isDenied(err)}
 	}
-	scratch := model1.NewTableData(t.gvr)
-	scratch.Reset(ns)
-	if err := scratch.Render(ctx, meta.Renderer, oo); err != nil {
+	var rc *model1.RenderCache
+	if cr.busy.TryLock() {
+		defer cr.busy.Unlock()
+		if e := renderEpoch(ctx, ns, vs, ""); e != cr.epoch {
+			cr.rc.Invalidate()
+			cr.epoch = e
+		}
+		rc = cr.rc
+	}
+	rows, hdr, err := model1.RenderRows(ns, meta.Renderer, oo, rc, time.Now(), t.refreshRate)
+	if err != nil {
 		return fetched{err: err}
 	}
-	rows := make(model1.Rows, 0, scratch.RowCount())
-	scratch.RowsRange(func(_ int, re model1.RowEvent) bool {
-		rows = append(rows, re.Row)
-		return true
-	})
+	if len(hdr) == 0 {
+		return fetched{err: fmt.Errorf("no data found for resource %s", t.gvr)}
+	}
 
-	return fetched{header: scratch.GetHeader().Clone(), rows: rows}
+	return fetched{header: hdr, rows: rows}
 }
 
 func isDenied(err error) bool {

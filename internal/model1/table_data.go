@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
@@ -51,6 +53,10 @@ type TableData struct {
 	namespace string
 	gvr       *client.GVR
 	mx        sync.RWMutex
+	// changedAt tracks when the rows that are still highlighted changed, see
+	// UpdateAt. seen is scratch space UpdateAt reuses.
+	changedAt map[string]time.Time
+	seen      []bool
 }
 
 // NewTableData returns a new table.
@@ -93,6 +99,9 @@ func (t *TableData) SetRow(idx int, re *RowEvent) {
 }
 
 func (t *TableData) FindRow(id string) (RowEvent, bool) {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
 	return t.rowEvents.Get(id)
 }
 
@@ -251,33 +260,50 @@ func (t *TableData) Reset(ns string) {
 	t.Clear()
 }
 
-func (t *TableData) Render(_ context.Context, r Renderer, oo []runtime.Object) error {
-	var rows Rows
-	if len(oo) > 0 {
-		if r.IsGeneric() {
-			table, ok := oo[0].(*metav1.Table)
-			if !ok {
-				return fmt.Errorf("expecting a meta table but got %T", oo[0])
-			}
-			rows = make(Rows, len(table.Rows))
-			if err := GenericHydrate(t.namespace, table, rows, r); err != nil {
-				return err
-			}
-		} else {
-			rows = make(Rows, len(oo))
-			if err := Hydrate(t.namespace, oo, rows, r); err != nil {
-				return err
-			}
-		}
+func (t *TableData) Render(ctx context.Context, r Renderer, oo []runtime.Object) error {
+	return t.RenderCached(ctx, r, oo, nil, time.Time{}, 0)
+}
+
+// RenderCached is Render, but reuses the rows c holds for objects that did not
+// change, see HydrateCached.
+func (t *TableData) RenderCached(_ context.Context, r Renderer, oo []runtime.Object, c *RenderCache, now time.Time, floor time.Duration) error {
+	rows, hdr, err := RenderRows(t.namespace, r, oo, c, now, floor)
+	if err != nil {
+		return err
 	}
 
-	t.Update(rows)
-	t.SetHeader(t.namespace, r.Header(t.namespace))
+	t.UpdateAt(rows, now, 0)
+	t.SetHeader(t.namespace, hdr)
 	if t.HeaderCount() == 0 {
 		return fmt.Errorf("no data found for resource %s", t.gvr)
 	}
 
 	return nil
+}
+
+// RenderRows renders objects to rows and returns them along with the header,
+// reusing the rows c holds for objects that did not change, see HydrateCached.
+func RenderRows(ns string, r Renderer, oo []runtime.Object, c *RenderCache, now time.Time, floor time.Duration) (Rows, Header, error) {
+	var rows Rows
+	if len(oo) > 0 {
+		if r.IsGeneric() {
+			table, ok := oo[0].(*metav1.Table)
+			if !ok {
+				return nil, nil, fmt.Errorf("expecting a meta table but got %T", oo[0])
+			}
+			rows = make(Rows, len(table.Rows))
+			if err := GenericHydrate(ns, table, rows, r); err != nil {
+				return nil, nil, err
+			}
+		} else {
+			rows = make(Rows, len(oo))
+			if _, err := HydrateCached(ns, oo, rows, r, c, now, floor); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
+	return rows, r.Header(ns), nil
 }
 
 // Empty checks if there are no entries.
@@ -392,9 +418,24 @@ func (t *TableData) Clear() {
 
 	t.header = t.header.Clear()
 	t.rowEvents.Clear()
+	clear(t.changedAt)
 }
 
-// Clone returns a copy of the table.
+// Fork returns a copy of the table that can be decorated, filtered and sorted
+// at will. It shares the rows with the table, see SetField, so it is cheap.
+func (t *TableData) Fork() *TableData {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return &TableData{
+		header:    t.header.Clone(),
+		rowEvents: t.rowEvents.Fork(),
+		namespace: t.namespace,
+		gvr:       t.gvr,
+	}
+}
+
+// Clone returns a deep copy of the table.
 func (t *TableData) Clone() *TableData {
 	t.mx.RLock()
 	defer t.mx.RUnlock()
@@ -432,40 +473,112 @@ func (t *TableData) SetHeader(ns string, h Header) {
 
 // Update computes row deltas and update the table data.
 func (t *TableData) Update(rows Rows) {
-	empty := t.Empty()
-	kk := sets.New[string]()
-	var blankDelta DeltaRow
-	t.mx.Lock()
-	for _, row := range rows {
-		kk.Insert(row.ID)
-		if empty {
-			re := NewRowEvent(EventAdd, row)
-			t.rowEvents.Add(&re)
-			continue
-		}
-		if index, ok := t.rowEvents.FindIndex(row.ID); ok {
-			ev, ok := t.rowEvents.At(index)
-			if !ok {
-				continue
-			}
-			delta := NewDeltaRow(ev.Row, row, t.header)
-			if delta.IsBlank() {
-				ev.Kind, ev.Deltas, ev.Row = EventUnchanged, blankDelta, row
-				t.rowEvents.Set(index, &ev)
-			} else {
-				re := NewRowEventWithDeltas(row, delta)
-				t.rowEvents.Set(index, &re)
-			}
-			continue
-		}
-		re := NewRowEvent(EventAdd, row)
-		t.rowEvents.Add(&re)
-	}
-	t.mx.Unlock()
+	t.UpdateAt(rows, time.Time{}, 0)
+}
 
-	if !empty {
-		t.Delete(kk)
+// UpdateAt computes row deltas and updates the table data. It tells which rows
+// were added or changed, and which were removed. A row whose fields did not
+// change costs nothing.
+//
+// A changed row stays highlighted, see RowEvent.Kind, until the next update.
+// With a hold, it stays so until that long after it changed instead, no
+// matter how often the table is updated meanwhile.
+func (t *TableData) UpdateAt(rows Rows, now time.Time, hold time.Duration) (changed, deleted []string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	if t.rowEvents.Empty() {
+		changed = make([]string, 0, len(rows))
+		for i := range rows {
+			re := NewRowEvent(EventAdd, rows[i])
+			t.rowEvents.Add(&re)
+			changed = append(changed, rows[i].ID)
+			t.stamp(rows[i].ID, now, hold)
+		}
+		return changed, nil
 	}
+
+	known := t.rowEvents.Len()
+	t.seen = slices.Grow(t.seen[:0], known)[:known]
+	clear(t.seen)
+	for i := range rows {
+		row := &rows[i]
+		index, ok := t.rowEvents.FindIndex(row.ID)
+		if !ok {
+			re := NewRowEvent(EventAdd, *row)
+			t.rowEvents.Add(&re)
+			changed = append(changed, row.ID)
+			t.stamp(row.ID, now, hold)
+			continue
+		}
+		if index < known {
+			t.seen[index] = true
+		}
+		ev := &t.rowEvents.events[index]
+		same := ev.Row.Fields.Equal(row.Fields)
+		if same && ev.Kind == EventUnchanged && ev.Row.Age.Equal(row.Age) && ev.Row.Cluster == row.Cluster {
+			continue
+		}
+		var delta DeltaRow
+		if !same {
+			delta = NewDeltaRow(ev.Row, *row, t.header)
+		}
+		if !delta.IsBlank() {
+			re := NewRowEventWithDeltas(*row, delta)
+			t.rowEvents.Set(index, &re)
+			changed = append(changed, row.ID)
+			t.stamp(row.ID, now, hold)
+			continue
+		}
+		if ev.Kind != EventUnchanged && hold > 0 && now.Sub(t.changedAt[row.ID]) < hold {
+			if !same {
+				ev.Row = *row
+				changed = append(changed, row.ID)
+			}
+			continue
+		}
+		ev.Kind, ev.Deltas, ev.Row = EventUnchanged, nil, *row
+		delete(t.changedAt, row.ID)
+		changed = append(changed, row.ID)
+	}
+
+	for i, ok := range t.seen {
+		if !ok {
+			deleted = append(deleted, t.rowEvents.events[i].Row.ID)
+		}
+	}
+	for _, id := range deleted {
+		delete(t.changedAt, id)
+	}
+	t.rowEvents.DeleteBatch(deleted)
+
+	return changed, deleted
+}
+
+// stamp remembers when a row changed, if rows are held highlighted.
+func (t *TableData) stamp(id string, now time.Time, hold time.Duration) {
+	if hold <= 0 {
+		return
+	}
+	if t.changedAt == nil {
+		t.changedAt = make(map[string]time.Time)
+	}
+	t.changedAt[id] = now
+}
+
+// SetField sets a field of the i-th row. Rows are shared with the tables they
+// come from and are never modified in place: the fields are copied first.
+func (t *TableData) SetField(i, col int, v string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	re, ok := t.rowEvents.At(i)
+	if !ok || col < 0 || col >= len(re.Row.Fields) || re.Row.Fields[col] == v {
+		return
+	}
+	re.Row.Fields = re.Row.Fields.Clone()
+	re.Row.Fields[col] = v
+	t.rowEvents.Set(i, &re)
 }
 
 // Delete removes items in cache that are no longer valid.

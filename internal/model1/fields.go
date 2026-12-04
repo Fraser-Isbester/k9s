@@ -3,7 +3,10 @@
 
 package model1
 
-import "reflect"
+import (
+	"reflect"
+	"slices"
+)
 
 // Fields represents a collection of row fields.
 type Fields []string
@@ -33,6 +36,18 @@ func (f Fields) Diff(ff Fields, ageCol int) bool {
 }
 
 // Clone returns a copy of the fields.
+// Equal returns true if both hold the same values.
+func (f Fields) Equal(ff Fields) bool {
+	if len(f) != len(ff) {
+		return false
+	}
+	if len(f) == 0 || &f[0] == &ff[0] {
+		return true
+	}
+
+	return slices.Equal(f, ff)
+}
+
 func (f Fields) Clone() Fields {
 	cp := make(Fields, len(f))
 	copy(cp, f)

@@ -75,11 +75,11 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(segs) == 1 && segs[0] == "version":
 		reply(w, http.StatusOK, version.Info{Major: "1", Minor: "30", GitVersion: "v1.30.0", Platform: "linux/amd64"})
-	case len(segs) == 1 && segs[0] == "api":
+	case len(segs) == 1 && segs[0] == keyAPI:
 		reply(w, http.StatusOK, metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}, Versions: []string{verV1}})
 	case len(segs) == 1 && segs[0] == "apis":
 		c.serveGroups(w)
-	case segs[0] == "api" && len(segs) >= 2:
+	case segs[0] == keyAPI && len(segs) >= 2:
 		c.serveResource(w, r, schema.GroupVersion{Version: segs[1]}, segs[2:])
 	case segs[0] == "apis" && len(segs) >= 3:
 		c.serveResource(w, r, schema.GroupVersion{Group: segs[1], Version: segs[2]}, segs[3:])
@@ -231,7 +231,7 @@ func (c *Cluster) review(w http.ResponseWriter, r *http.Request) {
 		keyKind:       "SelfSubjectAccessReview",
 		keyAPIVersion: "authorization.k8s.io/v1",
 		"spec":        map[string]any{"resourceAttributes": map[string]any{"verb": verb, "resource": res}},
-		"status":      map[string]any{"allowed": allowed},
+		keyStatus:     map[string]any{"allowed": allowed},
 	})
 }
 

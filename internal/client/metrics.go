@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -44,6 +45,23 @@ type MetricsServer struct {
 	src    MetricsBackend
 	spec   *MetricsSpec
 	status *statusTracker
+
+	// mapMx guards the metrics maps built from the cached lists.
+	mapMx    sync.Mutex
+	podMaps  map[string]podsMapEntry
+	nodesMap nodesMapEntry
+}
+
+// podsMapEntry is the map built from a cached pods metrics list. It is good for
+// as long as the list it was built from is the cached one.
+type podsMapEntry struct {
+	list *mv1beta1.PodMetricsList
+	m    PodsMetricsMap
+}
+
+type nodesMapEntry struct {
+	list *mv1beta1.NodeMetricsList
+	m    NodesMetricsMap
 }
 
 // NewMetricsServer return a metric server instance.
@@ -119,18 +137,25 @@ func (*MetricsServer) NodesMetrics(nodes *v1.NodeList, metrics *mv1beta1.NodeMet
 	}
 }
 
-// FetchNodesMetricsMap fetch node metrics as a map.
+// FetchNodesMetricsMap fetch node metrics as a map. The map is shared until
+// the metrics are fetched again: callers must not modify it.
 func (m *MetricsServer) FetchNodesMetricsMap(ctx context.Context) (NodesMetricsMap, error) {
 	mm, err := m.FetchNodesMetrics(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	m.mapMx.Lock()
+	defer m.mapMx.Unlock()
+	if m.nodesMap.list == mm {
+		return m.nodesMap.m, nil
+	}
 	hh := make(NodesMetricsMap, len(mm.Items))
 	for i := range mm.Items {
 		mx := mm.Items[i]
 		hh[mx.Name] = &mx
 	}
+	m.nodesMap = nodesMapEntry{list: mm, m: hh}
 
 	return hh, nil
 }
@@ -154,18 +179,28 @@ func (m *MetricsServer) FetchNodeMetrics(ctx context.Context, n string) (*mv1bet
 	return mx, nil
 }
 
-// FetchPodsMetricsMap fetch pods metrics as a map.
+// FetchPodsMetricsMap fetch pods metrics as a map. The map is shared until the
+// metrics are fetched again: callers must not modify it.
 func (m *MetricsServer) FetchPodsMetricsMap(ctx context.Context, ns string) (PodsMetricsMap, error) {
 	mm, err := m.FetchPodsMetrics(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
 
+	m.mapMx.Lock()
+	defer m.mapMx.Unlock()
+	if e, ok := m.podMaps[ns]; ok && e.list == mm {
+		return e.m, nil
+	}
 	hh := make(PodsMetricsMap, len(mm.Items))
 	for i := range mm.Items {
 		mx := mm.Items[i]
 		hh[FQN(mx.Namespace, mx.Name)] = &mx
 	}
+	if m.podMaps == nil {
+		m.podMaps = make(map[string]podsMapEntry)
+	}
+	m.podMaps[ns] = podsMapEntry{list: mm, m: hh}
 
 	return hh, nil
 }
