@@ -182,6 +182,12 @@ func (c *Command) xrayCmd(p *cmd.Interpreter, pushCmd bool) error {
 
 // Run execs the command by showing associated display.
 func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) error {
+	return c.runPinned(p, fqn, "", clearStack, pushCmd)
+}
+
+// runPinned execs the command, with a view that lists what lives on a cluster
+// only if the cluster is not blank.
+func (c *Command) runPinned(p *cmd.Interpreter, fqn, cluster string, clearStack, pushCmd bool) error {
 	if c.specialCmd(p, pushCmd) {
 		return nil
 	}
@@ -193,7 +199,9 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 		p.Merge(comd)
 	}
 
-	if _, ok := p.HasContext(); ok {
+	// A pulse of a member of the fleet takes the member as its scope: it does
+	// not make it the selection.
+	if _, ok := p.HasContext(); ok && !c.app.scopesPulse(gvr, p) {
 		if err := c.app.useContextArg(p); err != nil {
 			// Nothing changed: tell about it and leave the current view be.
 			c.app.Flash().Err(err)
@@ -215,6 +223,9 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 	}
 
 	co := c.componentFor(gvr, fqn, v)
+	if cluster != "" {
+		co.SetContextFn(pinned(cluster, co.GetContextFn()))
+	}
 	co.SetFilter("", true)
 	co.SetLabelSelector(labels.Everything(), true)
 	if f, ok := p.FilterArg(); ok {
