@@ -6,6 +6,8 @@ package model1
 import (
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 )
 
@@ -124,7 +126,7 @@ func (r *RowEvents) reindex() {
 }
 
 func (r *RowEvents) At(i int) (RowEvent, bool) {
-	if i < 0 || i > len(r.events) {
+	if i < 0 || i >= len(r.events) {
 		return RowEvent{}, false
 	}
 
@@ -195,6 +197,20 @@ func (r *RowEvents) Clone() *RowEvents {
 	return NewRowEventsWithEvts(re...)
 }
 
+// Fork returns a copy that shares the rows. They must not be modified in place.
+func (r *RowEvents) Fork() *RowEvents {
+	index := maps.Clone(r.index)
+	if index == nil {
+		index = make(reIndex)
+	}
+
+	return &RowEvents{
+		events:     slices.Clone(r.events),
+		index:      index,
+		clusterCol: r.clusterCol,
+	}
+}
+
 // Upsert add or update a row if it exists.
 func (r *RowEvents) Upsert(re *RowEvent) {
 	if idx, ok := r.FindIndex(re.Row.ID); ok {
@@ -206,6 +222,9 @@ func (r *RowEvents) Upsert(re *RowEvent) {
 
 // DeleteBatch removes multiple elements by id with a single reindex.
 func (r *RowEvents) DeleteBatch(fqns []string) {
+	if len(fqns) == 0 {
+		return
+	}
 	victims := make(map[int]struct{}, len(fqns))
 	for _, fqn := range fqns {
 		if idx, ok := r.FindIndex(fqn); ok {

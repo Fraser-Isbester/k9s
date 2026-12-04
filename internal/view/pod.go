@@ -76,7 +76,7 @@ func (p *Pod) portForwardIndicator(data *model1.TableData) {
 
 	// A pod is forwarded by the forwards of its own cluster only.
 	ff := make(map[string]watch.Forwarders)
-	data.RowsRange(func(_ int, re model1.RowEvent) bool {
+	data.RowsRange(func(i int, re model1.RowEvent) bool {
 		cluster, plain := clusterOf(re.Row.ID)
 		if _, ok := ff[cluster]; !ok {
 			ff[cluster] = nil
@@ -85,7 +85,7 @@ func (p *Pod) portForwardIndicator(data *model1.TableData) {
 			}
 		}
 		if ff[cluster].IsPodForwarded(plain) {
-			re.Row.Fields[idx] = pfIndicator
+			data.SetField(i, idx, pfIndicator)
 		}
 		return true
 	})

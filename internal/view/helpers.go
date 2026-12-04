@@ -253,7 +253,7 @@ func decorateCpuMemHeaderRows(app *App, data *model1.TableData) {
 		if check == "" {
 			continue
 		}
-		data.RowsRange(func(_ int, re model1.RowEvent) bool {
+		data.RowsRange(func(i int, re model1.RowEvent) bool {
 			if re.Row.Fields[colIndex] == render.NAValue {
 				return true
 			}
@@ -270,7 +270,7 @@ func decorateCpuMemHeaderRows(app *App, data *model1.TableData) {
 			}
 			color := app.Config.K9s.Thresholds.SeverityColor(check, n)
 			if color != "" {
-				re.Row.Fields[colIndex] = "[" + color + "::b]" + re.Row.Fields[colIndex]
+				data.SetField(i, colIndex, "["+color+"::b]"+re.Row.Fields[colIndex])
 			}
 
 			return true
