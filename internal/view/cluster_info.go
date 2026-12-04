@@ -101,12 +101,8 @@ func (c *ClusterInfo) ClusterInfoUpdated(data *model.ClusterMeta) {
 	c.ClusterInfoChanged(data, data)
 }
 
-func (*ClusterInfo) warnCell(s string, w bool) string {
-	if w {
-		return fmt.Sprintf("[orangered::b]%s", s)
-	}
-
-	return s
+func (*ClusterInfo) warnCell(s string) string {
+	return fmt.Sprintf("[orangered::b]%s", s)
 }
 
 // ClusterInfoChanged notifies the cluster meta was changed.
@@ -142,8 +138,8 @@ func (c *ClusterInfo) render(prev, curr *model.ClusterMeta) {
 		_ = c.setCell(row, ui.AsPercDelta(prev.Mem, curr.Mem))
 		c.setDefCon(curr.Cpu, curr.Mem)
 	} else {
-		row = c.setCell(row, c.warnCell(render.NAValue, true))
-		_ = c.setCell(row, c.warnCell(render.NAValue, true))
+		row = c.setCell(row, c.warnCell(render.NAValue))
+		_ = c.setCell(row, c.warnCell(render.NAValue))
 	}
 	c.updateStyle()
 }

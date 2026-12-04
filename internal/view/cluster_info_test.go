@@ -14,6 +14,7 @@ import (
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -106,13 +107,11 @@ func TestClusterInfoFleetThreeMembersOneFailed(t *testing.T) {
 	ci.render(prev, curr)
 
 	assert.Equal(t, []string{
-		"Fleet:|prod [RW]",
-		"Clusters:|[orangered::b]2/3 ready",
-		"|● alpha  v1.30.1  ready",
-		"|● bee  v1.29.4  ready",
-		"|● [orangered::b]gamma  n/a  failed",
-		"CPU (primary):|[orangered::b]n/a",
-		"MEM (primary):|[orangered::b]n/a",
+		"Fleet:|prod [RW] [orangered::b](2/3 ready)[-::-]",
+		"Primary:|alpha",
+		"K9s Rev:|v0.50.0 ⚡️[cadetblue::b]v0.51.0",
+		"CPU:|[orangered::b]n/a",
+		"MEM:|[orangered::b]n/a",
 	}, texts(ci))
 }
 
@@ -124,70 +123,52 @@ func TestClusterInfoFleetAdHocAllReady(t *testing.T) {
 	)
 
 	ci.render(prev, curr)
-
-	got := texts(ci)
-	assert.Equal(t, "Fleet:|ad-hoc [RW]", got[0])
-	assert.Equal(t, "Clusters:|[orangered::b]1/2 ready", got[1])
-	assert.Equal(t, "|● [mediumvioletred::b]beta  v2  degraded", got[3])
+	assert.Equal(t, "Fleet:|ad-hoc [RW] [mediumvioletred::b](1/2 ready)[-::-]", texts(ci)[0])
 
 	prev, curr = fleetMeta(
 		model.FleetMember{Name: "alpha", Version: "v1", Health: fleet.Ready},
 		model.FleetMember{Name: "beta", Version: "v2", Health: fleet.Ready},
 	)
 	ci.render(prev, curr)
-	assert.Equal(t, "Clusters:|2/2 ready", texts(ci)[1])
+	assert.Equal(t, "Fleet:|ad-hoc [RW] (2/2 ready)", texts(ci)[0])
 }
 
-func TestClusterInfoFleetTruncates(t *testing.T) {
+func TestClusterInfoFleetHeightIsFixed(t *testing.T) {
 	ci := newInfoView(t)
-	var members []model.FleetMember
-	for _, n := range []string{"a", "b", "c", "d", "e"} {
-		members = append(members, model.FleetMember{Name: n, Version: "v1", Health: fleet.Ready})
+	members := make([]model.FleetMember, 0, 50)
+	for i := range 50 {
+		members = append(members, model.FleetMember{Name: fmt.Sprintf("c%d", i), Version: "v1", Health: fleet.Ready})
 	}
 	prev, curr := fleetMeta(members...)
 
 	ci.render(prev, curr)
 
 	got := texts(ci)
-	require.Len(t, got, 7, "the header keeps its height")
-	assert.Equal(t, "|● a  v1  ready", got[2])
-	assert.Equal(t, "|● b  v1  ready", got[3])
-	assert.Equal(t, "|+3 more", got[4])
-	assert.Equal(t, "CPU (primary)|[orangered::b]n/a", strings.Replace(got[5], ":", "", 1))
-
-	// Three fit, as they are.
-	prev, curr = fleetMeta(members[:3]...)
-	ci.render(prev, curr)
-	got = texts(ci)
-	assert.Equal(t, "|● c  v1  ready", got[4])
-	assert.NotContains(t, strings.Join(got, "\n"), "more")
+	require.Len(t, got, 5, "the header does not grow with the fleet")
+	assert.Equal(t, "Fleet:|ad-hoc [RW] (50/50 ready)", got[0])
+	assert.NotContains(t, strings.Join(got, "\n"), "c49")
 }
 
-func TestClusterInfoFleetColors(t *testing.T) {
+func TestClusterInfoFleetLoad(t *testing.T) {
 	ci := newInfoView(t)
-	sect := ci.styles.K9s.Info.SectionColor.String()
 	prev, curr := fleetMeta(
-		model.FleetMember{Name: "alpha", Color: "red", Version: "v1", Health: fleet.Ready},
-		model.FleetMember{Name: "beta", Color: "#00ff00", Version: "v1", Health: fleet.Ready},
-		model.FleetMember{Name: "gamma", Color: "red]evil", Version: "v1", Health: fleet.Ready},
-		model.FleetMember{Name: "delta", Version: "v1", Health: fleet.Ready},
+		model.FleetMember{Name: "alpha", Health: fleet.Ready},
+		model.FleetMember{Name: "beta", Health: fleet.Ready},
+		model.FleetMember{Name: "gamma", Health: fleet.Ready},
 	)
+	prev.Cpu, prev.Mem = 18, 40
+	curr.Cpu, curr.Mem = 18, 40
+	curr.Fleet.Cpu, curr.Fleet.Mem, curr.Fleet.Measured = 18, 40, 3
 
 	ci.render(prev, curr)
-
 	got := texts(ci)
-	assert.Equal(t, "|[red::]●["+sect+"::] alpha  v1  ready", got[2])
-	assert.Equal(t, "|[#00ff00::]●["+sect+"::] beta  v1  ready", got[3])
-	assert.Equal(t, "|+2 more", got[4], "a color that is not one is ignored, whatever fits")
+	assert.Equal(t, "CPU:|"+ui.AsPercDelta(18, 18), got[3])
+	assert.Equal(t, "MEM:|"+ui.AsPercDelta(40, 40), got[4])
 
-	_, curr = fleetMeta(
-		model.FleetMember{Name: "gamma", Color: "red]evil", Version: "v1", Health: fleet.Ready},
-		model.FleetMember{Name: "delta", Version: "v1", Health: fleet.Ready},
-	)
+	// Fewer clusters measured than there are: the figure says so.
+	curr.Fleet.Measured = 2
 	ci.render(prev, curr)
-	got = texts(ci)
-	assert.Equal(t, "|● gamma  v1  ready", got[2])
-	assert.Equal(t, "|● delta  v1  ready", got[3])
+	assert.Equal(t, "CPU:|"+ui.AsPercDelta(18, 18)+" (2/3)", texts(ci)[3])
 }
 
 func TestClusterInfoLeavesFleetMode(t *testing.T) {
