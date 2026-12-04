@@ -1,0 +1,4 @@
+{"status":"success","data":{"resultType":"vector","result":[
+{"metric":{"__name__":"DCGM_FI_DEV_GPU_UTIL","DCGM_FI_DRIVER_VERSION":"550.54.15","Hostname":"gpu-node-1","UUID":"GPU-aaaa","device":"nvidia0","gpu":"0","modelName":"NVIDIA A100-SXM4-40GB","pci_bus_id":"00000000:07:00.0","namespace":"gpu-operator","pod":"nvidia-dcgm-exporter-abcde","container":"nvidia-dcgm-exporter"},"value":[1735689600,"73"]},
+{"metric":{"__name__":"DCGM_FI_DEV_FB_USED","Hostname":"gpu-node-1","UUID":"GPU-aaaa","device":"nvidia0","gpu":"0","modelName":"NVIDIA A100-SXM4-40GB","namespace":"gpu-operator","pod":"nvidia-dcgm-exporter-abcde","container":"nvidia-dcgm-exporter"},"value":[1735689600,"10240"]}
+]}}
