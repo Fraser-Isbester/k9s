@@ -28,15 +28,27 @@ func TestFlash(t *testing.T) {
 	a := ui.NewApp(mock.NewMockConfig(t), "test")
 	f := ui.NewFlash(a)
 	f.SetTestMode(true)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go f.Watch(ctx, a.Flash().Channel())
 
 	for k := range uu {
 		u := uu[k]
 		t.Run(k, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				f.Watch(ctx, a.Flash().Channel())
+			}()
+
 			a.Flash().SetMessage(u.l, u.i)
+			// Wait until the watcher has picked up the message, then stop it so
+			// its widget writes happen-before our read below.
+			for len(a.Flash().Channel()) > 0 {
+				time.Sleep(time.Millisecond)
+			}
 			time.Sleep(delay)
+			cancel()
+			<-done
 			assert.Equal(t, u.e, f.GetText(false))
 		})
 	}
