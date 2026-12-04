@@ -27,6 +27,8 @@ const (
 	keyKind       = "kind"
 	keyMetadata   = "metadata"
 	verV1         = "v1"
+	metaV1        = "meta.k8s.io/v1"
+	keyRV         = "resourceVersion"
 	strTrue       = "true"
 )
 

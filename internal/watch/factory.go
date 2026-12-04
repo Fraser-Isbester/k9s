@@ -35,6 +35,9 @@ type Factory struct {
 	stopChan   chan struct{}
 	forwarders Forwarders
 	mx         sync.RWMutex
+	// metas are the watches of metadata, see SubscribeMeta.
+	mmx   sync.Mutex
+	metas map[string]*metaWatch
 	// gen counts terminations, subs the live subscriptions, see Subscribe.
 	gen  atomic.Uint64
 	subs atomic.Int64
@@ -69,6 +72,7 @@ func (f *Factory) Terminate() {
 
 	f.gen.Add(1)
 	f.gen.Add(1)
+	f.stopMetas()
 	if f.stopChan != nil {
 		close(f.stopChan)
 		f.stopChan = nil
