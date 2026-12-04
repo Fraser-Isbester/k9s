@@ -271,14 +271,23 @@ func TestPulseSumsAPrometheusOnlyMember(t *testing.T) {
 	_, mc, _, err := p.Watch(ctx)
 	require.NoError(t, err)
 
-	select {
-	case s := <-mc:
-		require.NotEmpty(t, s)
-		v := s[0].Value
-		assert.Equal(t, int64(4000), v.CurrentCPU, "prom and metrics-server members, not the one without metrics")
-		assert.Equal(t, int64(8000), v.AllocatableCPU)
-		assert.Equal(t, int64(6*1024), v.CurrentMEM)
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "no series")
+	// A member that has not answered yet is not in the sum: the rounds are
+	// read until all of them are.
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case s := <-mc:
+			require.NotEmpty(t, s)
+			v := s[0].Value
+			if v.CurrentCPU != 4000 {
+				continue
+			}
+			assert.Equal(t, int64(8000), v.AllocatableCPU, "prom and metrics-server members, not the one without metrics")
+			assert.Equal(t, int64(6*1024), v.CurrentMEM)
+
+			return
+		case <-deadline:
+			require.FailNow(t, "no series sums the prom and the metrics-server members")
+		}
 	}
 }
