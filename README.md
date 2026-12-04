@@ -680,6 +680,89 @@ Clipboard behavior can also be controlled via environment variables:
         readOnly: true
   ```
 
+### Metrics sources
+
+By default the CPU and MEM columns, the pulses and the header read the in cluster `metrics-server`. A context can read
+them from Prometheus (or Thanos, Mimir, VictoriaMetrics, Google Managed Prometheus...) instead. With nothing
+configured, k9s behaves exactly as before.
+
+Define sources and bind them to contexts in `$XDG_CONFIG_HOME/k9s/config.yaml`:
+
+```yaml
+k9s:
+  metrics:
+    # Source of the contexts nothing else binds. Blank means metrics-server.
+    default: ""
+    # Look for a Prometheus Service on the contexts that are not bound (see below).
+    discover: false
+    sources:
+      # Reached through the API server's service proxy, with your own kube credentials.
+      prom:
+        type: prometheus
+        service: {namespace: monitoring, name: prometheus-operated, port: 9090, scheme: http}
+      # One Prometheus holding several clusters: say which series are the context's.
+      thanos:
+        service: {namespace: monitoring, name: thanos-query, port: 9090}
+        matchers: 'cluster="${context}"'    # ${context} and ${cluster} are expanded per context
+        rateWindow: 4m                      # at least twice the scrape interval, see below
+        fallback: none                      # metrics-server | none (the default is metrics-server)
+      # A URL no credentials of the kubeconfig are ever sent to.
+      direct:
+        url: https://prometheus.example.com
+        pathPrefix: /prometheus
+        caFile: /etc/ssl/prometheus-ca.pem  # or insecureSkipVerify: true
+    contexts:
+      prod-eu: {source: prom}
+      prod-us: {source: thanos, matchers: 'cluster="us-east-1"'}
+      dev:     {source: metrics-server}     # explicitly the default
+  fleets:
+    prod:
+      contexts: [prod-eu, prod-us]
+      metrics: {source: thanos}             # members of this fleet that are not bound above
+```
+
+A context can bind its own source in `$XDG_DATA_HOME/k9s/clusters/<cluster>/<context>/config.yaml`:
+
+```yaml
+k9s:
+  metrics: {source: thanos, matchers: 'cluster="lab-1"'}
+```
+
+The first binding that applies wins: the context's own file, `metrics.contexts`, the fleet's `metrics` (while the fleet
+is the named one it was started as: adding a member makes it ad-hoc), `metrics.default`, then `discover`.
+
+Per source, the other settings and their defaults are: `profile` (`cadvisor`, or `resource` for the kubelet resource
+endpoint), `timeout: 3s` (one query), `wait: 1s` (the longest a table refresh waits for Prometheus), `ttl: 15s` (answers
+are cached and shared), `staleAfter: 2×ttl`, `rateWindow: 2m`, `fallback: metrics-server`, and `queries`/`labels` to
+adapt the PromQL to your series (`${matchers}`, `${window}`, `${namespace}` and `${selector}` are expanded in the queries).
+The `gpu` section of `k9s.metrics` (also per source) names the series of a GPU exporter, DCGM by default.
+
+- **RBAC:** through a `service`, your user needs `get` on `services/proxy` in the Prometheus namespace, for example
+  ```yaml
+  rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["prometheus-operated:9090", "http:prometheus-operated:9090"]
+    verbs: ["get"]
+  ```
+  Only `GET` is used, never `create`. A `url` source needs no kube permission. Discovery only reads Service objects.
+- **Several clusters in one Prometheus:** without `matchers`, k9s checks the source for a `cluster` label with more than
+  one value and then refuses to show anything (the metrics failed) rather than mix clusters.
+- **Scrape interval:** `rateWindow` must cover at least two scrapes of the kubelet. With a 60s scrape (as on Google
+  Managed Prometheus) use `4m`. A pod with no sample shows `n/a`, never `0`.
+- **Discovery** (`discover: true`, or `source: discover` in a binding) looks for a Prometheus or Thanos Service by label
+  and then in the usual places (`monitoring/prometheus-operated`, `monitoring/prometheus-k8s`, `gmp-public/frontend`...),
+  and probes it. It is off by default; the result is remembered for 10 minutes.
+
+When a source is not fine, k9s tells so instead of showing something wrong:
+
+- Pod, node and container rows with no sample show `n/a` in place of `0`.
+- The header marks the figures: `CPU: 12% ·prom`, `12% ·prom stale` (the last answer is served for up to `staleAfter`),
+  `12% ·ms fallback` (Prometheus failed and metrics-server answers) and `n/a ·prom ✗` (nothing to show).
+- In a fleet, CPU and MEM keep their `(n/m)` suffix, the number of members measured, and a `Metrics` row counts the
+  sources: `prom 3 · ms 1 · failed 1 (prod-us)`. It only appears when a member does not use the default source.
+- A change of state (failed, stale, fallback, back to normal) is flashed once, with the error and the context.
+
 ---
 
 ## <a id="popeye"></a>Popeye Configuration

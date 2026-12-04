@@ -119,6 +119,7 @@ func (a *App) Init(version string, _ int) error {
 	// We'll fall back to context view in defaultCmd
 	if a.Conn() != nil {
 		ns := a.Config.ActiveNamespace()
+		bindMetrics(a.Conn(), a.metricsSpecFor(a.Config.ActiveContextName()))
 		a.factory = watch.NewFactory(a.Conn())
 		a.initFleet()
 		a.initFactory(ns)

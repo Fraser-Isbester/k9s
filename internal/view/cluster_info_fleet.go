@@ -33,14 +33,20 @@ func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
 		k9s = fmt.Sprintf("%s ⚡️[cadetblue::b]%s", curr.K9sVer, curr.K9sLatest)
 	}
 	cpu, mem := c.warnCell(render.NAValue), c.warnCell(render.NAValue)
+	flashed := c.noteFleetMetrics(f)
 	if f.Measured > 0 {
 		cpu, mem = ui.AsPercDelta(prev.Cpu, curr.Cpu), ui.AsPercDelta(prev.Mem, curr.Mem)
+		if f.MetricsStale() {
+			// Some of what the figures are made of is the last good answer.
+			stale := fmt.Sprintf(" [%s::b]stale[-::-]", degradedColor)
+			cpu, mem = cpu+stale, mem+stale
+		}
 		if f.Measured < total {
 			// Not every cluster reports its usage: say how many this is about.
 			part := fmt.Sprintf(" (%d/%d)", f.Measured, total)
 			cpu, mem = cpu+part, mem+part
 		}
-		c.setDefCon(curr.Cpu, curr.Mem)
+		c.setDefCon(curr.Cpu, curr.Mem, flashed)
 	}
 
 	rows := []struct{ section, value string }{
@@ -49,6 +55,9 @@ func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
 		{"K9s Rev", k9s},
 		{"CPU", cpu},
 		{"MEM", mem},
+	}
+	if sum := f.MetricsSummary(); sum != "" {
+		rows = append(rows, struct{ section, value string }{"Metrics", c.metricsRow(f, sum)})
 	}
 	for i, r := range rows {
 		c.SetCell(i, 0, c.sectionCell(r.section))
@@ -63,8 +72,8 @@ func (c *ClusterInfo) readyText(f *model.FleetMeta, ready, total int) string {
 	if ready == total {
 		return text
 	}
-	for _, m := range f.Members {
-		if m.Health == fleet.Failed {
+	for i := range f.Members {
+		if f.Members[i].Health == fleet.Failed {
 			return c.warnCell(text) + "[-::-]"
 		}
 	}

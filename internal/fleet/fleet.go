@@ -49,6 +49,9 @@ type Options struct {
 	// ProxyFor optionally returns the proxy to use for a context. A nil proxy
 	// clears the one inherited from the base config.
 	ProxyFor func(context string) (ProxyFunc, error)
+	// MetricsFor optionally returns how a context's metrics are served. nil
+	// is metrics-server.
+	MetricsFor func(context string) *client.MetricsSpec
 	// OnReady is called each time Dial or Redial connects a session, once the
 	// session is usable. It runs on the dialing goroutine and must not call
 	// back into Dial or Redial.
@@ -230,6 +233,10 @@ func (f *Fleet) dial(ctx context.Context, name string) (client.Connection, error
 		if proxy != nil {
 			cfg.SetProxy(proxy)
 		}
+	}
+
+	if f.opts.MetricsFor != nil {
+		cfg.SetMetricsSpec(f.opts.MetricsFor(name))
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, f.opts.DialTimeout)

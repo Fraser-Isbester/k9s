@@ -62,6 +62,7 @@ func (a *App) saveFleet(name string) error {
 		}
 		sel.Name = name
 		a.Config.SetFleetSelection(sel)
+		a.applyMetricsSpecs()
 		a.refreshHeader()
 		a.refreshViews()
 		a.Flash().Infof("Fleet %s saved: %d contexts", name, len(sel.Contexts))
@@ -76,6 +77,7 @@ func (a *App) saveFleet(name string) error {
 		maps.Equal(old.Colors, restrictKeys(sel.Colors, sel.Contexts)):
 		sel.Name = name
 		a.Config.SetFleetSelection(sel)
+		a.applyMetricsSpecs()
 		a.refreshHeader()
 		a.Flash().Infof("Fleet %s is already saved as it is", name)
 	default:
@@ -99,6 +101,7 @@ func (a *App) removeFleet(name string) error {
 		if sel := a.Config.FleetSelection(); sel.Name == name {
 			sel.Name = ""
 			a.Config.SetFleetSelection(sel)
+			a.applyMetricsSpecs()
 			a.refreshHeader()
 		}
 		a.refreshViews()

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config/data"
 	"github.com/derailed/tcell/v2"
 	"gopkg.in/yaml.v3"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
@@ -26,6 +27,8 @@ type Fleet struct {
 	Aliases map[string]string `json:"aliases,omitempty" yaml:"aliases,omitempty"`
 	// Colors maps a member context to a display color.
 	Colors map[string]string `json:"colors,omitempty" yaml:"colors,omitempty"`
+	// Metrics binds the members of the fleet to a metrics source.
+	Metrics *data.MetricsBinding `json:"metrics,omitempty" yaml:"metrics,omitempty"`
 }
 
 // FleetSelection is what the runtime needs to dial.
@@ -221,6 +224,7 @@ func (c *Config) FleetDef(name string) (Fleet, bool) {
 		Contexts: slices.Clone(f.Contexts),
 		Aliases:  maps.Clone(f.Aliases),
 		Colors:   maps.Clone(f.Colors),
+		Metrics:  cloneBinding(f.Metrics),
 	}, true
 }
 
@@ -240,7 +244,13 @@ func (c *Config) SaveFleet(name string, sel FleetSelection) error {
 		Colors:   restrictTo(sel.Colors, sel.Contexts),
 	}
 
-	return c.writeFleets(func(ff map[string]*Fleet) { ff[name] = f })
+	return c.writeFleets(func(ff map[string]*Fleet) {
+		// Saving a fleet again must not forget what else was said about it.
+		if prev := ff[name]; prev != nil {
+			f.Metrics = prev.Metrics
+		}
+		ff[name] = f
+	})
 }
 
 // DeleteFleet removes a fleet from the config and writes the config file.
@@ -277,6 +287,15 @@ func (c *Config) writeFleets(change func(map[string]*Fleet)) error {
 	}
 
 	return nil
+}
+
+func cloneBinding(b *data.MetricsBinding) *data.MetricsBinding {
+	if b == nil {
+		return nil
+	}
+	c := *b
+
+	return &c
 }
 
 func restrictTo(m map[string]string, keys []string) map[string]string {

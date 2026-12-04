@@ -51,6 +51,9 @@ type ClusterMeta struct {
 	K9sVer, K9sLatest   string
 	K8sVer              string
 	Cpu, Mem, Ephemeral int
+	// Metrics tells which source the usage comes from. Its zero value is the
+	// default source, which has nothing to tell.
+	Metrics MetricsInfo
 	// Fleet describes the fleet in fleet mode. It is nil with a single cluster.
 	Fleet *FleetMeta
 }
@@ -66,10 +69,13 @@ type FleetMember struct {
 	// Version is the server version, blank if unknown.
 	Version string
 	Health  fleet.Health
+	// Metrics tells how the member's usage is served. It is the zero value
+	// when the member is not measured.
+	Metrics MetricsInfo
 }
 
 // Label is the name a member goes by.
-func (m FleetMember) Label() string {
+func (m *FleetMember) Label() string {
 	if m.Alias != "" {
 		return m.Alias
 	}
@@ -91,8 +97,8 @@ type FleetMeta struct {
 // Ready returns the number of members that are ready.
 func (f *FleetMeta) Ready() int {
 	var n int
-	for _, m := range f.Members {
-		if m.Health == fleet.Ready {
+	for i := range f.Members {
+		if f.Members[i].Health == fleet.Ready {
 			n++
 		}
 	}
@@ -127,6 +133,9 @@ type FleetRef struct {
 	// Load fetches the cluster's usage. It is nil if the cluster has no
 	// connection.
 	Load func(context.Context) (client.ClusterMetrics, error)
+	// Metrics tells how the cluster's metrics source fares. It is nil if the
+	// cluster has no connection.
+	Metrics func() client.MetricsStatus
 }
 
 // FleetView lists the clusters of the fleet, the primary first.
@@ -154,7 +163,7 @@ func NewClusterMeta() *ClusterMeta {
 
 // Deltas diffs cluster meta return true if different, false otherwise.
 func (c *ClusterMeta) Deltas(n *ClusterMeta) bool {
-	if c.Cpu != n.Cpu || c.Mem != n.Mem || c.Ephemeral != n.Ephemeral {
+	if c.Cpu != n.Cpu || c.Mem != n.Mem || c.Ephemeral != n.Ephemeral || c.Metrics != n.Metrics {
 		return true
 	}
 
@@ -320,6 +329,7 @@ wait:
 			Color:   m.Color,
 			Version: c.versions[m.Name],
 			Health:  m.Health,
+			Metrics: c.memberMetrics(&m),
 		})
 	}
 
@@ -363,9 +373,11 @@ func (c *ClusterInfo) Refresh() {
 		ctx, cancel := context.WithTimeout(context.Background(), factory.Client().Config().CallTimeout())
 		defer cancel()
 		var mx client.ClusterMetrics
-		if err := cluster.Metrics(ctx, &mx); err == nil {
+		err := cluster.Metrics(ctx, &mx)
+		if err == nil {
 			data.Cpu, data.Mem, data.Ephemeral = mx.PercCPU, mx.PercMEM, mx.PercEphemeral
 		}
+		data.Metrics = newMetricsInfo(client.DialMetrics(factory.Client()).Status(), err != nil)
 	}
 	c.mx.RLock()
 	fleetFn := c.fleetFn

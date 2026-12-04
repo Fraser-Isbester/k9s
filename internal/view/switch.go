@@ -48,6 +48,11 @@ func (a *App) swapConnectionTo(name string, sel *config.FleetSelection) (*data.C
 	if proxy != nil {
 		newCfg.SetProxy(proxy)
 	}
+	fleetName := ""
+	if sel != nil {
+		fleetName = sel.Name
+	}
+	newCfg.SetMetricsSpec(a.Config.K9s.MetricsSpecFor(name, fleetName))
 	newConn, err := client.NewConnection(newCfg, slog.Default())
 	if err != nil {
 		return nil, fmt.Errorf("unable to switch to context %q: %w", name, err)

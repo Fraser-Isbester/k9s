@@ -5,13 +5,11 @@ package view
 
 import (
 	"fmt"
-	"log/slog"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/render"
-	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
@@ -52,16 +50,9 @@ func (c *ClusterInfo) StylesChanged(s *config.Styles) {
 }
 
 func (c *ClusterInfo) hasMetrics() bool {
-	mx := c.app.Conn().HasMetrics()
-	if mx {
-		auth, err := c.app.Conn().CanI("", client.NmxGVR, "", client.ListAccess)
-		if err != nil {
-			slog.Warn("No nodes metrics access", slogs.Error, err)
-		}
-		mx = auth
-	}
+	mx := client.DialMetrics(c.app.Conn())
 
-	return mx
+	return mx.HasMetrics() && mx.CanReadNodes()
 }
 
 func (c *ClusterInfo) layout() {
@@ -134,9 +125,17 @@ func (c *ClusterInfo) render(prev, curr *model.ClusterMeta) {
 	}
 	row = c.setCell(row, curr.K8sVer)
 	if c.hasMetrics() {
-		row = c.setCell(row, ui.AsPercDelta(prev.Cpu, curr.Cpu))
-		_ = c.setCell(row, ui.AsPercDelta(prev.Mem, curr.Mem))
-		c.setDefCon(curr.Cpu, curr.Mem)
+		cpu, mem := ui.AsPercDelta(prev.Cpu, curr.Cpu), ui.AsPercDelta(prev.Mem, curr.Mem)
+		var flashed bool
+		if curr.Metrics.Custom {
+			flashed = c.noteMetrics([]metricsNote{{curr.Context, &curr.Metrics}})
+			cpu, mem = c.withSource(cpu, &curr.Metrics), c.withSource(mem, &curr.Metrics)
+		}
+		row = c.setCell(row, cpu)
+		_ = c.setCell(row, mem)
+		if !curr.Metrics.Unread {
+			c.setDefCon(curr.Cpu, curr.Mem, flashed)
+		}
 	} else {
 		row = c.setCell(row, c.warnCell(render.NAValue))
 		_ = c.setCell(row, c.warnCell(render.NAValue))
@@ -146,7 +145,9 @@ func (c *ClusterInfo) render(prev, curr *model.ClusterMeta) {
 
 const defconFmt = "%s %s level!"
 
-func (c *ClusterInfo) setDefCon(cpu, mem int) {
+// setDefCon raises the status when the load is high, and takes it down when it
+// is not, unless a flash is up that must not be wiped out.
+func (c *ClusterInfo) setDefCon(cpu, mem int, keepFlash bool) {
 	var set bool
 	l := c.app.Config.K9s.Thresholds.LevelFor(config.CPU, cpu)
 	if l > config.SeverityLow {
@@ -158,7 +159,7 @@ func (c *ClusterInfo) setDefCon(cpu, mem int) {
 		c.app.Status(flashLevel(l), fmt.Sprintf(defconFmt, flashMessage(l), "Memory"))
 		set = true
 	}
-	if !set && !c.app.IsBenchmarking() {
+	if !set && !keepFlash && !c.app.IsBenchmarking() {
 		c.app.ClearStatus(true)
 	}
 }
