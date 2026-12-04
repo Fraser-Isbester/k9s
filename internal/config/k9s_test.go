@@ -16,7 +16,7 @@ import (
 )
 
 func TestK9sReload(t *testing.T) {
-	config.AppConfigDir = "/tmp/k9s-test"
+	config.AppConfigDir = testDir
 
 	cl, ct := "cl-1", "ct-1-1"
 

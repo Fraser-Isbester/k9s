@@ -22,7 +22,7 @@ import (
 )
 
 func TestSkinnedContext(t *testing.T) {
-	require.NoError(t, os.Setenv(config.K9sEnvConfigDir, "/tmp/k9s-test"))
+	require.NoError(t, os.Setenv(config.K9sEnvConfigDir, testDir))
 	require.NoError(t, config.InitLocs())
 	defer require.NoError(t, os.RemoveAll(config.K9sEnvConfigDir))
 
@@ -64,13 +64,13 @@ func TestSkinnedContext(t *testing.T) {
 }
 
 func TestBenchConfig(t *testing.T) {
-	require.NoError(t, os.Setenv(config.K9sEnvConfigDir, "/tmp/test-config"))
+	require.NoError(t, os.Setenv(config.K9sEnvConfigDir, testDir+""))
 	require.NoError(t, config.InitLocs())
 	defer require.NoError(t, os.RemoveAll(config.K9sEnvConfigDir))
 
 	bc, err := config.EnsureBenchmarksCfgFile("cl-1", "ct-1")
 	require.NoError(t, err)
-	assert.Equal(t, "/tmp/test-config/clusters/cl-1/ct-1/benchmarks.yaml", bc)
+	assert.Equal(t, testDir+"/clusters/cl-1/ct-1/benchmarks.yaml", bc)
 }
 
 // Helpers...
