@@ -167,7 +167,7 @@ func (e *Env) readClusters(ctx context.Context, members []Member, ns string) []*
 // Istio resources are read in every namespace: a rule applies to a service
 // of another namespace by naming its full host.
 func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterView {
-	cv := &clusterView{Name: m.Name, Display: m.Display}
+	cv := &clusterView{Name: m.Name, Display: m.Display, RootNS: e.rootNS()}
 	if !m.Ready || m.Factory == nil {
 		cv.Err = fmt.Errorf("cluster is %s", m.Health)
 		return cv

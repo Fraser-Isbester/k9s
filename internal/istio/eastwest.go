@@ -100,7 +100,12 @@ func isEastWest(s *unstructured.Unstructured) bool {
 	return false
 }
 
+// hasAddress tells if a service can be reached from outside the cluster: by
+// an address of its load balancer, or by an external IP it is given.
 func hasAddress(s *unstructured.Unstructured) bool {
+	if ips, _, _ := unstructured.NestedSlice(s.Object, "spec", "externalIPs"); len(ips) > 0 {
+		return true
+	}
 	ing, _, _ := unstructured.NestedSlice(s.Object, "status", "loadBalancer", "ingress")
 	for _, i := range ing {
 		im, _ := i.(map[string]any)
