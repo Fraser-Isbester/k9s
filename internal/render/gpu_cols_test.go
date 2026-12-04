@@ -217,9 +217,30 @@ func TestNodeGPUColumns(t *testing.T) {
 		assert.Equal(t, "77%", gpuCells(t, hdr, &rows[0], "GPU%")[0])
 	})
 
+	t.Run("the older GPU columns are for wide", func(t *testing.T) {
+		hdr, _ := refresh(t, new(render.Node), nil, gpuNode("gpu-1", 8, 6, 41.6, true))
+		wide := func(name string) bool {
+			i, ok := hdr.IndexOf(name, true)
+			require.True(t, ok, name)
+
+			return hdr[i].Wide
+		}
+		for _, n := range []string{"GPU/A", "GPU/C", "SH-GPU/A", "SH-GPU/C"} {
+			assert.True(t, wide(n), n)
+		}
+		for _, n := range []string{"GPU", "GPU%", "GMEM%"} {
+			assert.False(t, wide(n), n)
+		}
+	})
+
 	t.Run("a cluster without GPUs looks as before", func(t *testing.T) {
 		hdr, rows := refresh(t, new(render.Node), nil, gpuNode("n1", 0, 0, 0, false))
 		assert.Equal(t, names(new(render.Node).Header("")), names(hdr))
 		assert.Len(t, rows[0].Fields, len(hdr))
+		for _, n := range []string{"GPU/A", "GPU/C", "SH-GPU/A", "SH-GPU/C"} {
+			i, ok := hdr.IndexOf(n, false)
+			require.True(t, ok, "%s is shown without wide", n)
+			assert.False(t, hdr[i].Wide, n)
+		}
 	})
 }
