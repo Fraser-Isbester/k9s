@@ -866,6 +866,32 @@ hotKeys:
 * Every tool call, allowed or refused, is written to an audit log (by default `agent-audit.log` next to the K9s log, `auditLog` changes it). Results are not stored in it.
 * In a read-only cluster, or with `writes: false`, the agent cannot write at all.
 
+### `k9s mcp`: the same tools for another client
+
+`k9s mcp` serves the clusters of a [fleet](#multi-cluster) as [MCP](https://modelcontextprotocol.io) tools over standard input and output, for any MCP client to start and use. It takes the cluster flags of K9s (`--kubeconfig`, `--context`, `--contexts`, `--fleet`, ...). Every tool needs the cluster it is about by name, starting with `list_clusters`; results are capped and secrets are masked.
+
+It only reads, unless you say which clusters it may change:
+
+| Flag                          | Effect                                                                                                      |
+|-------------------------------|-------------------------------------------------------------------------------------------------------------|
+| `--allow-writes ctx1,ctx2`    | List the tools that change a cluster, for these contexts alone. Names only, no patterns, and each must be one of the clusters served. A read-only context stays read-only. |
+| `--allow-exec`                | Also list `exec`, for the same contexts. Needs `--allow-writes`.                                             |
+| `--max-writes N`              | The most changes one run may make (default 25, `0` for no limit).                                            |
+| `--audit-log FILE`            | Where every call is recorded (default `agent-audit.log` next to the K9s log).                                |
+
+No dialog asks you there: the contexts of `--allow-writes` are your approval, so name only the ones you mean, and let the client confirm the calls it makes. A client's configuration looks like this, whatever its exact file is called:
+
+```json
+{
+  "mcpServers": {
+    "k9s": {
+      "command": "k9s",
+      "args": ["mcp", "--fleet", "prod", "--allow-writes", "prod-staging"]
+    }
+  }
+}
+```
+
 ## Port Forwarding over websockets
 
 K9s follows `kubectl` feature flag environment variables to enable/disable port-forwarding over websockets. (default enabled in >1.30)
