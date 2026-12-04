@@ -197,7 +197,7 @@ func (y *YAML) RemoveListener(l ResourceViewerListener) {
 
 // ToYAML returns a resource yaml.
 func (y *YAML) ToYAML(ctx context.Context, gvr *client.GVR, path string, showManaged bool) (string, error) {
-	meta, err := getMeta(ctx, gvr)
+	meta, path, err := getRoutedMeta(ctx, gvr, path)
 	if err != nil {
 		return "", err
 	}

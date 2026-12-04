@@ -50,6 +50,10 @@ type Table struct {
 	vs            *config.ViewSetting
 	// retryBound caps a single backoff retry cycle. Zero means default.
 	retryBound time.Duration
+	// fanoutTimeout and staleTTL tune fleet fan-out. Zero means derived from
+	// the refresh rate.
+	fanoutTimeout, staleTTL time.Duration
+	fan                     fanState
 }
 
 // NewTable returns a new table model.
@@ -136,7 +140,7 @@ func (t *Table) Refresh(ctx context.Context) error {
 
 // Get returns a resource instance if found, else an error.
 func (t *Table) Get(ctx context.Context, path string) (runtime.Object, error) {
-	meta, err := getMeta(ctx, t.gvr)
+	meta, path, err := getRoutedMeta(ctx, t.gvr, path)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +150,7 @@ func (t *Table) Get(ctx context.Context, path string) (runtime.Object, error) {
 
 // Delete deletes a resource.
 func (t *Table) Delete(ctx context.Context, path string, propagation *metav1.DeletionPropagation, grace dao.Grace) error {
-	meta, err := getMeta(ctx, t.gvr)
+	meta, path, err := getRoutedMeta(ctx, t.gvr, path)
 	if err != nil {
 		return err
 	}
@@ -276,6 +280,11 @@ func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, err
 }
 
 func (t *Table) reconcile(ctx context.Context) error {
+	if ss := t.fanoutSessions(ctx); ss != nil {
+		return t.reconcileFleet(ctx, ss)
+	}
+	t.resetFanout()
+
 	var (
 		oo  []runtime.Object
 		err error

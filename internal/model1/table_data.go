@@ -318,6 +318,13 @@ func (t *TableData) Labelize(labels []string) *TableData {
 	if client.IsNamespaced(t.namespace) {
 		cols = cols[1:]
 	}
+	if t.header.IsClusterHeader() {
+		// The leading cluster column shifts the others, and is always kept.
+		for i := range cols {
+			cols[i]++
+		}
+		cols = append([]int{0}, cols...)
+	}
 	data := TableData{
 		namespace: t.namespace,
 		header:    t.header.Labelize(cols, idx, t.rowEvents),

@@ -59,8 +59,35 @@ func IsClusterScoped(ns string) bool {
 	return ns == ClusterScope
 }
 
-// Namespaced converts a resource path to namespace and resource name.
+// ClusterSep separates a cluster name from a resource path in a cluster
+// qualified path. The ASCII unit separator can't be part of a kube name and is
+// unlikely to be typed into a context name.
+const ClusterSep = "\x1f"
+
+// ClusterFQN qualifies a resource path with the cluster it lives in. A blank
+// cluster leaves the path unchanged.
+func ClusterFQN(cluster, p string) string {
+	if cluster == "" {
+		return p
+	}
+
+	return cluster + ClusterSep + p
+}
+
+// SplitClusterFQN splits a cluster qualified path. A path that is not
+// qualified yields a blank cluster.
+func SplitClusterFQN(p string) (cluster, rest string) {
+	if i := strings.Index(p, ClusterSep); i >= 0 {
+		return p[:i], p[i+len(ClusterSep):]
+	}
+
+	return "", p
+}
+
+// Namespaced converts a resource path to namespace and resource name. A cluster
+// qualifier, if any, is ignored.
 func Namespaced(p string) (ns, name string) {
+	_, p = SplitClusterFQN(p)
 	ns, name = path.Split(p)
 
 	return strings.Trim(ns, "/"), name

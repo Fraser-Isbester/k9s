@@ -17,3 +17,14 @@ func (t *Table) SetRetryBound(d time.Duration) {
 func (t *Table) RunUpdater(ctx context.Context) {
 	t.updater(ctx)
 }
+
+// SetFanoutTimings overrides the per cluster deadline and the staleness bound
+// of merged tables for tests.
+func (t *Table) SetFanoutTimings(timeout, ttl time.Duration) {
+	t.fanoutTimeout, t.staleTTL = timeout, ttl
+}
+
+// FansOut tells if the table would be merged across the fleet in ctx.
+func (t *Table) FansOut(ctx context.Context) bool {
+	return t.fanoutSessions(ctx) != nil
+}

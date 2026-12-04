@@ -10,6 +10,9 @@ type Row struct {
 	ID     string
 	Fields Fields
 	Age    time.Time
+	// Cluster names the cluster the row comes from. It is only set on rows of a
+	// table merged across a fleet, where ID is cluster qualified.
+	Cluster string
 }
 
 // NewRow returns a new row with initialized fields.
@@ -20,7 +23,9 @@ func NewRow(size int) Row {
 // Labelize returns a new row based on labels.
 func (r Row) Labelize(cols []int, labelCol int, labels []string) Row {
 	out := NewRow(len(cols) + len(labels))
+	out.ID = r.ID
 	out.Age = r.Age
+	out.Cluster = r.Cluster
 	for _, col := range cols {
 		out.Fields = append(out.Fields, r.Fields[col])
 	}
@@ -38,6 +43,7 @@ func (r Row) Customize(cols []int) Row {
 	r.Fields.Customize(cols, out.Fields)
 	out.ID = r.ID
 	out.Age = r.Age
+	out.Cluster = r.Cluster
 
 	return out
 }
@@ -53,9 +59,10 @@ func (r Row) Diff(ro Row, ageCol int) bool {
 // Clone copies a row.
 func (r Row) Clone() Row {
 	return Row{
-		ID:     r.ID,
-		Fields: r.Fields.Clone(),
-		Age:    r.Age,
+		ID:      r.ID,
+		Fields:  r.Fields.Clone(),
+		Age:     r.Age,
+		Cluster: r.Cluster,
 	}
 }
 

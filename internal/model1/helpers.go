@@ -203,7 +203,7 @@ func Less(isNumber, isDuration, isCapacity bool, id1, id2, v1, v2 string) bool {
 		less = sortorder.NaturalLess(v1, v2)
 	}
 	if v1 == v2 || equal {
-		return sortorder.NaturalLess(id1, id2)
+		return idLess(id1, id2)
 	}
 
 	return less
@@ -215,7 +215,7 @@ func Less(isNumber, isDuration, isCapacity bool, id1, id2, v1, v2 string) bool {
 func lessRow(isAge, isNumber, isDuration, isCapacity bool, idx int, r1, r2 Row) bool {
 	if isAge {
 		if r1.Age.Equal(r2.Age) {
-			return sortorder.NaturalLess(r1.ID, r2.ID)
+			return idLess(r1.ID, r2.ID)
 		}
 		// Later creation time means younger, i.e. smaller age, which sorts first.
 		return r1.Age.After(r2.Age)
