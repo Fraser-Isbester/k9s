@@ -6,6 +6,7 @@ package model_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -42,6 +43,23 @@ func TestTableRefresh(t *testing.T) {
 	assert.Equal(t, client.NamespaceAll, data.GetNamespace())
 	assert.Equal(t, 1, l.count)
 	assert.Equal(t, 0, l.errs)
+}
+
+func TestTableUnavailableListsNothing(t *testing.T) {
+	ta := model.NewTable(client.PodGVR)
+	ta.SetNamespace(client.NamespaceAll)
+	f := makeTableFactory()
+	f.rows = []runtime.Object{mustLoad("p1")}
+	ctx := context.WithValue(context.Background(), internal.KeyFactory, f)
+	ctx = context.WithValue(ctx, internal.KeyFields, "")
+	ctx = context.WithValue(ctx, internal.KeyWithMetrics, false)
+	require.NoError(t, ta.Refresh(ctx))
+	require.Equal(t, 1, ta.RowCount())
+
+	// A context that says its cluster can't be served has no rows, even with a factory around.
+	ctx = context.WithValue(ctx, internal.KeyUnavailable, errors.New(`cluster "x" is not available`))
+	require.EqualError(t, ta.Refresh(ctx), `cluster "x" is not available`)
+	assert.Zero(t, ta.RowCount())
 }
 
 func TestTableNS(t *testing.T) {

@@ -135,6 +135,16 @@ func (s *SelectTable) ClearMarks() {
 	s.marks.Clear()
 }
 
+// PruneMarks drops the marks of rows that no longer exist, as told by exists. A
+// row that is merely filtered out of view still exists: its mark stays.
+func (s *SelectTable) PruneMarks(exists func(id string) bool) {
+	for id := range s.marks {
+		if !exists(id) {
+			s.marks.Delete(id)
+		}
+	}
+}
+
 // DeleteMark delete a marked item.
 func (s *SelectTable) DeleteMark(k string) {
 	s.marks.Delete(k)

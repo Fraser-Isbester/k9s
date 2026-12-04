@@ -39,4 +39,7 @@ const (
 	KeyFleet         ContextKey = "fleet"
 	KeyClusterPin    ContextKey = "clusterPin"
 	KeyFleetInfo     ContextKey = "fleetInfo"
+	// KeyUnavailable carries the error that says the cluster a view is bound to
+	// can't be served. A model fed such a context lists nothing.
+	KeyUnavailable ContextKey = "unavailable"
 )

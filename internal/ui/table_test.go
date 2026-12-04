@@ -16,6 +16,7 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -62,6 +63,32 @@ func TestTableSelection(t *testing.T) {
 	v.ClearSelection()
 	v.SelectFirstRow()
 	assert.Equal(t, 1, v.GetSelectedRowIndex())
+}
+
+func TestTablePrunesMarksOfRowsThatAreGone(t *testing.T) {
+	v := ui.NewTable(client.NewGVR("fred"))
+	v.Init(makeContext())
+	m := new(mockModel)
+	v.SetModel(m)
+	data := m.Peek()
+	v.UpdateUI(v.Update(data, false), data)
+	v.SelectRow(1, 0, true)
+	v.ToggleMark()
+	v.SelectRow(2, 0, true)
+	v.ToggleMark()
+	require.ElementsMatch(t, []string{"r1", "r2"}, v.GetSelectedItems())
+
+	// Same rows: the marks stay, and so do they when the filter hides one.
+	v.UpdateUI(v.Update(data, false), data)
+	assert.ElementsMatch(t, []string{"r1", "r2"}, v.GetSelectedItems())
+	hidden := model1.NewTableDataWithRows(client.NewGVR("test"), data.Header(), model1.NewRowEventsWithEvts(model1.RowEvent{Row: model1.Row{ID: "r1", Fields: model1.Fields{"blee", "duh", "fred"}}}))
+	v.UpdateUI(hidden, data)
+	assert.ElementsMatch(t, []string{"r1", "r2"}, v.GetSelectedItems())
+
+	// A row that is not in the data any more is not marked any more.
+	gone := model1.NewTableDataWithRows(client.NewGVR("test"), data.Header(), model1.NewRowEventsWithEvts(model1.RowEvent{Row: model1.Row{ID: "r1", Fields: model1.Fields{"blee", "duh", "fred"}}}))
+	v.UpdateUI(gone, gone)
+	assert.Equal(t, []string{"r1"}, v.GetSelectedItems())
 }
 
 // ----------------------------------------------------------------------------

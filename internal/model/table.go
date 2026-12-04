@@ -280,6 +280,13 @@ func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, err
 }
 
 func (t *Table) reconcile(ctx context.Context) error {
+	if err, ok := ctx.Value(internal.KeyUnavailable).(error); ok && err != nil {
+		// What can't be served from its own cluster is never served from another.
+		t.resetFanout()
+		t.data.Clear()
+
+		return err
+	}
 	if ss := t.fanoutSessions(ctx); ss != nil {
 		return t.reconcileFleet(ctx, ss)
 	}

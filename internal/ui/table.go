@@ -59,6 +59,7 @@ type Table struct {
 	noIcon         bool
 	fullGVR        bool
 	tally          fleetTally
+	clusterTagFn   func() string
 	aliases        map[string]string
 	colors         map[string]tcell.Color
 }
@@ -102,6 +103,29 @@ func (t *Table) SetFleetTally(ok, total, na int) {
 	defer t.mx.Unlock()
 
 	t.tally = fleetTally{ok: ok, total: total, na: na}
+}
+
+// SetClusterTag sets a function that names the cluster the table is about, to
+// show in its title. A blank name shows nothing.
+func (t *Table) SetClusterTag(f func() string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.clusterTagFn = f
+}
+
+func (t *Table) clusterTag(styles *config.Frame) string {
+	t.mx.RLock()
+	f := t.clusterTagFn
+	t.mx.RUnlock()
+	if f == nil {
+		return ""
+	}
+	if label := f(); label != "" {
+		return ClusterTag(label, styles)
+	}
+
+	return ""
 }
 
 // FleetNA returns how many clusters do not have the resource of the table.
@@ -570,6 +594,11 @@ func (t *Table) shouldExcludeColumn(h model1.HeaderColumn) bool {
 }
 
 func (t *Table) UpdateUI(cdata, data *model1.TableData) {
+	// Marks are for rows of the data: the rows a filter hides still are.
+	t.PruneMarks(func(id string) bool {
+		_, ok := data.FindRow(id)
+		return ok
+	})
 	t.Clear()
 	t.refreshHeaders(cdata)
 	cdata.Sort(t.getSortCol())
@@ -817,6 +846,7 @@ func (t *Table) styleTitle() string {
 	}
 
 	title += t.tallyTitle(&styles)
+	title += t.clusterTag(&styles)
 
 	buff := t.cmdBuff.GetText()
 	if internal.IsLabelSelector(buff) {

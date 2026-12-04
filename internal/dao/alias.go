@@ -74,6 +74,12 @@ func (a *Alias) Ensure(path string) (config.Alias, error) {
 	return a.Alias, a.load(path)
 }
 
+// Rebuild defines the aliases of the resources the factory's cluster is known
+// to hold, without discovering them again.
+func (a *Alias) Rebuild(path string) error {
+	return a.load(path)
+}
+
 func (a *Alias) load(path string) error {
 	if err := a.Load(path); err != nil {
 		return err
