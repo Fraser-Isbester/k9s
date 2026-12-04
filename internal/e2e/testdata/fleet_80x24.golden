@@ -1,9 +1,9 @@
- Fleet:   ad-hoc [RW] (3/3 ready)                  <0… ____  __ ________
- Primary: alpha                                    <1>|    |/  /   __   \______
- K9s Rev: ~ver                                        |       /\____    /  ___/
- CPU:     n/a                                         |    \   \  /    /\___  \
- MEM:     n/a                                         |____|\__ \/____//____  /
-                                                               \/           \/
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all
+ Primary: alpha                                    <1> default
+ K9s Rev: ~ver
+ CPU:     n/a
+ MEM:     n/a
+
 
 ┌─────────────────────────── pods(default)[9] ⎈3/3 ────────────────────────────┐
 │ CLUSTER  NAME↑          PF READY STATUS   RESTARTS IP        NODE     AGE    │

@@ -13,6 +13,7 @@ import (
 
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	runewidth "github.com/mattn/go-runewidth"
 )
@@ -30,6 +31,8 @@ type Menu struct {
 
 	styles *config.Styles
 	pinned model.MenuHints
+	hints  model.MenuHints
+	width  int
 }
 
 // NewMenu returns a new menu.
@@ -90,6 +93,7 @@ func (m *Menu) HydrateMenu(hh model.MenuHints) {
 	if m.pinned != nil {
 		hh = m.pinned
 	}
+	m.hints = hh
 	m.Clear()
 	sort.Sort(hh)
 
@@ -101,7 +105,7 @@ func (m *Menu) HydrateMenu(hh model.MenuHints) {
 	for row := range maxRows {
 		table[row] = make(model.MenuHints, colCount)
 	}
-	t := m.buildMenuTable(hh, table, colCount)
+	t := fitColumns(m.buildMenuTable(hh, table, colCount), m.width)
 
 	for row := range t {
 		for col := range len(t[row]) {
@@ -113,6 +117,45 @@ func (m *Menu) HydrateMenu(hh model.MenuHints) {
 			m.SetCell(row, col, c)
 		}
 	}
+}
+
+// Draw lays the hints out again when the width it has changed, so that none
+// is cut short.
+func (m *Menu) Draw(screen tcell.Screen) {
+	if _, _, w, _ := m.GetRect(); w != m.width {
+		m.width = w
+		if m.hints != nil {
+			m.HydrateMenu(m.hints)
+		}
+	}
+	m.Table.Draw(screen)
+}
+
+// fitColumns keeps the columns that fit in width, left to right. A hint is
+// either shown whole or not at all. Nothing is dropped if width is not known.
+func fitColumns(t [][]string, width int) [][]string {
+	if width <= 0 || len(t) == 0 {
+		return t
+	}
+	used, keep := 0, 0
+	for col := range len(t[0]) {
+		w := 0
+		for row := range t {
+			if col < len(t[row]) {
+				w = max(w, tview.TaggedStringWidth(t[row][col]))
+			}
+		}
+		if used+w > width {
+			break
+		}
+		used, keep = used+w, col+1
+	}
+	out := make([][]string, len(t))
+	for row := range t {
+		out[row] = t[row][:min(keep, len(t[row]))]
+	}
+
+	return out
 }
 
 func (*Menu) hasDigits(hh model.MenuHints) bool {

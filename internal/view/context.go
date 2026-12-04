@@ -51,6 +51,8 @@ func (c *Context) fleetContext(ctx context.Context) context.Context {
 
 func (c *Context) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftA)
+	// A mark is what makes a fleet of contexts.
+	aa.Add(ui.KeySpace, ui.NewKeyAction("Mark", c.GetTable().markCmd, true))
 	aa.Add(ui.KeyU, ui.NewKeyAction("Use as Fleet", c.useFleetCmd, true))
 	aa.Add(ui.KeyP, ui.NewKeyAction("Make Primary", c.makePrimaryCmd, true))
 	if !c.App().Config.IsReadOnly() {

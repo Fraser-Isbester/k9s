@@ -86,8 +86,8 @@ func TestTrafficView(t *testing.T) {
 
 	rows := fieldsOf(b)
 	require.Len(t, rows, 2)
-	assert.Equal(t, []string{"shop", "web", "no-endpoints,no-outlier,dr-drift", "alpha|beta|gamma", "2/2|2/2|0/1", "locality|locality|none", "0", "za,zb|za,zb|-"}, rows["shop/web"])
-	assert.Equal(t, []string{"shop", "db", "single-cluster", "alpha|-   |-", "1/1|  -|  -", "none", "0", "za   |-    |-"}, rows["shop/db"])
+	assert.Equal(t, []string{"shop", "web", "alpha|beta|gamma", "2/2|2/2|0/1", "locality|locality|none", "no-endpoints,no-outlier,dr-drift", "0", "za,zb|za,zb|-"}, rows["shop/web"])
+	assert.Equal(t, []string{"shop", "db", "alpha|-   |-", "1/1|  -|  -", "none", "single-cluster", "0", "za   |-    |-"}, rows["shop/db"])
 	assert.Equal(t, "2/2", tv.countText(2), "the title counts the flagged out of all")
 
 	t.Run("toggle", func(t *testing.T) {

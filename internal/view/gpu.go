@@ -219,6 +219,7 @@ func (g *GPU) titleVariants(rows int64) []string {
 		// What is not known is the first thing to go.
 		titleJoin(count, alloc, known(util), known(idle), only, long) + bang,
 		titleJoin(count, alloc, known(util), known(idle), only, short) + bang,
+		titleJoin(count, alloc, known(util), known(idle), only) + bang,
 		titleJoin(count, alloc, only, short) + bang,
 		titleJoin(count, only) + bangShort,
 	}

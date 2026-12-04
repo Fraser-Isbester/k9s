@@ -124,6 +124,8 @@ func TestLightSkin(t *testing.T) {
 		s := h.WaitFor(v.wait)
 		assert.NotContains(t, s, "[-]", v.cmd)
 		assert.NotContains(t, s, "[::", v.cmd)
+		assert.NotContains(t, s, "::]", v.cmd)
+		assert.NotContains(t, s, "[#", v.cmd)
 		assert.NotContains(t, s, "\x1f", v.cmd)
 	}
 }

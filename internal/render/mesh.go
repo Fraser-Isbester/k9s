@@ -76,15 +76,17 @@ func (Mesh) ColorerFunc() model1.ColorerFunc {
 // Header returns a header row.
 func (Mesh) Header(string) model1.Header {
 	return model1.Header{
+		// What tells if the mesh works first: it is the end of the row that a
+		// narrow screen cuts.
 		model1.HeaderColumn{Name: "CLUSTER"},
-		model1.HeaderColumn{Name: "CONTEXT"},
 		model1.HeaderColumn{Name: "HEALTH"},
-		model1.HeaderColumn{Name: "MESH-ID"},
-		model1.HeaderColumn{Name: "NETWORK"},
-		model1.HeaderColumn{Name: "REGION"},
-		model1.HeaderColumn{Name: "ISTIO"},
-		model1.HeaderColumn{Name: "PEERS"},
 		model1.HeaderColumn{Name: "EW"},
+		model1.HeaderColumn{Name: "PEERS"},
+		model1.HeaderColumn{Name: "NETWORK"},
+		model1.HeaderColumn{Name: "ISTIO"},
+		model1.HeaderColumn{Name: "REGION"},
+		model1.HeaderColumn{Name: "CONTEXT", Attrs: model1.Attrs{Wide: true}},
+		model1.HeaderColumn{Name: "MESH-ID", Attrs: model1.Attrs{Wide: true}},
 	}
 }
 
@@ -102,14 +104,14 @@ func (Mesh) Render(o any, _ string, r *model1.Row) error {
 	r.ID, r.Cluster = e.Name, e.Name
 	r.Fields = model1.Fields{
 		e.Cluster,
-		e.Context,
 		e.Health,
-		e.MeshID,
-		e.Network,
-		e.Region,
-		e.Istio,
-		peers,
 		e.EW,
+		peers,
+		e.Network,
+		e.Istio,
+		e.Region,
+		e.Context,
+		e.MeshID,
 	}
 
 	return nil

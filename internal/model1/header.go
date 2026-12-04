@@ -29,6 +29,9 @@ type Attrs struct {
 	// NALast sorts the rows whose figure is not known after those whose is, in
 	// either direction.
 	NALast bool
+	// Clusters tells that the cells name clusters, separated by |: they are
+	// shown in the color of each cluster.
+	Clusters bool
 }
 
 func (a Attrs) Merge(b Attrs) Attrs {

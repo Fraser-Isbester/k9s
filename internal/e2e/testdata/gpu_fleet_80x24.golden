@@ -1,9 +1,9 @@
- Fleet:   ad-hoc [RW] (3/3 ready)                  <s… ____  __ ________
- Primary: alpha                                    <?>|    |/  /   __   \______
- K9s Rev: ~ver                                     <i>|       /\____    /  ___/
- CPU:     0% (2/3)                                    |    \   \  /    /\___  \
- MEM:     0% (2/3)                                    |____|\__ \/____//____  /
- GPU:     alloc 6/8 · util 60% · 1 idle                        \/           \/
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-g> Group By Node
+ Primary: alpha                                    <?>       Help
+ K9s Rev: ~ver                                     <i>       Toggle Idle Only
+ CPU:     0% (2/3)
+ MEM:     0% (2/3)
+ GPU:     alloc 6/8 · util 60% · 1 idle
  Metrics: prom 2 · ms 1
 ┌─── gpu(all)[8 · alloc 6/8 · util 60% · idle 1 · no GPU metrics: charlie] ────┐
 │ CLUSTER  NODE    GPU UTIL↓        MEM  TEMP NAMESPACE  POD           IDLE    │
