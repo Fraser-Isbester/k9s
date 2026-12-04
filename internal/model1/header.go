@@ -26,6 +26,9 @@ type Attrs struct {
 	Capacity  bool
 	VS        bool
 	Hide      bool
+	// NALast sorts the rows whose figure is not known after those whose is, in
+	// either direction.
+	NALast bool
 }
 
 func (a Attrs) Merge(b Attrs) Attrs {

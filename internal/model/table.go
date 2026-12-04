@@ -81,6 +81,8 @@ type Table struct {
 	pubNS     string
 	pubHdr    model1.Header
 	// failed is set when listeners were told that loading failed, or loading
+	// owed is set when a refresh that had to be published was dropped.
+	owed atomic.Bool
 	// failed between publications: what follows is published whatever changed.
 	failed atomic.Bool
 	// snap is the table as of a version of the data, see Snapshot.
@@ -338,7 +340,12 @@ func (t *Table) updater(ctx context.Context) {
 func (t *Table) refresh(ctx context.Context, force bool) error {
 	if !atomic.CompareAndSwapInt32(&t.inUpdate, 0, 1) {
 		slog.Debug("Dropping update...")
-		// Whoever is refreshing may have listed before what woke us up.
+		// Whoever is refreshing may have listed before what woke us up, and
+		// what it publishes may be nothing: a refresh that was to be published
+		// anyway still is.
+		if force {
+			t.owed.Store(true)
+		}
 		t.Kick()
 		return nil
 	}
@@ -367,7 +374,7 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 func (t *Table) changes(force bool) (TableChange, bool) {
 	chg := t.takeChange()
 	hdr, ns := t.data.GetHeader(), t.data.GetNamespace()
-	if force || !t.published || t.failed.Load() || ns != t.pubNS || hdr.Diff(t.pubHdr) {
+	if t.owed.Swap(false) || force || !t.published || t.failed.Load() || ns != t.pubNS || hdr.Diff(t.pubHdr) {
 		chg = TableChange{Reset: true}
 	}
 	if !chg.Reset && len(chg.Changed)+len(chg.Deleted) == 0 {

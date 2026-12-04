@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,7 +88,16 @@ func (*Node) ColorerFunc() model1.ColorerFunc {
 
 // Header returns a header row.
 func (n Node) Header(_ string) model1.Header {
-	return n.doHeader(defaultNOHeader)
+	return n.doHeader(n.header())
+}
+
+// header is the header the rows are rendered for.
+func (n Node) header() model1.Header {
+	if n.gpuCols {
+		return gpuNodeHeader
+	}
+
+	return defaultNOHeader
 }
 
 // Render renders a K8s resource to screen.
@@ -100,7 +110,7 @@ func (n Node) Render(o any, _ string, row *model1.Row) error {
 		return err
 	}
 	if nwm.MXMissing {
-		naMX(defaultNOHeader, row.Fields, nodeUsageCols...)
+		naMX(n.header(), row.Fields, nodeUsageCols...)
 	}
 	if n.specs.isEmpty() {
 		return nil
@@ -164,6 +174,9 @@ func (n Node) defaultRow(nwm *NodeWithMetrics, r *model1.Row) error {
 		ToAge(no.GetCreationTimestamp()),
 	}
 	stashAge(r, no.GetCreationTimestamp())
+	if n.gpuCols {
+		r.Fields = slices.Insert(r.Fields, len(r.Fields)-1, nodeGPUCells(nwm.GPU)...)
+	}
 
 	return nil
 }
@@ -228,6 +241,11 @@ type NodeWithMetrics struct {
 	// MXMissing is set when the metrics source has no sample for the node.
 	MXMissing bool
 	PodCount  int
+	// GPUCols is set on every node of a cluster that has GPUs: the table then
+	// has columns for them. GPU is what is known of the node's GPUs, nil if it
+	// has none.
+	GPUCols bool
+	GPU     *client.NodeGPU
 }
 
 // GetObjectKind returns a schema object.

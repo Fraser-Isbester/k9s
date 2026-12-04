@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
@@ -28,6 +29,7 @@ type App struct {
 	cmdBuff *model.FishBuff
 	running bool
 	mx      sync.RWMutex
+	screenW atomic.Int32
 }
 
 // NewApp returns a new app.
@@ -59,6 +61,18 @@ func (a *App) Init() {
 	a.Styles.AddListener(a)
 
 	a.SetRoot(a.Main, true).EnableMouse(a.Config.K9s.UI.EnableMouse)
+	a.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		w, _ := screen.Size()
+		a.screenW.Store(int32(w))
+
+		return false
+	})
+}
+
+// ScreenWidth returns the width of the screen as of the last draw, or zero if
+// nothing was drawn yet.
+func (a *App) ScreenWidth() int {
+	return int(a.screenW.Load())
 }
 
 // QueueUpdate queues up a ui action.

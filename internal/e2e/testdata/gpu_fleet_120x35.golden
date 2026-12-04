@@ -1,0 +1,35 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-g> Group By Node                     ____  __ ________
+ Primary: alpha                                    <?>       Help                             |    |/  /   __   \______
+ K9s Rev: ~ver                                     <i>       Toggle Idle Only                 |       /\____    /  ___/
+ CPU:     0% (2/3)                                                                            |    \   \  /    /\___  \
+ MEM:     0% (2/3)                                                                            |____|\__ \/____//____  /
+ GPU:     alloc 6/8 · util 60% · 1 idle                                                                \/           \/
+ Metrics: prom 2 · ms 1
+┌─────────────────────── gpu(all)[8 · alloc 6/8 · util 60% · idle 1 · no GPU metrics: charlie] ────────────────────────┐
+│ CLUSTER   NODE      GPU MODEL     UTIL↓          MEM   %MEM   TEMP   POWER NAMESPACE   POD            IDLE      AGE  │
+│ alpha     gpu-a1      0 A100        96%    37.1/40Gi    93%   71°C    310W ml          train-alpha               ~age │
+│ alpha     gpu-a1      1 A100        88%    35.2/40Gi    88%   69°C    290W ml          train-alpha               ~age │
+│ bravo     gpu-b1      1 L4          55%   8.8/22.5Gi    39%   60°C     70W                                       ~age │
+│ bravo     gpu-b1      0 L4           2%   0.1/22.6Gi     1%   41°C     32W vision      infer-bravo    idle       ~age │
+│ charlie   gpu-c1      -             n/a          n/a    n/a    n/a     n/a                                      n/a  │
+│ charlie   gpu-c1      -             n/a          n/a    n/a    n/a     n/a batch       job-charlie    n/a       n/a  │
+│ charlie   gpu-c1      -             n/a          n/a    n/a    n/a     n/a batch       job-charlie    n/a       n/a  │
+│ charlie   gpu-c1      -             n/a          n/a    n/a    n/a     n/a batch       job-charlie    n/a       n/a  │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <gpu>
+                                                   😎 Viewing gpu...

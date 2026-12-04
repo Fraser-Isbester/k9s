@@ -19,23 +19,26 @@ var (
 	_ model1.Expirer = CronJob{}
 )
 
-// RenderKey tells which version of the pod, and of its metrics, a row shows.
+// RenderKey tells which version of the pod, of its metrics and of what is
+// known of its GPUs, a row shows.
 func (p *PodWithMetrics) RenderKey() (id string, k model1.RenderKey, ok bool) {
 	id, k, ok = model1.UnstructuredKey(p.Raw)
-	if ok && p.MX != nil {
+	if ok && (p.MX != nil || p.GPUCols) {
 		d := newDigest()
-		for i := range p.MX.Containers {
-			d.str(p.MX.Containers[i].Name).quantity(p.MX.Containers[i].Usage.Cpu(), resource.Nano).
-				quantity(p.MX.Containers[i].Usage.Memory(), resource.Scale(0))
+		if p.MX != nil {
+			for i := range p.MX.Containers {
+				d.str(p.MX.Containers[i].Name).quantity(p.MX.Containers[i].Usage.Cpu(), resource.Nano).
+					quantity(p.MX.Containers[i].Usage.Memory(), resource.Scale(0))
+			}
 		}
-		k.Aux = d.sum()
+		k.Aux = d.podGPU(p).sum()
 	}
 
 	return id, k, ok
 }
 
-// RenderKey tells which version of the node, of its metrics and of its pod
-// count, a row shows.
+// RenderKey tells which version of the node, of its metrics, of its pod count
+// and of what is known of its GPUs, a row shows.
 func (n *NodeWithMetrics) RenderKey() (id string, k model1.RenderKey, ok bool) {
 	id, k, ok = model1.UnstructuredKey(n.Raw)
 	if ok {
@@ -43,7 +46,7 @@ func (n *NodeWithMetrics) RenderKey() (id string, k model1.RenderKey, ok bool) {
 		if n.MX != nil {
 			d.int(1).quantity(n.MX.Usage.Cpu(), resource.Nano).quantity(n.MX.Usage.Memory(), resource.Scale(0))
 		}
-		k.Aux = d.sum()
+		k.Aux = d.nodeGPU(n).sum()
 	}
 
 	return id, k, ok

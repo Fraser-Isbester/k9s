@@ -1,0 +1,50 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <c>      Cordon     <u> Uncordon                                                                                            ____  __ ________
+ Primary: alpha                                    <ctrl-d> Delete     <y> YAML                                                                                               |    |/  /   __   \______
+ K9s Rev: ~ver                                     <d>      Describe                                                                                                          |       /\____    /  ___/
+ CPU:     0% (2/3)                                 <r>      Drain                                                                                                             |    \   \  /    /\___  \
+ MEM:     0% (2/3)                                 <e>      Edit                                                                                                              |____|\__ \/____//____  /
+ GPU:     alloc 6/8 · util 60% · 1 idle            <?>      Help                                                                                                                       \/           \/
+ Metrics: prom 2 · ms 1
+┌───────────────────────────────────────────────────────────────────────────────────────── nodes(all)[3] ⎈3/3 ─────────────────────────────────────────────────────────────────────────────────────────┐
+│ CLUSTER     NAME↑      STATUS    ROLE       TAINTS    VERSION       PODS    CPU    CPU/A    %CPU    MEM    MEM/A    %MEM    GPU/A    GPU/C    SH-GPU/A    SH-GPU/C    GPU    GPU%    GMEM% AGE       │
+│ alpha       gpu-a1               <none>     0                          1    n/a        0     n/a    n/a        0     n/a        2        2         n/a         n/a    2/2     92%      90% ~age      │
+│ bravo       gpu-b1               <none>     0                          1    n/a        0     n/a    n/a        0     n/a        2        2         n/a         n/a    1/2     28%      20% ~age      │
+│ charlie     gpu-c1               <none>     0                          1      0        0     n/a      0        0     n/a        4        4         n/a         n/a    3/4     n/a      n/a ~age      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <node>
+                                                                                         😎 Viewing v1/nodes...

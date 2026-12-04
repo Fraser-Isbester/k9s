@@ -52,9 +52,12 @@ func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
 	rows := []struct{ section, value string }{
 		{"Fleet", name},
 		{"Primary", curr.Context},
-		{"K9s Rev", k9s},
-		{"CPU", cpu},
-		{"MEM", mem},
+		{revCol, k9s},
+		{cpuCol, cpu},
+		{memCol, mem},
+	}
+	if f.GPU != nil {
+		rows = append(rows, struct{ section, value string }{"GPU", c.gpuText(f.GPU, total)})
 	}
 	if sum := f.MetricsSummary(); sum != "" {
 		rows = append(rows, struct{ section, value string }{"Metrics", c.metricsRow(f, sum)})
@@ -64,6 +67,24 @@ func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
 		c.SetCell(i, 1, c.infoCell(r.value))
 	}
 	c.updateStyle()
+}
+
+// gpuText tells what the GPUs add up to: the ones the pods ask for out of those
+// the nodes have, how busy they are, and how many idle. What is not known is
+// left out. A count follows if not all of the clusters told.
+func (*ClusterInfo) gpuText(g *model.GPUMeta, clusters int) string {
+	txt := fmt.Sprintf("alloc %d/%d", g.Alloc, g.Total)
+	if g.UtilKnown {
+		txt += fmt.Sprintf(" · util %d%%", g.Util)
+	}
+	if g.IdleKnown && g.Idle > 0 {
+		txt += fmt.Sprintf(" · [%s::b]%d idle[-::-]", degradedColor, g.Idle)
+	}
+	if g.Reporting < clusters {
+		txt += fmt.Sprintf(" (%d/%d)", g.Reporting, clusters)
+	}
+
+	return txt
 }
 
 // readyText reads `(3/3 ready)`, in the color of the worst member.

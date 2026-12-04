@@ -299,6 +299,7 @@ func TestListByNode(t *testing.T) {
 	assert.Equal(t, 2, n1.Pods)
 	assert.Equal(t, "A100-SXM4-80GB", n1.Model)
 	assert.Equal(t, int64(71210)<<20, n1.MemUsed)
+	assert.Less(t, n1.Age, time.Minute, "a node is as old as its freshest device: one that stopped reporting does not dim it")
 
 	g1 := byCluster(ee, "gamma")
 	require.Len(t, g1, 1)
@@ -356,4 +357,41 @@ func TestListScalesToManyDevices(t *testing.T) {
 	t.Logf("%d devices listed in %s cold, %s warm", len(ee), took, time.Since(start))
 	assert.Less(t, took, 5*time.Second)
 	assert.Equal(t, 4, c.RequestCount("/api/v1/namespaces/"+promNS+"/services/"), "4 queries for the cluster, none per node or device")
+}
+
+func TestLoadAddsUpAClusterForTheHeader(t *testing.T) {
+	now := time.Now()
+	env := &gpu.Env{Members: func() []gpu.Member { return nil }, Timeout: 5 * time.Second}
+	a, g := alpha(t, now), gamma(t, now)
+
+	sum, err := env.Load(context.Background(), &a)
+	require.NoError(t, err)
+	assert.Equal(t, 6, sum.Total)
+	assert.Positive(t, sum.Measured)
+
+	sum, err = env.Load(context.Background(), &g)
+	require.NoError(t, err)
+	assert.Equal(t, gpu.Summary{Alloc: 2, Total: 4, Devices: 4}, sum, "no source: what the API says")
+
+	t.Run("a cluster without GPUs is not asked for them", func(t *testing.T) {
+		c := fakecluster.New(t, fakecluster.Options{Name: "plain"})
+		c.Add(fakecluster.Pod("default", "p"))
+		var n atomic.Int32
+		m := member(t, c, &fakecluster.GPUExporter{Readings: func() []fakecluster.GPUReading {
+			n.Add(1)
+			return nil
+		}}, `cluster="plain"`)
+
+		sum, err := env.Load(context.Background(), &m)
+		require.NoError(t, err)
+		assert.Zero(t, sum)
+		assert.Zero(t, n.Load(), "the source is not asked")
+	})
+
+	t.Run("a cluster that is not ready fails", func(t *testing.T) {
+		m := gpu.Member{Name: "down", Health: "failed"}
+		_, err := env.Load(context.Background(), &m)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `"down"`)
+	})
 }

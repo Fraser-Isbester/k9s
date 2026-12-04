@@ -56,11 +56,24 @@ func (c *ClusterInfo) hasMetrics() bool {
 }
 
 func (c *ClusterInfo) layout() {
-	for row, section := range []string{"Context", "Cluster", "User", "K9s Rev", "K8s Rev", "CPU", "MEM"} {
+	c.layoutSections(clusterSections)
+}
+
+func (c *ClusterInfo) layoutSections(sections []string) {
+	for row, section := range sections {
 		c.SetCell(row, 0, c.sectionCell(section))
 		c.SetCell(row, 1, c.infoCell(render.NAValue))
 	}
 }
+
+// revCol is the section of the version of k9s.
+const revCol = "K9s Rev"
+
+var (
+	clusterSections = []string{"Context", "Cluster", "User", revCol, "K8s Rev", cpuCol, memCol}
+	// A cluster with GPUs gives its row to them: the header has no room for more.
+	clusterGPUSections = []string{"Context", "User", revCol, "K8s Rev", cpuCol, memCol, "GPU"}
+)
 
 func (c *ClusterInfo) sectionCell(t string) *tview.TableCell {
 	cell := tview.NewTableCell(t + ":")
@@ -109,14 +122,21 @@ func (c *ClusterInfo) render(prev, curr *model.ClusterMeta) {
 		c.renderFleet(prev, curr)
 		return
 	}
-	c.layout()
+	gpus := curr.GPU != nil
+	if gpus {
+		c.layoutSections(clusterGPUSections)
+	} else {
+		c.layout()
+	}
 
 	context := curr.Context
 	if ic := ui.ROIndicator(c.app.Config.IsReadOnly(), c.app.Config.K9s.UI.NoIcons); ic != "" {
 		context += " " + ic
 	}
 	row := c.setCell(0, context)
-	row = c.setCell(row, curr.Cluster)
+	if !gpus {
+		row = c.setCell(row, curr.Cluster)
+	}
 	row = c.setCell(row, curr.User)
 	if curr.K9sLatest != "" {
 		row = c.setCell(row, fmt.Sprintf("%s ⚡️[cadetblue::b]%s", curr.K9sVer, curr.K9sLatest))
@@ -132,13 +152,16 @@ func (c *ClusterInfo) render(prev, curr *model.ClusterMeta) {
 			cpu, mem = c.withSource(cpu, &curr.Metrics), c.withSource(mem, &curr.Metrics)
 		}
 		row = c.setCell(row, cpu)
-		_ = c.setCell(row, mem)
+		row = c.setCell(row, mem)
 		if !curr.Metrics.Unread {
 			c.setDefCon(curr.Cpu, curr.Mem, flashed)
 		}
 	} else {
 		row = c.setCell(row, c.warnCell(render.NAValue))
-		_ = c.setCell(row, c.warnCell(render.NAValue))
+		row = c.setCell(row, c.warnCell(render.NAValue))
+	}
+	if gpus {
+		_ = c.setCell(row, c.gpuText(curr.GPU, 1))
 	}
 	c.updateStyle()
 }
