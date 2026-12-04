@@ -22,6 +22,8 @@ type Base struct {
 	vs         *config.ViewSetting
 	specs      ColumnSpecs
 	includeObj bool
+	// gpuCols is true while the table renders columns for GPUs, see Prepare.
+	gpuCols bool
 }
 
 func (b *Base) SetIncludeObject(f bool) {

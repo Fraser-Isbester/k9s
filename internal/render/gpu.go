@@ -134,10 +134,9 @@ func (g *GPU) Header(string) model1.Header {
 	if g.fleet.Load() {
 		h = append(h, model1.HeaderColumn{Name: model1.ClusterColName})
 	}
-	// A reading that is not known is blank in the cell, which sorts below any
-	// number, so that the unknown readings stay last in a sort that starts
-	// with the largest. It is shown as n/a.
-	right := model1.Attrs{Align: tview.AlignRight, Decorator: naIfBlank}
+	// A reading that is not known is blank in the cell and shown as n/a. It
+	// sorts after the readings that are known, whichever way they are sorted.
+	right := model1.Attrs{Align: tview.AlignRight, Decorator: naIfBlank, NALast: true}
 
 	return append(h,
 		model1.HeaderColumn{Name: colNode},
@@ -192,9 +191,14 @@ func (g *GPU) Render(o any, _ string, r *model1.Row) error {
 	if idx == "" {
 		idx = "-"
 	}
+	idle := idleText(e.Idle)
+	if e.AllocOnly && idle == "?" {
+		// Nothing is known of such a device, which is not a question to be asked.
+		idle = NAValue
+	}
 	r.Fields = append(r.Fields, node, idx, e.Model,
 		gpuPercent(e.Have&client.GPUUtil != 0, e.Util), gpuMem(e), gpuMemPercent(e),
-		gpuTemp(e), gpuPower(e), e.Namespace, pod, idleText(e.Idle), gpuAge(e))
+		gpuTemp(e), gpuPower(e), e.Namespace, pod, idle, gpuAge(e))
 
 	return nil
 }

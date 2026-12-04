@@ -80,7 +80,7 @@ func TestGPUUnknownIsNeverZero(t *testing.T) {
 	r := renderGPU(t, &g, e)
 
 	assert.Equal(t, "c\x1fn9|#2|ml/job", r.ID)
-	assert.Equal(t, model1.Fields{"c", "n9?", "-", "", "", "", "", "", "", "ml", "job +2", "?", "n/a"}, r.Fields)
+	assert.Equal(t, model1.Fields{"c", "n9?", "-", "", "", "", "", "", "", "ml", "job +2", "n/a", "n/a"}, r.Fields)
 
 	e.Have = client.GPUMemUsed
 	e.MemUsed = 3 << 30

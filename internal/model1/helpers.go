@@ -255,6 +255,12 @@ func lessCapacity(s1, s2 string) (less, equal bool) {
 	return c1 < c2, c1 == c2
 }
 
+// unknownFigure tells a cell that has no figure: blank, as the cells that are
+// shown as n/a are, or n/a.
+func unknownFigure(s string) bool {
+	return s == "" || s == naValue
+}
+
 func lessNumber(s1, s2 string) bool {
 	// A missing figure is below every number, so that the largest come first
 	// when sorting in descending order.
