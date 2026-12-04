@@ -42,8 +42,16 @@ func Kubeconfig(t testing.TB, cc ...*Cluster) string {
 func Config(t testing.TB, kubeconfig, context string) *client.Config {
 	t.Helper()
 
+	return ConfigWithTimeout(t, kubeconfig, context, 5*time.Second)
+}
+
+// ConfigWithTimeout is Config with a custom request timeout. Listing tens of
+// thousands of objects takes longer than the default.
+func ConfigWithTimeout(t testing.TB, kubeconfig, context string, d time.Duration) *client.Config {
+	t.Helper()
+
 	t.Setenv("KUBECACHEDIR", t.TempDir())
-	timeout := (5 * time.Second).String()
+	timeout := d.String()
 	flags := genericclioptions.NewConfigFlags(false)
 	flags.KubeConfig, flags.Context, flags.Timeout = &kubeconfig, &context, &timeout
 	cfg, err := client.NewConfig(flags).ForContext(context)
