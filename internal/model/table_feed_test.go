@@ -141,7 +141,10 @@ func TestFleetProgressiveFirstPaint(t *testing.T) {
 	st, _ := l.state("slow")
 	assert.Equal(t, model.ClusterPending, st)
 
-	eventually(t, func() bool { return l.has(client.ClusterFQN("slow", "default/web-slow")) }, "slow cluster filled in")
+	// Every answer of the slow cluster takes its latency: what it may do, its
+	// cache, then its rows.
+	require.Eventually(t, func() bool { return l.has(client.ClusterFQN("slow", "default/web-slow")) },
+		20*time.Second, 10*time.Millisecond, "slow cluster filled in")
 	d, _ := l.seen("slow")
 	assert.Greater(t, d, time.Second)
 	assert.Equal(t, model.ClusterOK, status(t, ta, "slow").State)
@@ -346,7 +349,10 @@ func TestFleetMembershipWhileOpen(t *testing.T) {
 	t.Run("a cluster joins", func(t *testing.T) {
 		require.NoError(t, e.fl.Dial(context.Background(), "north"))
 		e.ready(t)
+		// The table may have met north before it knew its resources: it has
+		// them from the next time it lists.
 		ta.Kick()
+		ta.ListAgain()
 		eventually(t, func() bool { return l.has(client.ClusterFQN("north", "default/web-north")) }, "north shown")
 		assert.Equal(t, 3, ta.Feeds())
 		eventually(t, func() bool { return ta.Subscriptions() == 3 }, "subscribed")

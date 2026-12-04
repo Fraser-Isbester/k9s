@@ -74,6 +74,9 @@ func (p *feedPart) status(cluster string) ClusterStatus {
 	return st
 }
 
+// syncPoll is how often a feed looks whether its caches are filled.
+const syncPoll = 10 * time.Millisecond
+
 // clusterFeed lists a resource on a cluster, on its own: when the cluster tells
 // of changes, and every refresh rate anyway. A cluster that is slow or down
 // holds up no other, and a change in one is listed and merged on its own.
@@ -86,6 +89,10 @@ type clusterFeed struct {
 	// wake asks the feed to list again.
 	wake chan struct{}
 	part atomic.Pointer[feedPart]
+	// cached tells that the resource is read from a cache, of the namespace
+	// cacheNS: owned by run.
+	cached  bool
+	cacheNS string
 
 	// seq numbers the listings by when they began, and committed is the last
 	// one whose result was kept: a listing is never replaced by an older one.
@@ -181,6 +188,12 @@ func (f *clusterFeed) run(ctx context.Context, done chan struct{}) {
 	for {
 		// Subscribed before listing, so what changes meanwhile is not missed.
 		cw.update(ctx)
+		f.cacheNS, f.cached = "", false
+		for k := range cw.subs {
+			if k.gvr == f.t.gvr.String() {
+				f.cacheNS, f.cached = k.ns, true
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -194,6 +207,10 @@ func (f *clusterFeed) run(ctx context.Context, done chan struct{}) {
 			}
 		}
 
+		if f.part.Load() == nil {
+			timeout, _ := f.t.fanoutTimings()
+			f.awaitSync(ctx, timeout)
+		}
 		began := time.Now()
 		changed := f.refresh(ctx)
 		took, end = time.Since(began), time.Now()
@@ -235,6 +252,32 @@ func (f *clusterFeed) refresh(ctx context.Context) bool {
 	}
 
 	return changed
+}
+
+// awaitSync waits, for no longer than timeout, for the cache of the resource
+// to hold what the cluster has: a cache that has not been filled yet answers
+// that there is nothing, and the first answer of a cluster is what is painted.
+func (f *clusterFeed) awaitSync(ctx context.Context, timeout time.Duration) {
+	fac := f.sess.Factory()
+	if fac == nil || !f.cached {
+		return
+	}
+	ns := f.cacheNS
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	tick := time.NewTicker(syncPoll)
+	defer tick.Stop()
+	for {
+		if ok, err := fac.HasSynced(f.t.gvr, ns); err != nil || ok {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // commit keeps the outcome of a listing, unless a later one was kept already.

@@ -50,6 +50,16 @@ func (t *Table) Fetches(cluster string) (n uint64, ok bool) {
 	return f.seq.Load(), true
 }
 
+// ListAgain asks every feed to list as it does when its refresh rate is up.
+func (t *Table) ListAgain() {
+	t.fan.mx.Lock()
+	defer t.fan.mx.Unlock()
+
+	for _, f := range t.fan.feeds {
+		f.nudge()
+	}
+}
+
 // Feeds returns how many clusters the table has a feed for.
 func (t *Table) Feeds() int {
 	t.fan.mx.Lock()
