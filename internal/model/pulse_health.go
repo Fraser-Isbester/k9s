@@ -110,6 +110,12 @@ func (h *PulseHealth) checkPulse(ctx context.Context, ns string, c HealthChan) e
 }
 
 func (h *PulseHealth) check(ctx context.Context, ns string, gvr *client.GVR) (HealthPoint, error) {
+	return checkResource(ctx, h.factory, ns, gvr)
+}
+
+// checkResource counts the resources of a kind in a namespace of the cluster
+// the factory reads, and how many of them are not healthy.
+func checkResource(ctx context.Context, f dao.Factory, ns string, gvr *client.GVR) (HealthPoint, error) {
 	meta, ok := lookupMeta(gvr)
 	if !ok {
 		meta = ResourceMeta{
@@ -121,7 +127,7 @@ func (h *PulseHealth) check(ctx context.Context, ns string, gvr *client.GVR) (He
 		meta.DAO = &dao.Resource{}
 	}
 
-	meta.DAO.Init(h.factory, gvr)
+	meta.DAO.Init(f, gvr)
 	oo, err := meta.DAO.List(ctx, ns)
 	if err != nil {
 		return HealthPoint{}, err
