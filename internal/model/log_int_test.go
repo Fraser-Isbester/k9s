@@ -6,6 +6,7 @@ package model
 import (
 	"context"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestUpdateLogs(t *testing.T) {
 		c <- dao.NewLogItemFromString("line" + strconv.Itoa(i))
 	}
 	time.Sleep(2 * time.Second)
-	assert.Equal(t, size, v.count)
+	assert.Equal(t, size, int(v.count.Load()))
 }
 
 func BenchmarkUpdateLogs(b *testing.B) {
@@ -67,7 +68,7 @@ func makeLogOpts(count int) *dao.LogOptions {
 }
 
 type mockLogView struct {
-	count int
+	count atomic.Int64
 }
 
 func newMockLogView() *mockLogView {
@@ -75,7 +76,7 @@ func newMockLogView() *mockLogView {
 }
 
 func (t *mockLogView) LogChanged(ll [][]byte) {
-	t.count += len(ll)
+	t.count.Add(int64(len(ll)))
 }
 func (*mockLogView) LogStop()        {}
 func (*mockLogView) LogCanceled()    {}
