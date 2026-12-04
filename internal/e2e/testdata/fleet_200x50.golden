@@ -1,6 +1,6 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all       <a>       Attach       <ctrl-k>  Kill            <s> Shell                                                    ____  __ ________
  Primary: alpha                                    <1> default   <ctrl-d>  Delete       <l>       Logs            <o> Show Node                                               |    |/  /   __   \______
- K9s Rev: ~ver                                                   <d>       Describe     <shift-l> Logs Fleet      <f> Show PortForward                                        |       /\____    /  ___/
+ K9s Rev: ~ver                                                   <d>       Describe     <shift-m> Logs Fleet      <f> Show PortForward                                        |       /\____    /  ___/
  CPU:     n/a                                                    <e>       Edit         <p>       Logs Previous   <t> Transfer                                                |    \   \  /    /\___  \
  MEM:     n/a                                                    <?>       Help         <shift-f> Port-Forward    <w> Warp To Namespace                                       |____|\__ \/____//____  /
                                                                  <shift-j> Jump Owner   <z>       Sanitize        <y> YAML                                                             \/           \/
