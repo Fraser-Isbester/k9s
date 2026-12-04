@@ -9,6 +9,7 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config/mock"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/watch"
 	"github.com/stretchr/testify/assert"
@@ -39,7 +40,7 @@ func TestRefreshClusterFailuresDoNotExit(t *testing.T) {
 	for range limit + 3 {
 		require.Error(t, a.refreshCluster(t.Context()))
 	}
-	assert.Equal(t, model.Failed, a.health.State())
+	assert.Equal(t, fleet.Failed, a.health.State())
 	assert.False(t, a.ConOK())
 	assert.Empty(t, ExitStatus)
 }

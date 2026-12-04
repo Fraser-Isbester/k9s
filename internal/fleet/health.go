@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Authors of K9s
 
-package model
+package fleet
 
 import "sync"
 
@@ -74,6 +74,16 @@ func (h *HealthTracker) Observe(ok bool) (state Health, changed bool) {
 	}
 
 	return h.state, h.state != prev
+}
+
+// Fail marks the connection Failed right away, e.g. when it could never be
+// established, regardless of the failure threshold.
+func (h *HealthTracker) Fail() {
+	h.mx.Lock()
+	defer h.mx.Unlock()
+
+	h.failures = max(h.failures+1, h.failAfter)
+	h.state = Failed
 }
 
 // State returns the current state.

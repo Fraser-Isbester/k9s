@@ -20,6 +20,7 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -53,7 +54,7 @@ type App struct {
 	clusterModel  *model.ClusterInfo
 	cmdHistory    *model.History
 	filterHistory *model.History
-	health        *model.HealthTracker
+	health        *fleet.HealthTracker
 	showHeader    bool
 	showLogo      bool
 	showCrumbs    bool
@@ -66,7 +67,7 @@ func NewApp(cfg *config.Config) *App {
 		cmdHistory:    model.NewHistory(model.MaxHistory),
 		filterHistory: model.NewHistory(model.MaxHistory),
 		Content:       NewPageStack(),
-		health:        model.NewHealthTracker(int(cfg.K9s.MaxConnRetry)),
+		health:        fleet.NewHealthTracker(int(cfg.K9s.MaxConnRetry)),
 	}
 	a.ReloadStyles()
 
@@ -91,7 +92,7 @@ func (a *App) UpdateClusterInfo() {
 // ConOK checks the connection is cool, returns false otherwise.
 func (a *App) ConOK() bool {
 	st := a.health.State()
-	return st == model.Connecting || st == model.Ready
+	return st == fleet.Connecting || st == fleet.Ready
 }
 
 // Init initializes the application.
@@ -407,8 +408,8 @@ func (a *App) refreshCluster(context.Context) error {
 	count := a.health.Failures()
 
 	switch state {
-	case model.Ready:
-		if prev == model.Degraded || prev == model.Failed {
+	case fleet.Ready:
+		if prev == fleet.Degraded || prev == fleet.Failed {
 			slog.Info("K8s connectivity restored", slogs.State, prev.String())
 			a.Status(model.FlashInfo, "K8s connectivity OK")
 			a.Flash().Info("K8s connectivity restored")
@@ -419,14 +420,14 @@ func (a *App) refreshCluster(context.Context) error {
 			a.ClearStatus(true)
 		}
 		a.factory.ValidatePortForwards()
-	case model.Degraded, model.Failed:
-		if prev == model.Connecting || prev == model.Ready {
+	case fleet.Degraded, fleet.Failed:
+		if prev == fleet.Connecting || prev == fleet.Ready {
 			if c != nil {
 				c.Stop()
 			}
 		}
-		if state == model.Failed {
-			if prev != model.Failed {
+		if state == fleet.Failed {
+			if prev != fleet.Failed {
 				slog.Error("K8s cluster unreachable", slogs.Retry, count, slogs.MaxRetries, maxConnRetry)
 				a.Flash().Errf("K8s cluster unreachable after %d attempts. k9s will keep retrying", count)
 			}
