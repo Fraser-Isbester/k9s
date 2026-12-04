@@ -3,7 +3,9 @@ package tchart
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
@@ -33,7 +35,12 @@ type Gauge struct {
 	state               State
 	resolution          int
 	deltaOK, deltaFault delta
+	compact, bare       bool
 }
+
+// DialRows is the height a dial needs inside its border: three rows of numerals
+// and a legend.
+const DialRows = 4
 
 // NewGauge returns a new gauge.
 func NewGauge(id string) *Gauge {
@@ -45,6 +52,24 @@ func NewGauge(id string) *Gauge {
 // SetResolution overrides the default number of digits to display.
 func (g *Gauge) SetResolution(n int) {
 	g.resolution = n
+}
+
+// SetCompact has the gauge print its counts on a line in place of the dial,
+// for cells too short to hold it: the numerals would spill over the neighbors.
+func (g *Gauge) SetCompact(b bool) {
+	g.mx.Lock()
+	defer g.mx.Unlock()
+
+	g.compact = b
+}
+
+// SetBare has a compact gauge give up its border when the cells are too short
+// for it.
+func (g *Gauge) SetBare(b bool) {
+	g.mx.Lock()
+	defer g.mx.Unlock()
+
+	g.bare = b
 }
 
 // IsDial returns true if chart is a dial
@@ -77,12 +102,19 @@ type number struct {
 
 // Draw draws the primitive.
 func (g *Gauge) Draw(sc tcell.Screen) {
+	g.mx.RLock()
+	g.SetBorder(!(g.compact && g.bare))
+	g.mx.RUnlock()
 	g.Component.Draw(sc)
 
 	g.mx.RLock()
 	defer g.mx.RUnlock()
 
 	rect := g.asRect()
+	if g.compact {
+		g.drawLine(sc, rect)
+		return
+	}
 	mid := image.Point{X: rect.Min.X + rect.Dx()/2, Y: rect.Min.Y + rect.Dy()/2 - 1}
 	var (
 		fmat = "%d"
@@ -110,6 +142,63 @@ func (g *Gauge) Draw(sc tcell.Screen) {
 		}
 		tview.Print(sc, legend, rect.Min.X, o.Y+3, rect.Dx(), tview.AlignCenter, tcell.ColorWhite)
 	}
+}
+
+// drawLine prints the counts at the right of a line, and the legend at its
+// left, on the first line of the cell. A cell with no border leaves a blank to
+// the one next to it.
+func (g *Gauge) drawLine(sc tcell.Screen, rect image.Rectangle) {
+	x, w := rect.Min.X, rect.Dx()
+	if g.bare {
+		w--
+	} else {
+		x, w = x+1, w-2
+	}
+	if w <= 0 || rect.Dy() <= 0 {
+		return
+	}
+	colors := g.colorForSeries()
+	paint := func(c tcell.Color, n int) string {
+		if n == 0 {
+			c = tcell.ColorGray
+		}
+		if c.Hex() < 0 {
+			c = tcell.ColorWhite
+		}
+
+		return fmt.Sprintf("[#%06x::b]%d", c.Hex(), n)
+	}
+	counts := paint(colors[0], g.state.OK) + fmt.Sprintf("[#%06x::]⠔", colors[0].Hex()) + paint(colors[1], g.state.Fault)
+	width := utf8.RuneCountInString(fmt.Sprintf("%d⠔%d", g.state.OK, g.state.Fault))
+
+	y := rect.Min.Y
+	tview.Print(sc, counts, x, y, w, tview.AlignRight, tcell.ColorWhite)
+	legend := squeeze(strings.TrimSpace(g.legend), w-width-1)
+	if legend == "" {
+		return
+	}
+	if g.HasFocus() {
+		legend = fmt.Sprintf("[%s:%s:]", g.focusFgColor, g.focusBgColor) + legend + "[::]"
+	}
+	tview.Print(sc, legend, x, y, w-width-1, tview.AlignLeft, tcell.ColorWhite)
+}
+
+// squeeze fits a name in a width, giving up its middle: the end of a name is
+// what tells resources apart.
+func squeeze(s string, width int) string {
+	r := []rune(s)
+	switch {
+	case width <= 0:
+		return ""
+	case len(r) <= width:
+		return s
+	case width == 1:
+		return "…"
+	}
+	head := width / 2
+	tail := width - 1 - head
+
+	return string(r[:head]) + "…" + string(r[len(r)-tail:])
 }
 
 func (g *Gauge) drawNum(sc tcell.Screen, o image.Point, n number, style tcell.Style) {
