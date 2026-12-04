@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/config/data"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
@@ -21,6 +22,13 @@ import (
 // connection can't be built or reached, the current connection, factory and
 // views are left untouched and an error is returned.
 func (a *App) swapConnection(name string) (*data.Context, error) {
+	return a.swapConnectionTo(name, nil)
+}
+
+// swapConnectionTo is swapConnection for a selection: the fleet is not
+// collapsed to the new primary but made to hold the selected contexts (see
+// replaceFleet).
+func (a *App) swapConnectionTo(name string, sel *config.FleetSelection) (*data.Context, error) {
 	oldConn := a.Conn()
 	if oldConn == nil || oldConn.Config() == nil {
 		return nil, errors.New("no active connection to switch from")
@@ -64,9 +72,10 @@ func (a *App) swapConnection(name string) (*data.Context, error) {
 
 	oldFactory := a.factory
 	a.factory = watch.NewFactory(newConn)
-	a.replaceFleet(oldFactory, newConn, name)
+	a.replaceFleet(oldFactory, newConn, name, sel)
 	if a.clusterModel == nil {
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
+		a.clusterModel.SetFleetSource(a.fleetView)
 		a.clusterModel.AddListener(a.clusterInfo())
 		a.clusterModel.AddListener(a.statusIndicator())
 	} else {

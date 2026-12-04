@@ -126,48 +126,108 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 
 	sel := FleetSelection{Name: fleetName}
 	if fleetName != "" {
-		f, ok := c.K9s.Fleets[fleetName]
-		if !ok || f == nil {
-			return FleetSelection{}, fmt.Errorf("fleet %q not found in config, available fleets: %s", fleetName, availableFleets(c.K9s.Fleets))
+		named, err := c.NamedFleet(fleetName)
+		if err != nil {
+			return FleetSelection{}, err
 		}
-		adhoc = splitContexts(f.Contexts)
-		sel.Aliases, sel.Colors = maps.Clone(f.Aliases), maps.Clone(f.Colors)
+		sel = named
+		adhoc = sel.Contexts
 	}
 	if len(adhoc) == 0 {
-		if fleetName != "" {
-			return FleetSelection{}, fmt.Errorf("fleet %q does not list any context", fleetName)
-		}
 		return FleetSelection{}, errors.New("--contexts does not list any context")
 	}
 	sel.Contexts = dedupe(adhoc)
 
-	var unknown []string
-	for _, n := range sel.Contexts {
-		if _, ok := raw.Contexts[n]; !ok {
-			unknown = append(unknown, n)
-		}
+	known := make([]string, 0, len(raw.Contexts))
+	for n := range raw.Contexts {
+		known = append(known, n)
 	}
-	if len(unknown) > 0 {
-		return FleetSelection{}, fmt.Errorf("contexts not found in kubeconfig: %s", strings.Join(unknown, ", "))
+	if ctxFlag != "" && !slices.Contains(sel.Contexts, ctxFlag) && len(unknownContexts(sel.Contexts, known)) == 0 {
+		return FleetSelection{}, fmt.Errorf("--context %q is not a member of the selected contexts: %s", ctxFlag, strings.Join(sel.Contexts, ", "))
 	}
-
-	switch {
-	case ctxFlag != "":
-		if !slices.Contains(sel.Contexts, ctxFlag) {
-			return FleetSelection{}, fmt.Errorf("--context %q is not a member of the selected contexts: %s", ctxFlag, strings.Join(sel.Contexts, ", "))
-		}
-		sel.Primary = ctxFlag
-	case slices.Contains(sel.Contexts, raw.CurrentContext):
-		sel.Primary = raw.CurrentContext
-	default:
-		sel.Primary = sel.Contexts[0]
-	}
-
-	if err := validateDecorations(sel); err != nil {
+	sel.Primary = PickPrimary(sel.Contexts, ctxFlag, raw.CurrentContext)
+	if err := ValidateSelection(sel, known); err != nil {
 		return FleetSelection{}, err
 	}
 
 	return sel, nil
+}
+
+// NamedFleet returns the selection of a fleet defined in the config file. Its
+// primary is left unset: see PickPrimary.
+func (c *Config) NamedFleet(name string) (FleetSelection, error) {
+	f, ok := c.K9s.Fleets[name]
+	if !ok || f == nil {
+		return FleetSelection{}, fmt.Errorf("fleet %q not found in config, available fleets: %s", name, availableFleets(c.K9s.Fleets))
+	}
+	ctxs := dedupe(splitContexts(f.Contexts))
+	if len(ctxs) == 0 {
+		return FleetSelection{}, fmt.Errorf("fleet %q does not list any context", name)
+	}
+
+	return FleetSelection{
+		Name:     name,
+		Contexts: ctxs,
+		Aliases:  maps.Clone(f.Aliases),
+		Colors:   maps.Clone(f.Colors),
+	}, nil
+}
+
+// FleetNames returns the sorted names of the fleets defined in the config.
+func (c *Config) FleetNames() []string {
+	return slices.Sorted(maps.Keys(c.K9s.Fleets))
+}
+
+// PickPrimary returns the first of the preferred contexts that is a member, or
+// else the first member.
+func PickPrimary(contexts []string, preferred ...string) string {
+	for _, p := range preferred {
+		if p != "" && slices.Contains(contexts, p) {
+			return p
+		}
+	}
+	if len(contexts) == 0 {
+		return ""
+	}
+
+	return contexts[0]
+}
+
+func unknownContexts(contexts, known []string) []string {
+	var unknown []string
+	for _, n := range contexts {
+		if !slices.Contains(known, n) {
+			unknown = append(unknown, n)
+		}
+	}
+
+	return unknown
+}
+
+// ValidateSelection checks a selection is one k9s can run: it names at least
+// one context, each exists in known, none is repeated, the primary is a member
+// and aliases and colors only decorate members without colliding.
+func ValidateSelection(sel FleetSelection, known []string) error {
+	if len(sel.Contexts) == 0 {
+		return errors.New("no context selected")
+	}
+	if unknown := unknownContexts(sel.Contexts, known); len(unknown) > 0 {
+		return fmt.Errorf("contexts not found in kubeconfig: %s", strings.Join(unknown, ", "))
+	}
+	if d := dedupe(sel.Contexts); len(d) != len(sel.Contexts) {
+		var dups []string
+		for i, n := range sel.Contexts {
+			if slices.Contains(sel.Contexts[:i], n) && !slices.Contains(dups, n) {
+				dups = append(dups, n)
+			}
+		}
+		return fmt.Errorf("duplicate contexts: %s", strings.Join(dups, ", "))
+	}
+	if !slices.Contains(sel.Contexts, sel.Primary) {
+		return fmt.Errorf("primary context %q is not a member of the selected contexts: %s", sel.Primary, strings.Join(sel.Contexts, ", "))
+	}
+
+	return validateDecorations(sel)
 }
 
 func validateDecorations(sel FleetSelection) error {

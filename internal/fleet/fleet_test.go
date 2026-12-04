@@ -206,6 +206,50 @@ func TestDialAbandonsHangingDialer(t *testing.T) {
 	assert.Contains(t, w.Err().Error(), "timed out")
 }
 
+func TestRemoveCancelsDialInFlight(t *testing.T) {
+	entered := make(chan struct{})
+	ended := make(chan error, 1)
+	dial := func(ctx context.Context, cfg *client.Config) (client.Connection, error) {
+		if ct, _ := cfg.CurrentContextName(); ct == "west" {
+			close(entered)
+			<-ctx.Done()
+			ended <- ctx.Err()
+			return nil, ctx.Err()
+		}
+		c, err := client.NewConnection(cfg, slog.Default())
+		if err != nil {
+			return nil, err
+		}
+
+		return c, nil
+	}
+	f, _ := setup(t, fleet.Options{Dialer: dial, DialTimeout: time.Minute}, "east", "west")
+
+	dialed := make(chan error, 1)
+	go func() { dialed <- f.Dial(context.Background(), "east", "west") }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("west was never dialed")
+	}
+
+	f.Remove("west")
+
+	select {
+	case err := <-ended:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the dial of the removed session was not canceled")
+	}
+	select {
+	case err := <-dialed:
+		require.NoError(t, err, "the caller's context is not what ended it")
+	case <-time.After(10 * time.Second):
+		t.Fatal("Dial did not return")
+	}
+	assert.Equal(t, []fleet.ClusterName{"east"}, sessionNames(f.Sessions()))
+}
+
 func TestDialContextCanceled(t *testing.T) {
 	f, _ := setup(t, fleet.Options{}, "east", "west")
 	ctx, cancel := context.WithCancel(context.Background())

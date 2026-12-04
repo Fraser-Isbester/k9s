@@ -123,6 +123,7 @@ func (a *App) Init(version string, _ int) error {
 		a.initFactory(ns)
 
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
+		a.clusterModel.SetFleetSource(a.fleetView)
 		a.clusterModel.AddListener(a.clusterInfo())
 		a.clusterModel.AddListener(a.statusIndicator())
 		if a.Conn().ConnectionOK() {
@@ -205,6 +206,10 @@ func (a *App) suggestCommand() model.SuggestionFunc {
 	contextNames, err := a.contextNames()
 	if err != nil {
 		slog.Error("Failed to list contexts", slogs.Error, err)
+	}
+	// Named fleets are selected like contexts: `ctx fleet:prod`.
+	for _, n := range a.fleetNames() {
+		contextNames = append(contextNames, "fleet:"+n)
 	}
 
 	return func(s string) (entries sort.StringSlice) {
@@ -350,7 +355,11 @@ func (a *App) Resume() {
 	var ctx context.Context
 	ctx, a.cancelFn = context.WithCancel(context.Background())
 
-	go a.clusterUpdater(ctx)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.clusterUpdater(ctx)
+	}()
 	a.startFleet(ctx)
 
 	if a.Config.K9s.UI.Reactive {
@@ -486,60 +495,18 @@ func (a *App) switchNS(ns string) error {
 	return a.setActiveNS(ns)
 }
 
+// switchContext switches to the context, or fleet, asked for by the command.
 func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
-	contextName, ok := ci.HasContext()
-	if (!ok || a.Config.ActiveContextName() == contextName) && !force {
+	arg, ok := ci.HasContext()
+	if !ok {
 		return nil
 	}
-	a.Halt()
-	defer a.Resume()
-	{
-		ct, err := a.swapConnection(contextName)
-		if err != nil {
-			return err
-		}
-		if cns, ok := ci.NSArg(); ok {
-			ct.Namespace.Active = cns
-		}
-		p := cmd.NewInterpreter(a.Config.ActiveView())
-		p.ResetContextArg()
-		if p.IsContextCmd() {
-			a.Config.SetActiveView(client.PodGVR.String())
-		}
-		ns := a.Config.ActiveNamespace()
-		_, nsExplicit := ci.NSArg()
-		if !nsExplicit && !a.isValidNS(ns) {
-			slog.Warn("Unable to validate namespace", slogs.Namespace, ns)
-			if err := a.Config.SetActiveNamespace(ns); err != nil {
-				return err
-			}
-		}
-		a.Flash().Infof("Using %q namespace", ns)
-
-		if err := a.Config.Save(true); err != nil {
-			slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
-		}
-
-		a.initFactory(ns)
-
-		if err := a.command.Reset(a.Config.ContextAliasesPath(), true); err != nil {
-			return err
-		}
-
-		slog.Debug("Switching Context",
-			slogs.Context, contextName,
-			slogs.Namespace, ns,
-			slogs.View, a.Config.ActiveView(),
-		)
-		a.Flash().Infof("Switching context to %q::%q", contextName, ns)
-		a.ReloadStyles()
-		a.gotoResource(a.Config.ActiveView(), "", true, true)
-		if a.clusterModel != nil {
-			go a.clusterModel.Reset(a.factory)
-		}
+	sel, err := a.selectionFor(arg)
+	if err != nil {
+		return err
 	}
 
-	return nil
+	return a.applyFleet(sel, ci, force)
 }
 
 func (a *App) initFactory(ns string) {

@@ -4,6 +4,7 @@
 package fleet
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -28,6 +29,9 @@ type Session struct {
 	context string
 	server  string
 	health  *HealthTracker
+	// life ends when the session is closed: it cancels dials in flight.
+	life    context.Context
+	endLife context.CancelFunc
 
 	mx      sync.RWMutex
 	conn    client.Connection
@@ -37,11 +41,26 @@ type Session struct {
 }
 
 func newSession(name ClusterName, ctx, server string, failAfter int) *Session {
+	life, end := context.WithCancel(context.Background())
+
 	return &Session{
 		name:    name,
 		context: ctx,
 		server:  server,
 		health:  NewHealthTracker(failAfter),
+		life:    life,
+		endLife: end,
+	}
+}
+
+// bind returns a context that is also done once the session is closed.
+func (s *Session) bind(ctx context.Context) (context.Context, context.CancelFunc) {
+	c, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.life, cancel)
+
+	return c, func() {
+		stop()
+		cancel()
 	}
 }
 
@@ -124,6 +143,7 @@ func (s *Session) Close() {
 	f := s.factory
 	s.conn, s.factory, s.closed = nil, nil, true
 	s.mx.Unlock()
+	s.endLife()
 
 	if f != nil {
 		f.Terminate()

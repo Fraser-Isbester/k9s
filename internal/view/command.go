@@ -193,20 +193,11 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 		p.Merge(comd)
 	}
 
-	if context, ok := p.HasContext(); ok {
-		if context != c.app.Config.ActiveContextName() {
-			if err := c.app.Config.Save(true); err != nil {
-				slog.Error("Config save failed during command exec", slogs.Error, err)
-			} else {
-				slog.Debug("Successfully saved config", slogs.Context, context)
-			}
-		}
-		if err := checkSwitchable(c.app, context); err != nil {
-			slog.Error("Unable to switch context", slogs.Error, err)
-			return err
-		}
-		if err := c.app.switchContext(p, false); err != nil {
-			return err
+	if _, ok := p.HasContext(); ok {
+		if err := c.app.useContextArg(p); err != nil {
+			// Nothing changed: tell about it and leave the current view be.
+			c.app.Flash().Err(err)
+			return nil
 		}
 	}
 

@@ -13,9 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
-	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
@@ -46,6 +44,13 @@ type fleetState struct {
 	flashFn func(model.FlashLevel, string)
 	// checkTimeout overrides fleetCheckTimeout.
 	checkTimeout time.Duration
+	// dialCtx is the context the background dials follow. It is the one
+	// given to startFleet.
+	dialCtx context.Context
+	// dialer overrides how the fleet connects to its members. Tests set it.
+	dialer fleet.Dialer
+	// restartFn, if set, is told each time the views are asked to restart.
+	restartFn func()
 }
 
 // Fleet returns the clusters the app is connected to. The primary connection
@@ -62,6 +67,7 @@ func (a *App) Fleet() *fleet.Fleet {
 func (a *App) initFleet() {
 	conn := a.Conn()
 	a.fleet = fleet.New(conn.Config(), fleet.Options{
+		Dialer:    a.dialer,
 		ProxyFor:  a.Config.K9s.ContextProxy,
 		FailAfter: int(a.Config.K9s.MaxConnRetry),
 		OnReady:   a.activateSession,
@@ -165,18 +171,26 @@ func (a *App) activateSession(s *fleet.Session) {
 // startFleet dials the other members of a fleet in the background, once, until
 // ctx is done.
 func (a *App) startFleet(ctx context.Context) {
-	if a.fleet == nil || !a.Config.FleetSelection().IsFleet() {
+	if a.fleet == nil {
 		return
 	}
 	a.fleetMx.Lock()
-	if a.dialed {
+	a.dialCtx = ctx
+	if !a.Config.FleetSelection().IsFleet() || a.dialed {
 		a.fleetMx.Unlock()
 		return
 	}
 	a.dialed = true
 	dctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	a.dialCancel, a.dialDone = cancel, done
+	prev := a.dialCancel
+	a.dialCancel = func() {
+		if prev != nil {
+			prev()
+		}
+		cancel()
+	}
+	a.dialDone = done
 	a.wg.Add(1)
 	a.fleetMx.Unlock()
 
@@ -221,7 +235,19 @@ func (a *App) dialFleet(ctx context.Context) error {
 // restartTop makes the view on top pick up the fleet that was just dialed: its
 // model context is built when it starts.
 func (a *App) restartTop() {
-	if a.flashFn != nil || !a.IsRunning() || !a.isFleet() {
+	if !a.isFleet() {
+		return
+	}
+	a.refreshViews()
+}
+
+// refreshViews restarts the view on top, whose merged tables then add or drop
+// the clusters of the fleet.
+func (a *App) refreshViews() {
+	if a.restartFn != nil {
+		a.restartFn()
+	}
+	if a.flashFn != nil || !a.IsRunning() {
 		return
 	}
 	a.QueueUpdateDraw(func() {
@@ -271,6 +297,9 @@ func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg
 	}
 	skipped := a.fleet.Skipped()
 	for _, n := range slices.Sorted(maps.Keys(skipped)) {
+		if !slices.Contains(sel.Contexts, n) {
+			continue
+		}
 		bad = append(bad, fmt.Sprintf("%s (%s)", n, shorten(skipped[n])))
 	}
 
@@ -413,47 +442,6 @@ func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
 	case (prev == fleet.Degraded || prev == fleet.Failed) && st == fleet.Ready:
 		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", s.Name()))
 	}
-}
-
-// replaceFleet makes the fleet follow a context switch: it collapses to the
-// single, new primary session. Sessions and in-flight dials are dropped, and
-// the previous factory is terminated exactly once, by its session.
-func (a *App) replaceFleet(oldFactory *watch.Factory, conn client.Connection, name string) {
-	a.fleetMx.Lock()
-	if a.dialCancel != nil {
-		a.dialCancel()
-	}
-	a.dialed, a.dialCancel = false, nil
-	a.seen = nil
-	a.fleetMx.Unlock()
-
-	owned := false
-	if a.fleet != nil {
-		for _, s := range a.fleet.Sessions() {
-			owned = owned || (oldFactory != nil && s.Factory() == oldFactory)
-			a.fleet.Remove(s.Name())
-		}
-	}
-	if !owned && oldFactory != nil {
-		oldFactory.Terminate()
-		dao.ReleaseMeta(oldFactory)
-	}
-
-	sel := a.Config.FleetSelection()
-	a.Config.SetFleetSelection(config.FleetSelection{
-		Contexts: []string{name},
-		Primary:  name,
-		Aliases:  keepKey(sel.Aliases, name),
-		Colors:   keepKey(sel.Colors, name),
-	})
-	if a.fleet == nil {
-		return
-	}
-	if _, err := a.fleet.Adopt(conn, a.factory); err != nil {
-		slog.Error("Unable to adopt the new connection", slogs.Context, name, slogs.Error, err)
-		return
-	}
-	a.noteSeen(fleet.ClusterName(name), fleet.Ready)
 }
 
 func keepKey(m map[string]string, k string) map[string]string {

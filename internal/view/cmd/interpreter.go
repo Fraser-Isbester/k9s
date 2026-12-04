@@ -78,7 +78,7 @@ func (c *Interpreter) grok() {
 			line = ""
 		}
 	}
-	ff = strings.Fields(line)
+	ff = joinContextList(strings.Fields(line), contextCmd.Has(c.cmd))
 	if lbls != "" {
 		ff = append(ff, lbls)
 	}
@@ -221,7 +221,7 @@ func (c *Interpreter) ContextArg() (string, bool) {
 
 // ResetContextArg deletes context arg.
 func (c *Interpreter) ResetContextArg() {
-	delete(c.args, contextFlag)
+	delete(c.args, contextKey)
 }
 
 // DirArg returns the directory is present.

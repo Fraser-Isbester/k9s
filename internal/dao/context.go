@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
@@ -37,14 +38,19 @@ func (c *Context) Get(_ context.Context, path string) (runtime.Object, error) {
 }
 
 // List all Contexts on the current cluster.
-func (c *Context) List(context.Context, string) ([]runtime.Object, error) {
+func (c *Context) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 	ctxs, err := c.config().Contexts()
 	if err != nil {
 		return nil, err
 	}
+	lookup, _ := ctx.Value(internal.KeyFleetInfo).(render.FleetLookup)
 	cc := make([]runtime.Object, 0, len(ctxs))
 	for k, v := range ctxs {
-		cc = append(cc, render.NewNamedContext(c.config(), k, v))
+		nc := render.NewNamedContext(c.config(), k, v)
+		if lookup != nil {
+			nc.Fleet, nc.Health = lookup(k)
+		}
+		cc = append(cc, nc)
 	}
 
 	return cc, nil

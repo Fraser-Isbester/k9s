@@ -4,23 +4,31 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/slogs"
 	"k8s.io/apimachinery/pkg/util/cache"
 )
 
 const (
+	// fleetFetchTimeout bounds how long a refresh waits on the members of a fleet.
+	fleetFetchTimeout = 2 * time.Second
+	// fleetFetchers is the number of members queried at once.
+	fleetFetchers = 4
+
 	k9sGitURL       = "https://api.github.com/repos/derailed/k9s/releases/latest"
 	cacheSize       = 10
 	cacheExpiry     = 1 * time.Hour
@@ -43,7 +51,85 @@ type ClusterMeta struct {
 	K9sVer, K9sLatest   string
 	K8sVer              string
 	Cpu, Mem, Ephemeral int
+	// Fleet describes the fleet in fleet mode. It is nil with a single cluster.
+	Fleet *FleetMeta
 }
+
+// FleetMember describes a cluster of the fleet.
+type FleetMember struct {
+	// Name is the cluster (context) name.
+	Name string
+	// Alias is the short display name, blank if none.
+	Alias string
+	// Color is the configured display color, blank if none.
+	Color string
+	// Version is the server version, blank if unknown.
+	Version string
+	Health  fleet.Health
+}
+
+// Label is the name a member goes by.
+func (m FleetMember) Label() string {
+	if m.Alias != "" {
+		return m.Alias
+	}
+
+	return m.Name
+}
+
+// FleetMeta describes the fleet: the primary comes first among its members.
+type FleetMeta struct {
+	// Name is the fleet name, blank for an ad-hoc fleet.
+	Name    string
+	Members []FleetMember
+}
+
+// Ready returns the number of members that are ready.
+func (f *FleetMeta) Ready() int {
+	var n int
+	for _, m := range f.Members {
+		if m.Health == fleet.Ready {
+			n++
+		}
+	}
+
+	return n
+}
+
+// Label is the name of the fleet.
+func (f *FleetMeta) Label() string {
+	if f.Name == "" {
+		return "ad-hoc"
+	}
+
+	return f.Name
+}
+
+func fleetDiffers(a, b *FleetMeta) bool {
+	if a == nil || b == nil {
+		return a != b
+	}
+
+	return a.Name != b.Name || !slices.Equal(a.Members, b.Members)
+}
+
+// FleetRef is a cluster of the fleet, as the header fetches its details.
+type FleetRef struct {
+	Name, Alias, Color string
+	Health             fleet.Health
+	// Version fetches the server version. It is nil if the cluster has no
+	// connection.
+	Version func(context.Context) (string, error)
+}
+
+// FleetView lists the clusters of the fleet, the primary first.
+type FleetView struct {
+	Name    string
+	Members []FleetRef
+}
+
+// FleetSource returns the fleet, or nil with a single cluster.
+type FleetSource func() *FleetView
 
 // NewClusterMeta returns a new instance.
 func NewClusterMeta() *ClusterMeta {
@@ -65,6 +151,10 @@ func (c *ClusterMeta) Deltas(n *ClusterMeta) bool {
 		return true
 	}
 
+	if fleetDiffers(c.Fleet, n.Fleet) {
+		return true
+	}
+
 	return c.Context != n.Context ||
 		c.Cluster != n.Cluster ||
 		c.User != n.User ||
@@ -83,6 +173,11 @@ type ClusterInfo struct {
 	listeners []ClusterInfoListener
 	cache     *cache.LRUExpireCache
 	mx        sync.RWMutex
+
+	fleetFn  FleetSource
+	versions map[string]string
+	// fetchTimeout bounds the wait for the members of a fleet.
+	fetchTimeout time.Duration
 }
 
 // NewClusterInfo returns a new instance.
@@ -124,6 +219,86 @@ func (c *ClusterInfo) Reset(f dao.Factory) {
 	c.Refresh()
 }
 
+// SetFleetSource has the model describe the fleet in fleet mode.
+func (c *ClusterInfo) SetFleetSource(fn FleetSource) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	c.fleetFn = fn
+}
+
+// SetFleetFetchTimeout bounds how long a refresh waits on the members of a
+// fleet. Zero restores the default.
+func (c *ClusterInfo) SetFleetFetchTimeout(d time.Duration) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	c.fetchTimeout = d
+}
+
+// fleetMeta describes the fleet. Versions are fetched concurrently, a few at
+// a time, and waited for at most fetchTimeout: a slow member keeps the version
+// last seen, and its answer is kept for the next refresh.
+func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
+	c.mx.Lock()
+	if c.versions == nil {
+		c.versions = make(map[string]string)
+	}
+	timeout := cmp.Or(c.fetchTimeout, fleetFetchTimeout)
+	c.mx.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	sem := make(chan struct{}, fleetFetchers)
+	done := make(chan struct{}, len(v.Members))
+	var pending int
+	for _, m := range v.Members {
+		if m.Version == nil || (m.Health != fleet.Ready && m.Health != fleet.Degraded) {
+			continue
+		}
+		pending++
+		go func() {
+			defer func() { done <- struct{}{} }()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			ver, err := m.Version(ctx)
+			if err != nil || ver == "" {
+				return
+			}
+			c.mx.Lock()
+			c.versions[m.Name] = ver
+			c.mx.Unlock()
+		}()
+	}
+wait:
+	for ; pending > 0; pending-- {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			break wait
+		}
+	}
+
+	c.mx.Lock()
+	defer c.mx.Unlock()
+	meta := &FleetMeta{Name: v.Name, Members: make([]FleetMember, 0, len(v.Members))}
+	for _, m := range v.Members {
+		meta.Members = append(meta.Members, FleetMember{
+			Name:    m.Name,
+			Alias:   m.Alias,
+			Color:   m.Color,
+			Version: c.versions[m.Name],
+			Health:  m.Health,
+		})
+	}
+
+	return meta
+}
+
 // Rebind points the model to a new factory without refreshing.
 // Use it when the connection backing the factory changed.
 func (c *ClusterInfo) Rebind(f dao.Factory) {
@@ -155,6 +330,14 @@ func (c *ClusterInfo) Refresh() {
 			data.Cpu, data.Mem, data.Ephemeral = mx.PercCPU, mx.PercMEM, mx.PercEphemeral
 		}
 	}
+	c.mx.RLock()
+	fleetFn := c.fleetFn
+	c.mx.RUnlock()
+	if fleetFn != nil {
+		if v := fleetFn(); v != nil && len(v.Members) > 1 {
+			data.Fleet = c.fleetMeta(v)
+		}
+	}
 	data.K9sVer = c.version
 	v1 := NewSemVer(data.K9sVer)
 
@@ -169,8 +352,11 @@ func (c *ClusterInfo) Refresh() {
 		data.K9sLatest = ""
 	}
 
-	if c.data.Deltas(data) {
-		c.fireMetaChanged(c.data, data)
+	c.mx.RLock()
+	prev := c.data
+	c.mx.RUnlock()
+	if prev.Deltas(data) {
+		c.fireMetaChanged(prev, data)
 	} else {
 		c.fireNoMetaChanged(data)
 	}

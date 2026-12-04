@@ -489,6 +489,18 @@ k9s --fleet prod --context prod-euw1 # --context selects the primary cluster, wh
 
 Without `--context`, the primary is the kubeconfig current-context if it is a member, else the first listed context. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
 
+The fleet can be changed from inside K9s. The `@` argument of a command, and the `:ctx` command, take:
+
+```text
+:pods @prod-use1                  # one context: switch to it (leaves the fleet)
+:pods @prod-use1,prod-euw1        # ad-hoc fleet; the current primary stays primary if it is a member, else the first one is
+:ctx prod-use1,prod-euw1          # same, with the context command
+:ctx *                            # every context of the kubeconfig, the current one stays primary
+:pods @fleet:prod  /  :ctx fleet:prod   # a fleet from config
+```
+
+In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health, and the header lists the members. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
+
 
 Clipboard behavior can also be controlled via environment variables:
 

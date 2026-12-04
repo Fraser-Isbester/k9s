@@ -38,4 +38,5 @@ const (
 	KeyEnableImgScan ContextKey = "vulScan"
 	KeyFleet         ContextKey = "fleet"
 	KeyClusterPin    ContextKey = "clusterPin"
+	KeyFleetInfo     ContextKey = "fleetInfo"
 )

@@ -4,6 +4,9 @@
 package ui
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -209,6 +212,12 @@ func (s *SelectTable) markRange(prev, curr int) {
 		}
 		s.SetSelectedStyle(tcell.StyleDefault.Foreground(cell.BackgroundColor).Background(cell.Color).Attributes(tcell.AttrBold))
 	}
+}
+
+// MarkedItems returns the marked items, sorted. Unlike GetSelectedItems it
+// ignores the selection.
+func (s *SelectTable) MarkedItems() []string {
+	return slices.Sorted(maps.Keys(s.marks))
 }
 
 // IsMarked returns true if this item was marked.

@@ -194,6 +194,8 @@ func (f *Fleet) register(contexts []string, servers map[string]string) ([]*Sessi
 // dialInto dials the session's context, waiting for a free slot first, and
 // records the outcome on the session.
 func (f *Fleet) dialInto(ctx context.Context, s *Session) error {
+	ctx, cancel := s.bind(ctx)
+	defer cancel()
 	conn, err := f.dial(ctx, s.context)
 	if err != nil {
 		s.fail(err)
@@ -317,6 +319,8 @@ func (f *Fleet) Redial(ctx context.Context, name ClusterName) error {
 	if !ok {
 		return fmt.Errorf("unknown cluster %q", name)
 	}
+	ctx, cancel := s.bind(ctx)
+	defer cancel()
 	conn, err := f.dial(ctx, s.context)
 	if err != nil {
 		if s.Conn() == nil {
