@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/slogs"
+	"github.com/derailed/k9s/internal/watch"
+)
+
+const (
+	// fleetCheckTimeout bounds how long a health check round waits on members.
+	fleetCheckTimeout = 15 * time.Second
+	maxErrLen         = 60
+)
+
+// fleetState holds the bookkeeping of the app's fleet.
+type fleetState struct {
+	fleet *fleet.Fleet
+
+	fleetMx    sync.Mutex
+	dialed     bool
+	dialCancel context.CancelFunc
+	dialDone   chan struct{}
+	seen       map[fleet.ClusterName]fleet.Health
+	checking   map[fleet.ClusterName]bool
+	wg         sync.WaitGroup
+
+	// flashFn shows a message through the UI event loop. Tests replace it.
+	flashFn func(model.FlashLevel, string)
+	// checkTimeout overrides fleetCheckTimeout.
+	checkTimeout time.Duration
+}
+
+// Fleet returns the clusters the app is connected to. The primary connection
+// is its first session.
+func (a *App) Fleet() *fleet.Fleet {
+	return a.fleet
+}
+
+// initFleet creates the fleet and adopts the primary connection and factory
+// as its first session. A connection that is not usable yet is not adopted: the
+// fleet stays empty, as k9s can run without a reachable cluster.
+func (a *App) initFleet() {
+	conn := a.Conn()
+	a.fleet = fleet.New(conn.Config(), fleet.Options{
+		ProxyFor:  a.Config.K9s.ContextProxy,
+		FailAfter: int(a.Config.K9s.MaxConnRetry),
+		OnReady:   a.activateSession,
+	})
+	if !conn.ConnectionOK() {
+		slog.Warn("Primary connection is not ready. Starting with an empty fleet")
+		return
+	}
+	if _, err := a.fleet.Adopt(conn, a.factory); err != nil {
+		slog.Error("Unable to adopt the primary connection", slogs.Error, err)
+		return
+	}
+	a.noteSeen(fleet.ClusterName(conn.ActiveContext()), fleet.Ready)
+}
+
+func (a *App) primarySession() *fleet.Session {
+	if a.fleet == nil {
+		return nil
+	}
+
+	return a.fleet.Primary()
+}
+
+// factories returns the factory of every connected session, plus the app's own
+// if it is not part of the fleet.
+func (a *App) factories() []*watch.Factory {
+	var ff []*watch.Factory
+	if a.fleet != nil {
+		for _, s := range a.fleet.Sessions() {
+			if f := s.Factory(); f != nil {
+				ff = append(ff, f)
+			}
+		}
+	}
+	if a.factory != nil && !slices.Contains(ff, a.factory) {
+		ff = append(ff, a.factory)
+	}
+
+	return ff
+}
+
+// setActiveNS applies a namespace to every factory. Only a failure on the
+// app's own factory is reported: others merely get logged.
+func (a *App) setActiveNS(ns string) error {
+	var err error
+	for _, f := range a.factories() {
+		e := f.SetActiveNS(ns)
+		switch {
+		case e == nil:
+		case f == a.factory:
+			err = e
+		default:
+			slog.Warn("Unable to set namespace on cluster",
+				slogs.Context, f.Client().ActiveContext(), slogs.Namespace, ns, slogs.Error, e)
+		}
+	}
+
+	return err
+}
+
+// activateSession starts a connected session's factory for the active
+// namespace and loads its resource metadata.
+func (a *App) activateSession(s *fleet.Session) {
+	f := s.Factory()
+	if f == nil {
+		return
+	}
+	f.Terminate()
+	f.Start(a.Config.ActiveNamespace())
+	if err := s.Meta().LoadResources(f); err != nil {
+		slog.Warn("Unable to load resources", slogs.Context, s.Context(), slogs.Error, err)
+	}
+	a.noteSeen(s.Name(), fleet.Ready)
+}
+
+// startFleet dials the other members of a fleet in the background, once, until
+// ctx is done.
+func (a *App) startFleet(ctx context.Context) {
+	if a.fleet == nil || !a.Config.FleetSelection().IsFleet() {
+		return
+	}
+	a.fleetMx.Lock()
+	if a.dialed {
+		a.fleetMx.Unlock()
+		return
+	}
+	a.dialed = true
+	dctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	a.dialCancel, a.dialDone = cancel, done
+	a.wg.Add(1)
+	a.fleetMx.Unlock()
+
+	go func() {
+		defer a.wg.Done()
+		defer close(done)
+		defer cancel()
+		if err := a.dialFleet(dctx); err != nil && ctx.Err() != nil {
+			// Interrupted: let the next Resume try again.
+			a.fleetMx.Lock()
+			a.dialed = false
+			a.fleetMx.Unlock()
+		}
+	}()
+}
+
+// dialFleet connects the members that are not the primary and flashes a
+// summary. It returns an error only if ctx ended before dialing completed.
+func (a *App) dialFleet(ctx context.Context) error {
+	sel := a.Config.FleetSelection()
+	primary := a.Conn().ActiveContext()
+	others := slices.DeleteFunc(slices.Clone(sel.Contexts), func(c string) bool { return c == primary })
+
+	err := a.fleet.Dial(ctx, others...)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, s := range a.fleet.Sessions() {
+		a.noteSeen(s.Name(), s.Health())
+	}
+	if err != nil {
+		a.flash(model.FlashWarn, fmt.Sprintf("Fleet %s: %v", fleetLabel(sel), err))
+		return nil
+	}
+	lvl, msg := a.fleetSummary(sel)
+	a.flash(lvl, msg)
+
+	return nil
+}
+
+func fleetLabel(sel config.FleetSelection) string {
+	if sel.Name == "" {
+		return "ad-hoc"
+	}
+
+	return sel.Name
+}
+
+func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg string) {
+	total, ready := len(sel.Contexts), len(a.fleet.Ready())
+	msg = fmt.Sprintf("Fleet %s: %d/%d clusters ready", fleetLabel(sel), ready, total)
+	if ready >= total {
+		return model.FlashInfo, msg
+	}
+
+	var bad []string
+	for _, s := range a.fleet.Sessions() {
+		if s.Health() == fleet.Ready {
+			continue
+		}
+		reason := "unreachable"
+		if err := s.Err(); err != nil {
+			reason = shorten(err.Error())
+		}
+		bad = append(bad, fmt.Sprintf("%s (%s)", s.Name(), reason))
+	}
+	skipped := a.fleet.Skipped()
+	for _, n := range slices.Sorted(maps.Keys(skipped)) {
+		bad = append(bad, fmt.Sprintf("%s (%s)", n, shorten(skipped[n])))
+	}
+
+	return model.FlashWarn, msg + ": " + strings.Join(bad, ", ")
+}
+
+func shorten(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	if len(s) > maxErrLen {
+		s = s[:maxErrLen] + "..."
+	}
+
+	return s
+}
+
+// flash shows a message through the UI event loop.
+func (a *App) flash(l model.FlashLevel, msg string) {
+	if a.flashFn != nil {
+		a.flashFn(l, msg)
+		return
+	}
+	a.QueueUpdateDraw(func() {
+		a.Flash().SetMessage(l, msg)
+	})
+}
+
+func (a *App) noteSeen(n fleet.ClusterName, h fleet.Health) fleet.Health {
+	a.fleetMx.Lock()
+	defer a.fleetMx.Unlock()
+
+	if a.seen == nil {
+		a.seen = make(map[fleet.ClusterName]fleet.Health)
+	}
+	prev := a.seen[n]
+	a.seen[n] = h
+
+	return prev
+}
+
+func (a *App) beginCheck(n fleet.ClusterName) bool {
+	a.fleetMx.Lock()
+	defer a.fleetMx.Unlock()
+
+	if a.checking[n] {
+		return false
+	}
+	if a.checking == nil {
+		a.checking = make(map[fleet.ClusterName]bool)
+	}
+	a.checking[n] = true
+
+	return true
+}
+
+func (a *App) endCheck(n fleet.ClusterName) {
+	a.fleetMx.Lock()
+	delete(a.checking, n)
+	a.fleetMx.Unlock()
+}
+
+// goCheckFleet checks the non-primary sessions in the background.
+func (a *App) goCheckFleet(ctx context.Context) {
+	if a.fleet == nil || len(a.fleet.Sessions()) < 2 {
+		return
+	}
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.checkFleet(ctx)
+	}()
+}
+
+// checkFleet health checks every session but the primary, concurrently, and
+// waits for them for a bounded time. A member that is slow keeps being checked
+// on its own, and is skipped by later rounds until it answers.
+func (a *App) checkFleet(ctx context.Context) {
+	if a.fleet == nil {
+		return
+	}
+	primary := a.fleet.Primary()
+	var round sync.WaitGroup
+	for _, s := range a.fleet.Sessions() {
+		if s == primary || !a.beginCheck(s.Name()) {
+			continue
+		}
+		round.Add(1)
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			defer round.Done()
+			defer a.endCheck(s.Name())
+			a.checkSession(ctx, s)
+		}()
+	}
+
+	done := make(chan struct{})
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		round.Wait()
+		close(done)
+	}()
+	timeout := cmpDuration(a.checkTimeout, fleetCheckTimeout)
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-time.After(timeout):
+		slog.Warn("Fleet health check timed out", slogs.Duration, timeout)
+	}
+}
+
+func cmpDuration(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+
+	return def
+}
+
+func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
+	if s.Conn() == nil {
+		// Never reached, or lost: dial again, on the check cadence.
+		if s.Health() != fleet.Failed {
+			return
+		}
+		if err := a.fleet.Redial(ctx, s.Name()); err != nil {
+			slog.Debug("Redial failed", slogs.Context, s.Context(), slogs.Error, err)
+			return
+		}
+		a.noteSeen(s.Name(), fleet.Ready)
+		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", s.Name()))
+		return
+	}
+
+	st := s.Check()
+	prev := a.noteSeen(s.Name(), st)
+	switch {
+	case prev == fleet.Ready && (st == fleet.Degraded || st == fleet.Failed):
+		a.flash(model.FlashWarn, fmt.Sprintf("Cluster %s is unreachable", s.Name()))
+	case (prev == fleet.Degraded || prev == fleet.Failed) && st == fleet.Ready:
+		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", s.Name()))
+	}
+}
+
+// replaceFleet makes the fleet follow a context switch: it collapses to the
+// single, new primary session. Sessions and in-flight dials are dropped, and
+// the previous factory is terminated exactly once, by its session.
+func (a *App) replaceFleet(oldFactory *watch.Factory, conn client.Connection, name string) {
+	a.fleetMx.Lock()
+	if a.dialCancel != nil {
+		a.dialCancel()
+	}
+	a.dialed, a.dialCancel = false, nil
+	a.seen = nil
+	a.fleetMx.Unlock()
+
+	owned := false
+	if a.fleet != nil {
+		for _, s := range a.fleet.Sessions() {
+			owned = owned || (oldFactory != nil && s.Factory() == oldFactory)
+			a.fleet.Remove(s.Name())
+		}
+	}
+	if !owned && oldFactory != nil {
+		oldFactory.Terminate()
+		dao.ReleaseMeta(oldFactory)
+	}
+
+	sel := a.Config.FleetSelection()
+	a.Config.SetFleetSelection(config.FleetSelection{
+		Contexts: []string{name},
+		Primary:  name,
+		Aliases:  keepKey(sel.Aliases, name),
+		Colors:   keepKey(sel.Colors, name),
+	})
+	if a.fleet == nil {
+		return
+	}
+	if _, err := a.fleet.Adopt(conn, a.factory); err != nil {
+		slog.Error("Unable to adopt the new connection", slogs.Context, name, slogs.Error, err)
+		return
+	}
+	a.noteSeen(fleet.ClusterName(name), fleet.Ready)
+}
+
+func keepKey(m map[string]string, k string) map[string]string {
+	if v, ok := m[k]; ok {
+		return map[string]string{k: v}
+	}
+
+	return nil
+}
+
+// closeFleet stops dialing and closes every session.
+func (a *App) closeFleet() {
+	a.fleetMx.Lock()
+	if a.dialCancel != nil {
+		a.dialCancel()
+	}
+	a.fleetMx.Unlock()
+	if a.fleet != nil {
+		a.fleet.Close()
+	}
+}

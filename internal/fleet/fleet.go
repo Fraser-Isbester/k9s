@@ -49,6 +49,10 @@ type Options struct {
 	// ProxyFor optionally returns the proxy to use for a context. A nil proxy
 	// clears the one inherited from the base config.
 	ProxyFor func(context string) (ProxyFunc, error)
+	// OnReady is called each time Dial or Redial connects a session, once the
+	// session is usable. It runs on the dialing goroutine and must not call
+	// back into Dial or Redial.
+	OnReady func(*Session)
 }
 
 // Fleet is a set of cluster sessions. It is safe for concurrent use.
@@ -198,6 +202,7 @@ func (f *Fleet) dialInto(ctx context.Context, s *Session) error {
 	if !s.connect(conn, watch.NewFactory(conn)) {
 		return errors.New("session closed while dialing")
 	}
+	f.ready(s)
 
 	return nil
 }
@@ -322,8 +327,15 @@ func (f *Fleet) Redial(ctx context.Context, name ClusterName) error {
 	if !s.connect(conn, watch.NewFactory(conn)) {
 		return fmt.Errorf("cluster %q was removed while redialing", name)
 	}
+	f.ready(s)
 
 	return nil
+}
+
+func (f *Fleet) ready(s *Session) {
+	if f.opts.OnReady != nil {
+		f.opts.OnReady(s)
+	}
 }
 
 // Remove drops a session from the fleet and closes it.

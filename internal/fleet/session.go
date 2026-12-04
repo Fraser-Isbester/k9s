@@ -83,6 +83,9 @@ func (s *Session) Meta() *dao.Meta {
 // Health returns the current health.
 func (s *Session) Health() Health { return s.health.State() }
 
+// Failures returns the current count of consecutive failed health checks.
+func (s *Session) Failures() int { return s.health.Failures() }
+
 // Err returns the last dial or connectivity error, if any.
 func (s *Session) Err() error {
 	s.mx.RLock()

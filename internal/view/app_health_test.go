@@ -23,6 +23,8 @@ type toggleConn struct {
 }
 
 func (c *toggleConn) CheckConnectivity() bool { return c.up.Load() }
+func (*toggleConn) ActiveContext() string     { return "ct-1" }
+func (*toggleConn) ConnectionOK() bool        { return true }
 
 func TestRefreshClusterFailuresDoNotExit(t *testing.T) {
 	cfg := mock.NewMockConfig(t)
@@ -32,6 +34,8 @@ func TestRefreshClusterFailuresDoNotExit(t *testing.T) {
 	a := NewApp(cfg)
 	a.factory = watch.NewFactory(conn)
 	a.clusterModel = model.NewClusterInfo(a.factory, "v", cfg.K9s)
+	a.initFleet()
+	require.NotNil(t, a.primarySession())
 
 	limit := int(cfg.K9s.MaxConnRetry)
 	require.Positive(t, limit)
@@ -40,7 +44,7 @@ func TestRefreshClusterFailuresDoNotExit(t *testing.T) {
 	for range limit + 3 {
 		require.Error(t, a.refreshCluster(t.Context()))
 	}
-	assert.Equal(t, fleet.Failed, a.health.State())
+	assert.Equal(t, fleet.Failed, a.primarySession().Health())
 	assert.False(t, a.ConOK())
 	assert.Empty(t, ExitStatus)
 }

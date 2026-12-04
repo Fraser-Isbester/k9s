@@ -54,10 +54,10 @@ type App struct {
 	clusterModel  *model.ClusterInfo
 	cmdHistory    *model.History
 	filterHistory *model.History
-	health        *fleet.HealthTracker
 	showHeader    bool
 	showLogo      bool
 	showCrumbs    bool
+	fleetState
 }
 
 // NewApp returns a K9s app instance.
@@ -67,7 +67,6 @@ func NewApp(cfg *config.Config) *App {
 		cmdHistory:    model.NewHistory(model.MaxHistory),
 		filterHistory: model.NewHistory(model.MaxHistory),
 		Content:       NewPageStack(),
-		health:        fleet.NewHealthTracker(int(cfg.K9s.MaxConnRetry)),
 	}
 	a.ReloadStyles()
 
@@ -91,7 +90,12 @@ func (a *App) UpdateClusterInfo() {
 
 // ConOK checks the connection is cool, returns false otherwise.
 func (a *App) ConOK() bool {
-	st := a.health.State()
+	s := a.primarySession()
+	if s == nil {
+		return true
+	}
+	st := s.Health()
+
 	return st == fleet.Connecting || st == fleet.Ready
 }
 
@@ -115,6 +119,7 @@ func (a *App) Init(version string, _ int) error {
 	if a.Conn() != nil {
 		ns := a.Config.ActiveNamespace()
 		a.factory = watch.NewFactory(a.Conn())
+		a.initFleet()
 		a.initFactory(ns)
 
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
@@ -346,6 +351,7 @@ func (a *App) Resume() {
 	ctx, a.cancelFn = context.WithCancel(context.Background())
 
 	go a.clusterUpdater(ctx)
+	a.startFleet(ctx)
 
 	if a.Config.K9s.UI.Reactive {
 		if err := a.ConfigWatcher(ctx, a); err != nil {
@@ -396,16 +402,20 @@ func (a *App) clusterUpdater(ctx context.Context) {
 	}
 }
 
-func (a *App) refreshCluster(context.Context) error {
-	if a.Conn() == nil || a.factory == nil || a.clusterModel == nil {
+func (a *App) refreshCluster(ctx context.Context) error {
+	sess := a.primarySession()
+	if sess == nil || a.factory == nil || a.clusterModel == nil {
 		return nil
 	}
+	// Other clusters are checked on their own goroutines: a slow one must not
+	// hold up the primary.
+	a.goCheckFleet(ctx)
 
 	c := a.Content.Top()
-	prev := a.health.State()
-	state, _ := a.health.Observe(a.Conn().CheckConnectivity())
+	prev := sess.Health()
+	state := sess.Check()
 	maxConnRetry := a.Config.K9s.MaxConnRetry
-	count := a.health.Failures()
+	count := sess.Failures()
 
 	switch state {
 	case fleet.Ready:
@@ -465,7 +475,7 @@ func (a *App) switchNS(ns string) error {
 		return err
 	}
 
-	return a.factory.SetActiveNS(ns)
+	return a.setActiveNS(ns)
 }
 
 func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
@@ -525,8 +535,10 @@ func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
 }
 
 func (a *App) initFactory(ns string) {
-	a.factory.Terminate()
-	a.factory.Start(ns)
+	for _, f := range a.factories() {
+		f.Terminate()
+		f.Start(ns)
+	}
 }
 
 // BailOut exists the application.
@@ -542,6 +554,7 @@ func (a *App) BailOut(exitCode int) {
 	}
 
 	a.stopImgScanner()
+	a.closeFleet()
 	a.factory.Terminate()
 	a.App.BailOut(exitCode)
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config/data"
-	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/watch"
@@ -63,11 +62,9 @@ func (a *App) swapConnection(name string) (*data.Context, error) {
 		return nil, err
 	}
 
-	if a.factory != nil {
-		a.factory.Terminate()
-		dao.ReleaseMeta(a.factory)
-	}
+	oldFactory := a.factory
 	a.factory = watch.NewFactory(newConn)
+	a.replaceFleet(oldFactory, newConn, name)
 	if a.clusterModel == nil {
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
 		a.clusterModel.AddListener(a.clusterInfo())
