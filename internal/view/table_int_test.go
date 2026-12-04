@@ -165,8 +165,8 @@ func TestTableViewSort(t *testing.T) {
 		},
 		"by_fred": {
 			sortCol:  "FRED",
-			sorted:   []string{"r3", "r2", "r0", "r1"},
-			reversed: []string{"r1", "r0", "r2", "r3"},
+			sorted:   []string{"r3", "r0", "r2", "r1"},
+			reversed: []string{"r1", "r2", "r0", "r3"},
 		},
 	}
 
@@ -235,22 +235,26 @@ func makeTableData() *model1.TableData {
 		model1.NewRowEventsWithEvts(
 			model1.RowEvent{
 				Row: model1.Row{
+					ID:     "r3",
 					Fields: model1.Fields{"ns1", "r3", "10", "3y125d"},
 				},
 			},
 			model1.RowEvent{
 				Row: model1.Row{
+					ID:     "r2",
 					Fields: model1.Fields{"ns1", "r2", "15", "2y12d"},
 				},
 				Deltas: model1.DeltaRow{"", "", "20", ""},
 			},
 			model1.RowEvent{
 				Row: model1.Row{
+					ID:     "r1",
 					Fields: model1.Fields{"ns1", "r1", "20", "19h"},
 				},
 			},
 			model1.RowEvent{
 				Row: model1.Row{
+					ID:     "r0",
 					Fields: model1.Fields{"ns1", "r0", "15", "10s"},
 				},
 			},

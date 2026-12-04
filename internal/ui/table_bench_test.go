@@ -18,6 +18,7 @@ import (
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
+	"github.com/derailed/tview"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -50,7 +51,7 @@ func newBenchModel(tb testing.TB, n int) *benchModel {
 }
 
 // Touch bumps the restart count of the i-th row.
-func (m *benchModel) Touch(i int) {
+func (m *benchModel) Touch(i int) string {
 	m.mx.Lock()
 	defer m.mx.Unlock()
 
@@ -60,6 +61,8 @@ func (m *benchModel) Touch(i int) {
 	ff[6] += "1"
 	re.Row.Fields = ff
 	m.data.SetRow(idx, &re)
+
+	return re.Row.ID
 }
 
 func (m *benchModel) Peek() *model1.TableData {
@@ -157,6 +160,29 @@ func BenchmarkTableUpdateUI(b *testing.B) {
 	}
 }
 
+// BenchmarkTableApply follows the change of one row, the way a table does as
+// the model publishes it, and draws.
+func BenchmarkTableApply(b *testing.B) {
+	for _, sz := range benchTableSizes {
+		b.Run(sz.name, func(b *testing.B) {
+			v, m := newBenchTable(b, sz.n)
+			scr := tcell.NewSimulationScreen("UTF-8")
+			require.NoError(b, scr.Init())
+			scr.SetSize(120, 35)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				b.StopTimer()
+				id := m.Touch(i)
+				data := m.Peek()
+				b.StartTimer()
+				v.ShowData(data, model.TableChange{Changed: []string{id}})
+				v.Draw(scr)
+			}
+		})
+	}
+}
+
 func BenchmarkTableDraw(b *testing.B) {
 	for _, sz := range benchTableSizes {
 		b.Run(sz.name, func(b *testing.B) {
@@ -167,6 +193,26 @@ func BenchmarkTableDraw(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
+				v.Draw(scr)
+			}
+		})
+	}
+}
+
+// BenchmarkTableJump moves the selection from one end of the table to the other
+// and draws.
+func BenchmarkTableJump(b *testing.B) {
+	for _, sz := range benchTableSizes {
+		b.Run(sz.name, func(b *testing.B) {
+			v, _ := newBenchTable(b, sz.n)
+			scr := tcell.NewSimulationScreen("UTF-8")
+			require.NoError(b, scr.Init())
+			scr.SetSize(120, 35)
+			keys := []tcell.Key{tcell.KeyEnd, tcell.KeyHome, tcell.KeyPgDn, tcell.KeyDown}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				v.InputHandler()(tcell.NewEventKey(keys[i%len(keys)], 0, tcell.ModNone), func(tview.Primitive) {})
 				v.Draw(scr)
 			}
 		})

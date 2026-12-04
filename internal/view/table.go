@@ -444,21 +444,21 @@ func (t *Table) cpNsCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 func (t *Table) markCmd(*tcell.EventKey) *tcell.EventKey {
 	t.ToggleMark()
-	t.Refresh()
+	t.Restyle()
 
 	return nil
 }
 
 func (t *Table) markSpanCmd(*tcell.EventKey) *tcell.EventKey {
 	t.SpanMark()
-	t.Refresh()
+	t.Restyle()
 
 	return nil
 }
 
 func (t *Table) clearMarksCmd(*tcell.EventKey) *tcell.EventKey {
 	t.ClearMarks()
-	t.Refresh()
+	t.Restyle()
 
 	return nil
 }
