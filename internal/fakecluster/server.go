@@ -252,6 +252,21 @@ func wantsTable(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "as=Table")
 }
 
+// wantsMetadata tells if the client asked for the metadata of objects only.
+func wantsMetadata(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "as=PartialObjectMetadata")
+}
+
+// partialMetadata returns what a server answers with to a request for the
+// metadata of an object.
+func partialMetadata(o map[string]any) map[string]any {
+	return map[string]any{
+		keyAPIVersion: metaV1,
+		keyKind:       "PartialObjectMetadata",
+		keyMetadata:   o[keyMetadata],
+	}
+}
+
 func (c *Cluster) list(w http.ResponseWriter, r *http.Request, gvr schema.GroupVersionResource, ns string) {
 	lbl, fld, err := selectors(r)
 	if err != nil {
@@ -283,11 +298,23 @@ func (c *Cluster) list(w http.ResponseWriter, r *http.Request, gvr schema.GroupV
 	raw := make([]any, len(items))
 	for i, o := range items {
 		raw[i] = o.Object
+		if wantsMetadata(r) {
+			raw[i] = partialMetadata(o.Object)
+		}
+	}
+	if wantsMetadata(r) {
+		reply(w, http.StatusOK, map[string]any{
+			keyAPIVersion: metaV1,
+			keyKind:       "PartialObjectMetadataList",
+			keyMetadata:   map[string]any{keyRV: rv},
+			"items":       raw,
+		})
+		return
 	}
 	reply(w, http.StatusOK, map[string]any{
 		keyAPIVersion: gvr.GroupVersion().String(),
 		keyKind:       kind + "List",
-		keyMetadata:   map[string]any{"resourceVersion": rv},
+		keyMetadata:   map[string]any{keyRV: rv},
 		"items":       raw,
 	})
 }
@@ -310,7 +337,7 @@ func (c *Cluster) kindLocked(gvr schema.GroupVersionResource) string {
 
 func buildTable(cols []string, items []*unstructured.Unstructured, rv, include string) *metav1.Table {
 	t := &metav1.Table{
-		TypeMeta:          metav1.TypeMeta{Kind: "Table", APIVersion: "meta.k8s.io/v1"},
+		TypeMeta:          metav1.TypeMeta{Kind: "Table", APIVersion: metaV1},
 		ListMeta:          metav1.ListMeta{ResourceVersion: rv},
 		ColumnDefinitions: make([]metav1.TableColumnDefinition, len(cols)),
 	}
@@ -336,7 +363,7 @@ func buildTable(cols []string, items []*unstructured.Unstructured, rv, include s
 			obj = o.Object
 		default:
 			obj = map[string]any{
-				keyAPIVersion: "meta.k8s.io/v1",
+				keyAPIVersion: metaV1,
 				keyKind:       "PartialObjectMetadata",
 				keyMetadata:   o.Object["metadata"],
 			}

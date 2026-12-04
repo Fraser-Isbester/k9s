@@ -5,6 +5,7 @@ package render_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	cfg "github.com/derailed/k9s/internal/config"
@@ -136,6 +137,22 @@ func TestGenericCustRender(t *testing.T) {
 			assert.Equal(t, u.eFields, r.Fields)
 		})
 	}
+}
+
+// The age is told from the creation time, not taken from the listing: a
+// listing that is kept would show the age it had when it was made.
+func TestGenericRenderAgeIsLocal(t *testing.T) {
+	table := makeAgeGeneric()
+	md := table.Rows[0].Object.Object.(*unstructured.Unstructured).Object["metadata"].(map[string]any)
+	md["creationTimestamp"] = time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
+
+	var (
+		re render.Table
+		r  model1.Row
+	)
+	re.SetTable("ns1", table)
+	require.NoError(t, re.Render(table.Rows[0], "ns1", &r))
+	assert.Equal(t, model1.Fields{"c1", "c2", "3h"}, r.Fields)
 }
 
 // ----------------------------------------------------------------------------

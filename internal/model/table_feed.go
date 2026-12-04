@@ -176,8 +176,11 @@ func (f *clusterFeed) run(ctx context.Context, done chan struct{}) {
 		subs: make(map[subKey]func()),
 		want: func(ctx context.Context) map[subKey]*client.GVR { return f.t.wantedFrom(ctx, f.sess) },
 		kick: f.nudge,
+		gate: new(changeGate),
 	}
 	defer cw.close()
+	f.render.src.gate.Store(cw.gate)
+	defer f.render.src.gate.CompareAndSwap(cw.gate, nil)
 
 	slow := time.NewTimer(0)
 	defer slow.Stop()
@@ -190,7 +193,7 @@ func (f *clusterFeed) run(ctx context.Context, done chan struct{}) {
 		cw.update(ctx)
 		f.cacheNS, f.cached = "", false
 		for k := range cw.subs {
-			if k.gvr == f.t.gvr.String() {
+			if k.gvr == f.t.gvr.String() && !k.meta {
 				f.cacheNS, f.cached = k.ns, true
 			}
 		}

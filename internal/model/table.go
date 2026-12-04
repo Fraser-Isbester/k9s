@@ -62,6 +62,7 @@ type Table struct {
 	// rc holds the rows of the objects last listed, and epoch what they
 	// were rendered for. Owned by reconcile.
 	rc    *model1.RenderCache
+	src   listSource
 	epoch string
 
 	// wake asks the updater for a refresh, see Kick.
@@ -288,8 +289,10 @@ func (t *Table) updater(ctx context.Context) {
 		bound = maxReaderRetryInterval
 	}
 	bf.InitialInterval, bf.MaxElapsedTime = initRefreshRate, bound
-	cw := &changeWatch{t: t, subs: make(map[subKey]func()), want: t.wanted, kick: t.Kick}
+	cw := &changeWatch{t: t, subs: make(map[subKey]func()), gate: new(changeGate), want: t.wanted, kick: t.Kick}
 	defer cw.close()
+	t.src.gate.Store(cw.gate)
+	defer t.src.gate.CompareAndSwap(cw.gate, nil)
 	run := t.fan.goLive(ctx)
 	defer t.fan.endLive(run)
 
@@ -440,7 +443,7 @@ func (t *Table) reconcile(ctx context.Context) error {
 	}
 	ctx = context.WithValue(ctx, internal.KeyLabels, t.GetLabelSelector())
 	if t.instance == "" {
-		oo, err = t.list(ctx, meta.DAO)
+		oo, err = t.listMemoized(ctx, meta.DAO, &t.src, vs != nil)
 	} else {
 		o, e := t.Get(ctx, t.instance)
 		oo, err = []runtime.Object{o}, e

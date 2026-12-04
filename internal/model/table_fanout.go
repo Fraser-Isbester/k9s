@@ -109,6 +109,7 @@ type clusterRender struct {
 	busy  sync.Mutex
 	rc    *model1.RenderCache
 	epoch string
+	src   listSource
 }
 
 // fanState tracks the state of a table merged across a fleet.
@@ -455,7 +456,7 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	}
 	meta.Renderer.SetViewSetting(vs)
 
-	oo, err := t.list(ctx, meta.DAO)
+	oo, err := t.listMemoized(ctx, meta.DAO, &cr.src, includeObj)
 	if err != nil {
 		return fetched{err: err, denied: isDenied(err)}
 	}

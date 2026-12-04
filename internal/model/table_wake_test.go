@@ -365,10 +365,11 @@ func TestTableTimerIsKept(t *testing.T) {
 	assert.LessOrEqual(t, got, int64(12))
 }
 
-// Resources no informer feeds are listed on the timer only.
+// Resources that can't be watched are listed on the timer only.
 func TestTableWithoutInformersPolls(t *testing.T) {
 	e := newBenchEnv(t, "solo")
 	e.cc[0].Add(fakecluster.GenWidgets(20)...)
+	e.cc[0].Deny("watch", "widgets")
 
 	ta := model.NewTable(widgetGVR)
 	ta.SetNamespace(client.NamespaceAll)
@@ -378,7 +379,7 @@ func TestTableWithoutInformersPolls(t *testing.T) {
 	waitRows(ctx, t, ta, 20)
 	require.NoError(t, ta.Watch(ctx))
 	time.Sleep(100 * time.Millisecond)
-	assert.Zero(t, ta.Subscriptions())
+	assert.Zero(t, e.fl.Primary().Factory().Subscriptions())
 
 	const prefix = "/apis/example.com/v1/widgets"
 	reqs := e.cc[0].RequestCount(prefix)
