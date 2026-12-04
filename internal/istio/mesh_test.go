@@ -47,6 +47,7 @@ func entries(t *testing.T, env *istio.Env) []*render.MeshEntry {
 
 func TestMeshList(t *testing.T) {
 	use1 := meshCluster(t, "use1")
+	addEastWest(use1, "istio-system", true)
 	use1.Add(
 		remoteSecret("istio-system", "r-euw1", map[string][]byte{"euw1": kubeconfigFor(t, "https://euw1.example.com")}),
 		remoteSecret("istio-system", "r-apse2", map[string][]byte{"apse2": kubeconfigFor(t, "https://apse2.example.com")}),
@@ -70,8 +71,9 @@ func TestMeshList(t *testing.T) {
 	assert.Equal(t, render.MeshEntry{
 		Name: "use1", Cluster: "us-east", Context: "use1", Health: "ready",
 		MeshID: "use1", Network: "net-use1", Region: "eu-west-1,us-east-1", Istio: "1.22.3,1.23.0 (canary,default)",
-		Peers: "2",
+		Peers: "2", EW: "ok",
 	}, *ee[0])
+	assert.Equal(t, "-", ee[1].EW, "euw1 has no east-west gateway")
 	assert.Equal(t, "eu-west", ee[1].Cluster)
 	assert.Equal(t, "1", ee[1].Peers)
 	assert.True(t, ee[1].PeersDiffer, "euw1 disagrees on the number of peers")
@@ -89,7 +91,7 @@ func TestMeshList(t *testing.T) {
 		assert.Equal(t, "1!", row.Fields[7], "the disagreement shows")
 		require.NoError(t, r.Render(ee[0], "", row))
 		assert.Equal(t, "2", row.Fields[7])
-		assert.Equal(t, []string{"CLUSTER", "CONTEXT", "HEALTH", "MESH-ID", "NETWORK", "REGION", "ISTIO", "PEERS"}, r.Header("").ColumnNames(true))
+		assert.Equal(t, []string{"CLUSTER", "CONTEXT", "HEALTH", "MESH-ID", "NETWORK", "REGION", "ISTIO", "PEERS", "EW"}, r.Header("").ColumnNames(true))
 	})
 }
 

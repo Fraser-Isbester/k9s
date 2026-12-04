@@ -22,6 +22,20 @@ const diffContext = 3
 // names maps a cluster to the name to show for it, which is the cluster itself
 // if absent.
 func Diff(order []string, names map[string]string, objs map[string]*unstructured.Unstructured) string {
+	texts := make(map[string]string, len(objs))
+	for c, o := range objs {
+		if o != nil {
+			texts[c] = TemplateYAML(o)
+		}
+	}
+
+	return DiffTexts(order, names, texts)
+}
+
+// DiffTexts is Diff for text: the first cluster of order that has a text is
+// the one the others are compared with, and the clusters that have none are
+// listed as not holding it.
+func DiffTexts(order []string, names, texts map[string]string) string {
 	label := func(c string) string {
 		if n := names[c]; n != "" {
 			return n
@@ -37,12 +51,11 @@ func Diff(order []string, names map[string]string, objs map[string]*unstructured
 		missing  []string
 	)
 	for _, c := range order {
-		o := objs[c]
-		if o == nil {
+		text, ok := texts[c]
+		if !ok {
 			missing = append(missing, label(c))
 			continue
 		}
-		text := TemplateYAML(o)
 		if base == "" {
 			base, baseText = c, text
 			continue

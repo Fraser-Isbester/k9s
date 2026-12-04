@@ -55,6 +55,7 @@ type Cluster struct {
 	reachable bool
 	latency   time.Duration
 	denied    map[string]struct{}
+	forbidden map[string]struct{}
 	reqs      []Request
 
 	// groups lists group versions in registration order, the first version
@@ -89,6 +90,7 @@ func New(t testing.TB, opts Options) *Cluster {
 		name:      name,
 		reachable: true,
 		denied:    make(map[string]struct{}),
+		forbidden: make(map[string]struct{}),
 		resources: make(map[schema.GroupVersion][]metav1.APIResource),
 		columns:   make(map[schema.GroupVersionResource][]string),
 		store:     make(map[schema.GroupVersionResource]map[string]*unstructured.Unstructured),
@@ -150,6 +152,16 @@ func (c *Cluster) Allow(verb, resource string) {
 	defer c.mx.Unlock()
 
 	delete(c.denied, verb+"/"+resource)
+}
+
+// Forbid makes reads of resource answer 403 Forbidden, as a cluster does to
+// a user that is not allowed to list it. Unlike Deny, which only changes what
+// access reviews say, requests are refused.
+func (c *Cluster) Forbid(resource string) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	c.forbidden[resource] = struct{}{}
 }
 
 // Requests returns every request received so far, including refused ones.
