@@ -6,197 +6,258 @@ package model
 import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/render/helm"
 	"github.com/derailed/k9s/internal/xray"
 )
 
-// Registry tracks resources metadata.
+// registry tracks resources metadata as constructors. Entries must only be
+// read via lookupMeta so every caller gets fresh DAO/renderer instances.
 // BOZO!! Break up deps and merge into single registrar.
-var Registry = map[*client.GVR]ResourceMeta{
+var registry = map[*client.GVR]resourceCtors{
 	// Custom...
 	client.WkGVR: {
-		DAO:      new(dao.Workload),
-		Renderer: new(render.Workload),
+		DAO:      newDAO[dao.Workload],
+		Renderer: newRenderer[render.Workload],
 	},
 	client.RefGVR: {
-		DAO:      new(dao.Reference),
-		Renderer: new(render.Reference),
+		DAO:      newDAO[dao.Reference],
+		Renderer: newRenderer[render.Reference],
 	},
 	client.DirGVR: {
-		DAO:      new(dao.Dir),
-		Renderer: new(render.Dir),
+		DAO:      newDAO[dao.Dir],
+		Renderer: newRenderer[render.Dir],
 	},
 	client.PuGVR: {
-		DAO: new(dao.Pulse),
+		DAO: newDAO[dao.Pulse],
 	},
 	client.HmGVR: {
-		DAO:      new(dao.HelmChart),
-		Renderer: new(helm.Chart),
+		DAO:      newDAO[dao.HelmChart],
+		Renderer: newRenderer[helm.Chart],
 	},
 	client.HmhGVR: {
-		DAO:      new(dao.HelmHistory),
-		Renderer: new(helm.History),
+		DAO:      newDAO[dao.HelmHistory],
+		Renderer: newRenderer[helm.History],
 	},
 	client.CoGVR: {
-		DAO:          new(dao.Container),
-		Renderer:     new(render.Container),
-		TreeRenderer: new(xray.Container),
+		DAO:          newDAO[dao.Container],
+		Renderer:     newRenderer[render.Container],
+		TreeRenderer: newTreeRenderer[xray.Container],
 	},
 	client.ScnGVR: {
-		DAO:      new(dao.ImageScan),
-		Renderer: new(render.ImageScan),
+		DAO:      newDAO[dao.ImageScan],
+		Renderer: newRenderer[render.ImageScan],
 	},
 	client.CtGVR: {
-		DAO:      new(dao.Context),
-		Renderer: new(render.Context),
+		DAO:      newDAO[dao.Context],
+		Renderer: newRenderer[render.Context],
 	},
 	client.SdGVR: {
-		DAO:      new(dao.ScreenDump),
-		Renderer: new(render.ScreenDump),
+		DAO:      newDAO[dao.ScreenDump],
+		Renderer: newRenderer[render.ScreenDump],
 	},
 	client.RbacGVR: {
-		DAO:      new(dao.Rbac),
-		Renderer: new(render.Rbac),
+		DAO:      newDAO[dao.Rbac],
+		Renderer: newRenderer[render.Rbac],
 	},
 	client.PolGVR: {
-		DAO:      new(dao.Policy),
-		Renderer: new(render.Policy),
+		DAO:      newDAO[dao.Policy],
+		Renderer: newRenderer[render.Policy],
 	},
 	client.UsrGVR: {
-		DAO:      new(dao.Subject),
-		Renderer: new(render.Subject),
+		DAO:      newDAO[dao.Subject],
+		Renderer: newRenderer[render.Subject],
 	},
 	client.GrpGVR: {
-		DAO:      new(dao.Subject),
-		Renderer: new(render.Subject),
+		DAO:      newDAO[dao.Subject],
+		Renderer: newRenderer[render.Subject],
 	},
 	client.PfGVR: {
-		DAO:      new(dao.PortForward),
-		Renderer: new(render.PortForward),
+		DAO:      newDAO[dao.PortForward],
+		Renderer: newRenderer[render.PortForward],
 	},
 	client.BeGVR: {
-		DAO:      new(dao.Benchmark),
-		Renderer: new(render.Benchmark),
+		DAO:      newDAO[dao.Benchmark],
+		Renderer: newRenderer[render.Benchmark],
 	},
 	client.AliGVR: {
-		DAO:      new(dao.Alias),
-		Renderer: new(render.Alias),
+		DAO:      newDAO[dao.Alias],
+		Renderer: newRenderer[render.Alias],
 	},
 
 	// Discovery...
 	client.EpsGVR: {
-		Renderer: new(render.EndpointSlice),
+		Renderer: newRenderer[render.EndpointSlice],
 	},
 
 	// Core...
 	client.EpGVR: {
-		Renderer: new(render.Endpoints),
+		Renderer: newRenderer[render.Endpoints],
 	},
 	client.PodGVR: {
-		DAO:          new(dao.Pod),
-		Renderer:     render.NewPod(),
-		TreeRenderer: new(xray.Pod),
+		DAO:          newDAO[dao.Pod],
+		Renderer:     func() model1.Renderer { return render.NewPod() },
+		TreeRenderer: newTreeRenderer[xray.Pod],
 	},
 	client.NsGVR: {
-		DAO:      new(dao.Namespace),
-		Renderer: new(render.Namespace),
+		DAO:      newDAO[dao.Namespace],
+		Renderer: newRenderer[render.Namespace],
 	},
 	client.SecGVR: {
-		DAO:      new(dao.Secret),
-		Renderer: new(render.Secret),
+		DAO:      newDAO[dao.Secret],
+		Renderer: newRenderer[render.Secret],
 	},
 	client.CmGVR: {
-		DAO:      new(dao.ConfigMap),
-		Renderer: new(render.ConfigMap),
+		DAO:      newDAO[dao.ConfigMap],
+		Renderer: newRenderer[render.ConfigMap],
 	},
 	client.NodeGVR: {
-		DAO:      new(dao.Node),
-		Renderer: new(render.Node),
+		DAO:      newDAO[dao.Node],
+		Renderer: newRenderer[render.Node],
 	},
 	client.SvcGVR: {
-		DAO:          new(dao.Service),
-		Renderer:     new(render.Service),
-		TreeRenderer: new(xray.Service),
+		DAO:          newDAO[dao.Service],
+		Renderer:     newRenderer[render.Service],
+		TreeRenderer: newTreeRenderer[xray.Service],
 	},
 	client.SaGVR: {
-		Renderer: new(render.ServiceAccount),
+		Renderer: newRenderer[render.ServiceAccount],
 	},
 	client.PvGVR: {
-		Renderer: new(render.PersistentVolume),
+		Renderer: newRenderer[render.PersistentVolume],
 	},
 	client.PvcGVR: {
-		Renderer: new(render.PersistentVolumeClaim),
+		Renderer: newRenderer[render.PersistentVolumeClaim],
 	},
 	client.EvGVR: {
-		DAO:      new(dao.Table),
-		Renderer: new(render.Event),
+		DAO:      newDAO[dao.Table],
+		Renderer: newRenderer[render.Event],
 	},
 
 	// Apps...
 	client.DpGVR: {
-		DAO:          new(dao.Deployment),
-		Renderer:     new(render.Deployment),
-		TreeRenderer: new(xray.Deployment),
+		DAO:          newDAO[dao.Deployment],
+		Renderer:     newRenderer[render.Deployment],
+		TreeRenderer: newTreeRenderer[xray.Deployment],
 	},
 	client.RsGVR: {
-		Renderer:     new(render.ReplicaSet),
-		TreeRenderer: new(xray.ReplicaSet),
+		Renderer:     newRenderer[render.ReplicaSet],
+		TreeRenderer: newTreeRenderer[xray.ReplicaSet],
 	},
 	client.StsGVR: {
-		DAO:          new(dao.StatefulSet),
-		Renderer:     new(render.StatefulSet),
-		TreeRenderer: new(xray.StatefulSet),
+		DAO:          newDAO[dao.StatefulSet],
+		Renderer:     newRenderer[render.StatefulSet],
+		TreeRenderer: newTreeRenderer[xray.StatefulSet],
 	},
 	client.DsGVR: {
-		DAO:          new(dao.DaemonSet),
-		Renderer:     new(render.DaemonSet),
-		TreeRenderer: new(xray.DaemonSet),
+		DAO:          newDAO[dao.DaemonSet],
+		Renderer:     newRenderer[render.DaemonSet],
+		TreeRenderer: newTreeRenderer[xray.DaemonSet],
 	},
 
 	// Extensions...
 	client.NpGVR: {
-		Renderer: &render.NetworkPolicy{},
+		Renderer: newRenderer[render.NetworkPolicy],
 	},
 
 	// Batch...
 	client.CjGVR: {
-		DAO:      new(dao.CronJob),
-		Renderer: new(render.CronJob),
+		DAO:      newDAO[dao.CronJob],
+		Renderer: newRenderer[render.CronJob],
 	},
 	client.JobGVR: {
-		DAO:      new(dao.Job),
-		Renderer: new(render.Job),
+		DAO:      newDAO[dao.Job],
+		Renderer: newRenderer[render.Job],
 	},
 
 	// CRDs...
 	client.CrdGVR: {
-		DAO:      new(dao.CustomResourceDefinition),
-		Renderer: new(render.CustomResourceDefinition),
+		DAO:      newDAO[dao.CustomResourceDefinition],
+		Renderer: newRenderer[render.CustomResourceDefinition],
 	},
 
 	// Storage...
 	client.ScGVR: {
-		Renderer: &render.StorageClass{},
+		Renderer: newRenderer[render.StorageClass],
 	},
 
 	// Policy...
 	client.PdbGVR: {
-		Renderer: &render.PodDisruptionBudget{},
+		Renderer: newRenderer[render.PodDisruptionBudget],
 	},
 
 	// RBAC...
 	client.CrGVR: {
-		DAO:      new(dao.Rbac),
-		Renderer: new(render.ClusterRole),
+		DAO:      newDAO[dao.Rbac],
+		Renderer: newRenderer[render.ClusterRole],
 	},
 	client.CrbGVR: {
-		Renderer: new(render.ClusterRoleBinding),
+		Renderer: newRenderer[render.ClusterRoleBinding],
 	},
 	client.RoGVR: {
-		Renderer: new(render.Role),
+		Renderer: newRenderer[render.Role],
 	},
 	client.RobGVR: {
-		Renderer: new(render.RoleBinding),
+		Renderer: newRenderer[render.RoleBinding],
 	},
+}
+
+// resourceCtors holds constructors for the pieces of a resource's metadata.
+type resourceCtors struct {
+	DAO          func() dao.Accessor
+	Renderer     func() model1.Renderer
+	TreeRenderer func() TreeRenderer
+}
+
+func newDAO[T any, PT interface {
+	*T
+	dao.Accessor
+}]() dao.Accessor {
+	return PT(new(T))
+}
+
+func newRenderer[T any, PT interface {
+	*T
+	model1.Renderer
+}]() model1.Renderer {
+	return PT(new(T))
+}
+
+func newTreeRenderer[T any, PT interface {
+	*T
+	TreeRenderer
+}]() TreeRenderer {
+	return PT(new(T))
+}
+
+// lookupMeta returns a freshly built ResourceMeta for a registered resource.
+// Instances are never shared between callers.
+func lookupMeta(gvr *client.GVR) (ResourceMeta, bool) {
+	c, ok := registry[gvr]
+	if !ok {
+		return ResourceMeta{}, false
+	}
+	var m ResourceMeta
+	if c.DAO != nil {
+		m.DAO = c.DAO()
+	}
+	if c.Renderer != nil {
+		m.Renderer = c.Renderer()
+	}
+	if c.TreeRenderer != nil {
+		m.TreeRenderer = c.TreeRenderer()
+	}
+
+	return m, true
+}
+
+// NewRenderer returns a fresh renderer for a registered resource.
+func NewRenderer(gvr *client.GVR) (model1.Renderer, bool) {
+	m, ok := lookupMeta(gvr)
+	if !ok || m.Renderer == nil {
+		return nil, false
+	}
+
+	return m.Renderer, true
 }

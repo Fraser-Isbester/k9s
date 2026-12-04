@@ -79,8 +79,8 @@ func (b *Browser) Init(ctx context.Context) error {
 		return err
 	}
 	colorerFn := model1.DefaultColorer
-	if r, ok := model.Registry[b.GVR()]; ok && r.Renderer != nil {
-		colorerFn = r.Renderer.ColorerFunc()
+	if r, ok := model.NewRenderer(b.GVR()); ok {
+		colorerFn = r.ColorerFunc()
 	}
 	b.GetTable().SetColorerFn(colorerFn)
 
