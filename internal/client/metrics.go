@@ -23,21 +23,19 @@ const (
 	metricsPageSize int64 = 500
 )
 
-// MetricsDial tracks global metric server handle.
-var MetricsDial *MetricsServer
-
-// DialMetrics dials the metrics server.
-func DialMetrics(c Connection) *MetricsServer {
-	if MetricsDial == nil {
-		MetricsDial = NewMetricsServer(c)
-	}
-
-	return MetricsDial
+// metricsProvider is implemented by connections that own their metrics server.
+type metricsProvider interface {
+	Metrics() *MetricsServer
 }
 
-// ResetMetrics resets the metric server handle.
-func ResetMetrics() {
-	MetricsDial = nil
+// DialMetrics returns the metrics server owned by the given connection.
+// Connections that don't own one get a fresh server.
+func DialMetrics(c Connection) *MetricsServer {
+	if p, ok := c.(metricsProvider); ok {
+		return p.Metrics()
+	}
+
+	return NewMetricsServer(c)
 }
 
 // MetricsServer serves cluster metrics for nodes and pods.

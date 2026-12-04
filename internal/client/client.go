@@ -50,6 +50,7 @@ type APIClient struct {
 	config            *Config
 	mx                sync.RWMutex
 	cache             *cache.LRUExpireCache
+	mxServer          *MetricsServer
 	connOK            bool
 	log               *slog.Logger
 }
@@ -573,7 +574,6 @@ func (a *APIClient) SwitchContext(name string) error {
 		return err
 	}
 	a.reset()
-	ResetMetrics()
 	a.config = NewConfig(a.config.flags)
 	if !a.CheckConnectivity() {
 		slog.Warn("SwitchContext: connectivity check failed", slogs.Context, name)
@@ -596,6 +596,24 @@ func (a *APIClient) reset() {
 	a.setClient(nil)
 	a.setLogClient(nil)
 	a.setConnOK(true)
+	a.setMetrics(nil)
+}
+
+// Metrics returns the metrics server owned by this connection, creating it lazily.
+func (a *APIClient) Metrics() *MetricsServer {
+	a.mx.Lock()
+	defer a.mx.Unlock()
+	if a.mxServer == nil {
+		a.mxServer = NewMetricsServer(a)
+	}
+
+	return a.mxServer
+}
+
+func (a *APIClient) setMetrics(m *MetricsServer) {
+	a.mx.Lock()
+	defer a.mx.Unlock()
+	a.mxServer = m
 }
 
 func (a *APIClient) checkCacheBool(key string) (state, ok bool) {
