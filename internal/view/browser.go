@@ -116,7 +116,7 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetNoIcon(b.app.Config.K9s.UI.NoIcons)
 	b.SetFullGVR(b.app.Config.K9s.UI.UseFullGVRTitle)
 	if slices.Contains(primaryOnlyGVRs, b.GVR()) {
-		b.SetClusterTag(b.app.primaryTag)
+		b.SetClusterTag(b.clusterTag)
 	}
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
 	b.SetClusterColors(b.app.Config.FleetSelection().Colors)
@@ -205,13 +205,23 @@ func (b *Browser) SetInstance(path string) {
 	b.GetModel().SetInstance(path)
 }
 
+// clusterTag names the cluster a view that lists one cluster only is about: the
+// one it is pinned to, else the primary.
+func (b *Browser) clusterTag() string {
+	if pin := b.Pin(); pin != "" && b.app.fleetMode() {
+		return b.app.clusterLabel(pin)
+	}
+
+	return b.app.primaryTag()
+}
+
 // pinTo pins the view to a cluster: the table lists that cluster only, and
 // the rows it hands out carry the cluster.
 func (b *Browser) pinTo(cluster string) {
 	b.mx.RLock()
 	meta := b.meta
 	b.mx.RUnlock()
-	b.setPin(cluster, meta == nil || dao.IsK8sMeta(meta))
+	b.setPin(cluster, meta == nil || dao.IsK8sMeta(meta) || dao.IsFleetWide(b.GVR()))
 }
 
 // Start initializes browser updates.
@@ -900,6 +910,15 @@ func (b *Browser) namespaceActions(aa *ui.KeyActions) {
 func (b *Browser) simpleDelete(selections []string, msg string) {
 	d := b.app.Styles.Dialog()
 	dialog.ShowConfirm(&d, b.app.Content.Pages, "Confirm Delete", msg, func() {
+		if dao.IsFleetWide(b.GVR()) {
+			// What a cluster holds is deleted through the cluster that holds it.
+			b.ShowDeleted()
+			if errs := b.deleteRows(selections, nil, dao.DefaultGrace); len(errs) > 0 {
+				b.app.Flash().Errf("Delete failed with `%s", joinErrs(errs))
+			}
+			b.refresh()
+			return
+		}
 		if !b.app.primaryOnly("delete", selections...) {
 			return
 		}
@@ -919,7 +938,9 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 				b.app.Flash().Errf("Delete failed with `%s", err)
 				continue
 			}
-			b.app.factory.DeleteForwarder(plainOf(sel))
+			if err := b.app.factory.DeleteForwarder(plainOf(sel)); err != nil {
+				b.app.Flash().Err(err)
+			}
 			b.GetTable().DeleteMark(sel)
 		}
 		b.refresh()
@@ -933,9 +954,8 @@ func (b *Browser) deleteRows(selections []string, propagation *metav1.DeletionPr
 		if err := b.GetModel().Delete(b.defaultContext(), sel, propagation, grace); err != nil {
 			return err
 		}
-		r.Factory.DeleteForwarder(r.Path)
 
-		return nil
+		return r.Factory.DeleteForwarder(r.Path)
 	})
 	// What failed stays marked: it is still there to retry.
 	for _, sel := range done {

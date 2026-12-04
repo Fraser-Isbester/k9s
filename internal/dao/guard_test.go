@@ -766,7 +766,7 @@ func TestDeleteForwarderGuard(t *testing.T) {
 	pf := &fwd{id: dao.PortForwardID("default/web", "web", "8080:80")}
 	f.AddForwarder(pf)
 
-	f.DeleteForwarder(client.ClusterFQN("west", "default/web"))
+	require.ErrorIs(t, f.DeleteForwarder(client.ClusterFQN("west", "default/web")), dao.ErrWrongCluster)
 	assert.False(t, pf.stopped, "a forward of another cluster's pod must survive")
 	assert.Len(t, f.Forwarders(), 1)
 	_, ok := f.ForwarderFor(client.ClusterFQN("west", pf.id))
@@ -778,7 +778,7 @@ func TestDeleteForwarderGuard(t *testing.T) {
 	assert.False(t, pf.stopped)
 	assert.Len(t, f.Forwarders(), 1)
 
-	f.DeleteForwarder(client.ClusterFQN("east", "default/web"))
+	require.NoError(t, f.DeleteForwarder(client.ClusterFQN("east", "default/web")))
 	assert.True(t, pf.stopped)
 	assert.Empty(t, f.Forwarders())
 }

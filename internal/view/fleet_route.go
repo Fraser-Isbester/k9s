@@ -492,6 +492,6 @@ func (a *App) primaryTag() string {
 
 // primaryOnlyGVRs are the views that show the primary cluster only.
 var primaryOnlyGVRs = []*client.GVR{
-	client.HmGVR, client.HmhGVR, client.PfGVR, client.WkGVR,
-	client.BeGVR, client.PolGVR, client.DirGVR,
+	client.HmhGVR, client.WkGVR,
+	client.BeGVR, client.PolGVR, client.DirGVR, client.ScnGVR,
 }

@@ -16,8 +16,7 @@ import (
 )
 
 // ValueExtender adds values actions to a given viewer. It extends the helm
-// views, which list the releases of the primary cluster only: their models do
-// not carry the fleet, and their rows are not cluster qualified.
+// views, whose rows are those of the clusters of the fleet.
 type ValueExtender struct {
 	ResourceViewer
 }
@@ -43,17 +42,19 @@ func (v *ValueExtender) valuesCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	showValues(v.defaultCtx(), v.App(), path, v.GVR())
+	r, err := v.App().ref(path)
+	if err != nil {
+		v.App().Flash().Err(err)
+		return nil
+	}
+	showValues(context.WithValue(context.Background(), internal.KeyFactory, r.Factory), v.App(), &r, v.GVR())
+
 	return nil
 }
 
-func (v *ValueExtender) defaultCtx() context.Context {
-	return context.WithValue(context.Background(), internal.KeyFactory, v.App().factory)
-}
-
-func showValues(ctx context.Context, app *App, path string, gvr *client.GVR) {
-	vm := model.NewValues(gvr, path)
-	if err := vm.Init(app.factory); err != nil {
+func showValues(ctx context.Context, app *App, r *rowRef, gvr *client.GVR) {
+	vm := model.NewValues(gvr, r.Path)
+	if err := vm.Init(r.Factory); err != nil {
 		app.Flash().Errf("Initializing the values model failed: %s", err)
 	}
 

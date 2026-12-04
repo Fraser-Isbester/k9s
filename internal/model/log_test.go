@@ -306,7 +306,7 @@ func (testFactory) WaitForCacheSync() {}
 func (testFactory) Forwarders() watch.Forwarders {
 	return nil
 }
-func (testFactory) DeleteForwarder(string) {}
+func (testFactory) DeleteForwarder(string) error { return nil }
 
 func makeFactory() dao.Factory {
 	return testFactory{}

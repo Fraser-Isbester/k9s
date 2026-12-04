@@ -96,7 +96,7 @@ func (podFactory) CanForResource(string, *client.GVR, []string) (informers.Gener
 }
 func (podFactory) WaitForCacheSync()            {}
 func (podFactory) Forwarders() watch.Forwarders { return nil }
-func (podFactory) DeleteForwarder(string)       {}
+func (podFactory) DeleteForwarder(string) error { return nil }
 
 func makePodFactory() dao.Factory {
 	return podFactory{}

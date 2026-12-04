@@ -116,25 +116,31 @@ func (s *Service) toggleBenchCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" || s.bench != nil {
 		return evt
 	}
-	if !s.App().primaryOnly("benchmark", path) {
-		return nil
-	}
-	path = plainOf(path)
-
-	cust, err := config.NewBench(s.App().BenchFile)
+	r, err := s.App().ref(path)
 	if err != nil {
-		slog.Debug("No bench config file found", slogs.FileName, s.App().BenchFile)
-	}
-
-	cfg, ok := cust.Benchmarks.Services[path]
-	if !ok {
-		s.App().Flash().Errf("No bench config found for service %s in %s", path, s.App().BenchFile)
+		s.App().Flash().Err(err)
 		return nil
 	}
-	cfg.Name = path
+	bs, err := s.App().benchFor(path)
+	if err != nil {
+		s.App().Flash().Err(err)
+		return nil
+	}
+
+	cust, err := config.NewBench(bs.File)
+	if err != nil {
+		slog.Debug("No bench config file found", slogs.FileName, bs.File)
+	}
+
+	cfg, ok := cust.Benchmarks.Services[r.Path]
+	if !ok {
+		s.App().Flash().Errf("No bench config found for service %s in %s", s.App().displayPath(path), bs.File)
+		return nil
+	}
+	cfg.Name = r.Path
 	slog.Debug("Benchmark config", slogs.Config, cfg)
 
-	svc, err := fetchService(s.App().factory, path)
+	svc, err := fetchService(r.Factory, r.Path)
 	if err != nil {
 		s.App().Flash().Err(err)
 		return nil
@@ -148,7 +154,7 @@ func (s *Service) toggleBenchCmd(evt *tcell.EventKey) *tcell.EventKey {
 		s.App().Flash().Err(err)
 		return nil
 	}
-	if err := s.runBenchmark(port, &cfg); err != nil {
+	if err := s.runBenchmark(bs, port, &cfg); err != nil {
 		s.App().Flash().Errf("Benchmark failed %v", err)
 		s.App().ClearStatus(false)
 		s.bench = nil
@@ -158,7 +164,7 @@ func (s *Service) toggleBenchCmd(evt *tcell.EventKey) *tcell.EventKey {
 }
 
 // BOZO!! Refactor used by forwards.
-func (s *Service) runBenchmark(port string, cfg *config.BenchConfig) error {
+func (s *Service) runBenchmark(bs benchSet, port string, cfg *config.BenchConfig) error {
 	if cfg.HTTP.Host == "" {
 		return fmt.Errorf("invalid benchmark host %q", cfg.HTTP.Host)
 	}
@@ -181,13 +187,7 @@ func (s *Service) runBenchmark(port string, cfg *config.BenchConfig) error {
 	s.App().Status(model.FlashWarn, "Benchmark in progress...")
 	slog.Debug("Benchmark starting...")
 
-	ct, err := s.App().Config.K9s.ActiveContext()
-	if err != nil {
-		return err
-	}
-	name := s.App().Config.K9s.ActiveContextName()
-
-	go s.bench.Run(ct.ClusterName, name, s.benchDone)
+	go s.bench.Run(bs.Cluster, bs.Context, s.benchDone)
 
 	return nil
 }

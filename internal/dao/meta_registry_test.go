@@ -66,7 +66,7 @@ func (*fakeFactory) CanForResource(string, *client.GVR, []string) (informers.Gen
 	return nil, nil
 }
 func (*fakeFactory) WaitForCacheSync()            {}
-func (*fakeFactory) DeleteForwarder(string)       {}
+func (*fakeFactory) DeleteForwarder(string) error { return nil }
 func (*fakeFactory) Forwarders() watch.Forwarders { return nil }
 
 func newFakeFactory(t *testing.T, fc fakeCluster) *fakeFactory {

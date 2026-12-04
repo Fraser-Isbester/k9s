@@ -66,7 +66,7 @@ func (*testFactory) WaitForCacheSync() {}
 func (*testFactory) Forwarders() watch.Forwarders {
 	return nil
 }
-func (*testFactory) DeleteForwarder(string) {}
+func (*testFactory) DeleteForwarder(string) error { return nil }
 
 func load(n string) *unstructured.Unstructured {
 	raw, _ := os.ReadFile(fmt.Sprintf("testdata/%s.json", n))

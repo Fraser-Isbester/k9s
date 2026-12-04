@@ -146,7 +146,9 @@ func (w *Workload) resourceDelete(selections []string, msg string) {
 				w.App().Flash().Errf("Delete failed with `%s", err)
 				continue
 			}
-			w.App().factory.DeleteForwarder(sel)
+			if err := w.App().factory.DeleteForwarder(sel); err != nil {
+				w.App().Flash().Err(err)
+			}
 			w.GetTable().DeleteMark(sel)
 		}
 		w.GetTable().Start()
