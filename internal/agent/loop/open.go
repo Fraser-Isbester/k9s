@@ -11,11 +11,14 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/agent"
+	"github.com/derailed/k9s/internal/agent/mcp"
 	"github.com/derailed/k9s/internal/agent/provider"
 	"github.com/derailed/k9s/internal/agent/tools"
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/slogs"
 )
@@ -63,12 +66,18 @@ func Open(_ context.Context, d agent.Deps) (agent.Conversation, error) { //nolin
 	})
 
 	endpoint := cfg.BaseURL
-	if u, err := url.Parse(cfg.BaseURL); err == nil && u.Host != "" {
+	if u, perr := url.Parse(cfg.BaseURL); perr == nil && u.Host != "" {
 		endpoint = u.Host
+	}
+
+	ext := newExternals(cfg.MCPServers, reg)
+	set, err := ext.join(reg)
+	if err != nil {
+		return nil, err
 	}
 	conv = New(&Options{
 		Provider:      prov,
-		Tools:         reg,
+		Tools:         set,
 		Auto:          reg,
 		System:        SystemPrompt(cfg.SystemPrompt),
 		MaxSteps:      cfg.MaxSteps,
@@ -76,7 +85,9 @@ func Open(_ context.Context, d agent.Deps) (agent.Conversation, error) { //nolin
 		ContextBudget: cfg.ContextBudget,
 		Context:       func(ctx context.Context) string { return clusterContext(ctx, &d) },
 		Info:          agent.Info{Provider: prov.Name(), Model: prov.Model(), Endpoint: endpoint, WritesEnabled: writes},
+		Servers:       ext.info,
 		OnClose: func() error {
+			ext.close()
 			if auditor == nil {
 				return nil
 			}
@@ -84,6 +95,7 @@ func Open(_ context.Context, d agent.Deps) (agent.Conversation, error) { //nolin
 			return auditor.Close()
 		},
 	})
+	ext.start(conv.NotifyInfo)
 
 	return conv, nil
 }
@@ -189,4 +201,150 @@ func rowText(r *agent.RowRef) string {
 	}
 
 	return name
+}
+
+// externals are the tool servers of the configuration, started in the
+// background: a server that is slow or broken must not hold up the panel.
+type externals struct {
+	reg     *tools.Registry
+	servers []*external
+	cancel  context.CancelFunc
+	ctx     context.Context
+	wg      sync.WaitGroup
+}
+
+type external struct {
+	cfg  config.MCPServer
+	late *lateSet
+
+	mx     sync.Mutex
+	client *mcp.Client
+	err    error
+}
+
+func newExternals(servers []config.MCPServer, reg *tools.Registry) *externals {
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &externals{reg: reg, ctx: ctx, cancel: cancel}
+	for i := range servers {
+		if servers[i].Disabled {
+			continue
+		}
+		e.servers = append(e.servers, &external{cfg: servers[i], late: &lateSet{}})
+	}
+
+	return e
+}
+
+// join returns the tools of the registry and, once they are up, those of the servers.
+func (e *externals) join(reg *tools.Registry) (agent.ToolSet, error) {
+	if len(e.servers) == 0 {
+		return reg, nil
+	}
+	sets := []agent.Named{{Set: reg}}
+	for _, s := range e.servers {
+		sets = append(sets, agent.Named{Prefix: s.cfg.Name, Set: s.late})
+	}
+
+	return agent.Join(sets...)
+}
+
+// start launches the servers. changed is called whenever one of them comes up or goes down.
+func (e *externals) start(changed func()) {
+	for _, s := range e.servers {
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			c, err := mcp.Spawn(e.ctx, &s.cfg)
+			s.mx.Lock()
+			s.client, s.err = c, err
+			s.mx.Unlock()
+			if err != nil {
+				slog.Warn("Unable to start the tool server", slogs.Server, s.cfg.Name, slogs.Error, err)
+				changed()
+
+				return
+			}
+			s.late.set(e.reg.Guard(s.cfg.Name, s.cfg.Confirm, c))
+			changed()
+			select {
+			case <-c.Done():
+				changed()
+			case <-e.ctx.Done():
+			}
+		}()
+	}
+}
+
+func (e *externals) info() []agent.ServerInfo {
+	out := make([]agent.ServerInfo, 0, len(e.servers))
+	for _, s := range e.servers {
+		s.mx.Lock()
+		info := agent.ServerInfo{Name: s.cfg.Name, Err: s.err}
+		if s.client != nil {
+			info.Tools = len(s.client.Specs())
+			if err := s.client.Err(); err != nil {
+				info.Err = err
+			}
+		}
+		s.mx.Unlock()
+		out = append(out, info)
+	}
+
+	return out
+}
+
+func (e *externals) close() {
+	e.cancel()
+	e.wg.Wait()
+	for _, s := range e.servers {
+		s.mx.Lock()
+		c := s.client
+		s.mx.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+}
+
+// lateSet is the tool set of a server that is still starting: it has no tools until it is set.
+type lateSet struct {
+	mx    sync.Mutex
+	inner agent.ToolSet
+}
+
+func (l *lateSet) set(s agent.ToolSet) {
+	l.mx.Lock()
+	l.inner = s
+	l.mx.Unlock()
+}
+
+func (l *lateSet) current() agent.ToolSet {
+	l.mx.Lock()
+	defer l.mx.Unlock()
+
+	return l.inner
+}
+
+func (l *lateSet) Specs() []agent.ToolSpec {
+	if s := l.current(); s != nil {
+		return s.Specs()
+	}
+
+	return nil
+}
+
+func (l *lateSet) Describe(c agent.ToolCall) agent.Action {
+	if s := l.current(); s != nil {
+		return s.Describe(c)
+	}
+
+	return agent.Action{Verb: c.Name}
+}
+
+func (l *lateSet) Call(ctx context.Context, c agent.ToolCall) agent.ToolResult {
+	if s := l.current(); s != nil {
+		return s.Call(ctx, c)
+	}
+
+	return agent.ToolResult{CallID: c.ID, Text: "the tool server is not running", IsError: true}
 }

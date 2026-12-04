@@ -71,6 +71,7 @@ func init() {
 	rootCmd.AddCommand(versionCmd(), infoCmd())
 	initK9sFlags()
 	initK8sFlags()
+	rootCmd.AddCommand(mcpCmd())
 }
 
 // Execute root command.
@@ -112,6 +113,7 @@ func run(*cobra.Command, []string) error {
 		TimeFormat: time.RFC3339,
 	})))
 
+	slog.Info("🐶 K9s starting up...")
 	cfg, err := loadConfiguration()
 	if cfg == nil {
 		// Fleet selection errors can't be recovered from.
@@ -142,8 +144,6 @@ func run(*cobra.Command, []string) error {
 }
 
 func loadConfiguration() (*config.Config, error) {
-	slog.Info("🐶 K9s starting up...")
-
 	k8sCfg := client.NewConfig(k8sFlags)
 	k9sCfg := config.NewConfig(k8sCfg)
 	var errs error

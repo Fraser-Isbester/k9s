@@ -102,15 +102,7 @@ func (r *Registry) approve(ctx context.Context, t *tool, p *plan, rec *Record, n
 	if r.o.Approver == nil {
 		return r.refuse(ctx, rec, "nobody is available to approve changes: nothing was changed"), false
 	}
-	select {
-	case r.ask <- struct{}{}:
-	case <-ctx.Done():
-		return r.canceled(rec), false
-	}
-	defer func() { <-r.ask }()
-
-	agent.Report(ctx, agent.ToolAwaitingApproval, "")
-	d, err := r.o.Approver.Approve(ctx, &agent.Approval{
+	d, err := r.ask1(ctx, &agent.Approval{
 		Tool:     t.name,
 		Action:   agent.Action{Verb: rec.Verb, Object: rec.Object, Cluster: name, Mutating: true},
 		Summary:  p.summary,
@@ -166,4 +158,18 @@ func (r *Registry) spend() bool {
 	r.writes++
 
 	return true
+}
+
+// ask1 puts a question to the user. Questions are asked one at a time.
+func (r *Registry) ask1(ctx context.Context, a *agent.Approval) (agent.Decision, error) {
+	select {
+	case r.ask <- struct{}{}:
+	case <-ctx.Done():
+		return agent.Deny, ctx.Err()
+	}
+	defer func() { <-r.ask }()
+
+	agent.Report(ctx, agent.ToolAwaitingApproval, "")
+
+	return r.o.Approver.Approve(ctx, a)
 }
