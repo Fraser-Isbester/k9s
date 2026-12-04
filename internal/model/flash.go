@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
@@ -57,7 +58,8 @@ type FlashListener interface {
 
 // Flash represents a flash message model.
 type Flash struct {
-	msg     LevelMessage
+	// mx guards cancel: messages are flashed from any goroutine.
+	mx      sync.Mutex
 	cancel  context.CancelFunc
 	delay   time.Duration
 	msgChan chan LevelMessage
@@ -127,16 +129,17 @@ func (f *Flash) Clear() {
 func (f *Flash) SetMessage(level FlashLevel, msg string) {
 	// A cluster qualified path is for the app, not for the screen.
 	msg = client.ScrubClusterSep(msg)
+	lm := LevelMessage{Level: level, Text: msg}
+
+	f.mx.Lock()
 	if f.cancel != nil {
 		f.cancel()
-		f.cancel = nil
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.cancel = cancel
+	f.mx.Unlock()
 
-	f.setLevelMessage(LevelMessage{Level: level, Text: msg})
-	f.fireFlashChanged()
-
-	ctx := context.Background()
-	ctx, f.cancel = context.WithCancel(ctx)
+	f.msgChan <- lm
 	go f.refresh(ctx)
 }
 
@@ -150,14 +153,6 @@ func (f *Flash) refresh(ctx context.Context) {
 			return
 		}
 	}
-}
-
-func (f *Flash) setLevelMessage(msg LevelMessage) {
-	f.msg = msg
-}
-
-func (f *Flash) fireFlashChanged() {
-	f.msgChan <- f.msg
 }
 
 func (f *Flash) fireCleared() {
