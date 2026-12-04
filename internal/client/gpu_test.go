@@ -130,6 +130,42 @@ func TestGPUDevicesFailureIsVisible(t *testing.T) {
 	assert.Contains(t, err.Error(), `metrics source thanos on "c1"`)
 }
 
+func mixedProm(clusters string) func(string) (int, string) {
+	return func(q string) (int, string) {
+		if strings.HasPrefix(q, "count(count by (cluster)") {
+			return 200, vec(fakecluster.PromSample{Value: clusters})
+		}
+
+		return dcgmProm(q)
+	}
+}
+
+func TestGPUDevicesWithoutMatchers(t *testing.T) {
+	noMatchers := func(s *client.MetricsSpec) { s.Matchers = "" }
+
+	t.Run("a source of one cluster needs none", func(t *testing.T) {
+		e := newPromEnv(t, false, noMatchers)
+		e.cluster.SetPrometheus(promNS, promSvc, mixedProm("1"))
+
+		dd, err := e.mx.GPUDevices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, dd, 2)
+		assert.Equal(t, 5, e.proxyRequests(), "the 4 queries and the one that counts the clusters")
+	})
+
+	t.Run("a source of several clusters fails visibly", func(t *testing.T) {
+		e := newPromEnv(t, false, noMatchers)
+		e.cluster.SetPrometheus(promNS, promSvc, mixedProm("3"))
+
+		dd, err := e.mx.GPUDevices(context.Background())
+		require.Error(t, err)
+		assert.Empty(t, dd, "the devices of other clusters are not listed as this one's")
+		assert.Contains(t, err.Error(), "matchers required")
+		assert.Contains(t, err.Error(), `"c1"`)
+		assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+	})
+}
+
 func TestGPUDevicesNoDevices(t *testing.T) {
 	e := newPromEnv(t, false, nil)
 	e.cluster.SetPrometheus(promNS, promSvc, func(string) (int, string) { return 200, vec() })

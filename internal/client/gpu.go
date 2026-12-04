@@ -78,9 +78,11 @@ func (m *MetricsServer) GPUDevices(ctx context.Context) ([]GPUDevice, error) {
 	}
 
 	var (
-		vv [4]prom.Vector
-		ee [4]error
-		wg sync.WaitGroup
+		vv       [4]prom.Vector
+		ee       [4]error
+		clusters prom.Vector
+		clErr    error
+		wg       sync.WaitGroup
 	)
 	for i := range qq {
 		if qq[i] == "" {
@@ -88,9 +90,17 @@ func (m *MetricsServer) GPUDevices(ctx context.Context) ([]GPUDevice, error) {
 		}
 		wg.Go(func() { vv[i], ee[i] = m.Query(ctx, qq[i]) })
 	}
+	// Without matchers, devices of several clusters would be listed as this one's.
+	mixed := matchers == ""
+	if mixed {
+		wg.Go(func() { clusters, clErr = m.Query(ctx, clustersQuery) })
+	}
 	wg.Wait()
-	if e := firstErr(ee[:]...); e != nil {
+	if e := firstErr(append(ee[:], clErr)...); e != nil {
 		return nil, e
+	}
+	if mixed && len(clusters) > 0 && clusters[0].Value > 1 {
+		return nil, m.failMatchers()
 	}
 
 	ss := prom.DeviceSamples(spec.Metrics, spec.Labels, vv[0], vv[1], vv[2], vv[3])

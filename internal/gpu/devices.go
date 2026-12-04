@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package gpu
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/render"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+const (
+	gpuUtil = client.GPUUtil
+	gpuMem  = client.GPUMemUsed | client.GPUMemTotal
+)
+
+var _ dao.Accessor = (*Devices)(nil)
+
+// Devices lists the GPUs of the clusters of the fleet. It is not merged across
+// clusters: it asks each of them itself.
+type Devices struct {
+	dao.NonResource
+}
+
+// List returns a row per GPU, or per node. A cluster that is not ready,
+// unreachable or slow has no rows and is told to the stats, and never holds
+// the others back. One whose metrics source fails still has the devices its
+// nodes say they have.
+func (*Devices) List(ctx context.Context, _ string) ([]runtime.Object, error) {
+	env, ok := EnvFrom(ctx)
+	if !ok {
+		return nil, errors.New("no cluster available to the GPU view")
+	}
+	opts := optsFrom(ctx)
+	members := env.Members()
+
+	invs := make([]Inventory, len(members))
+	var wg sync.WaitGroup
+	for i := range members {
+		wg.Go(func() { invs[i] = env.Collect(ctx, &members[i]) })
+	}
+	wg.Wait()
+
+	now := env.now()
+	fleet := len(members) > 1
+	var oo []runtime.Object
+	for i := range invs {
+		inv := &invs[i]
+		if inv.Err != nil {
+			continue
+		}
+		oo = appendEntries(oo, inv, fleet, opts, now)
+	}
+
+	if opts.Stats != nil {
+		var (
+			noSource []string
+			failed   []Failure
+		)
+		limits := DefaultLimits()
+		for i := range invs {
+			inv := &invs[i]
+			switch {
+			case inv.Failed():
+				failed = append(failed, Failure{Name: inv.Name, Err: cmp.Or(inv.Err, inv.SourceErr)})
+			case !inv.HasSource:
+				noSource = append(noSource, inv.Name)
+			}
+			if inv.HasSource {
+				limits = inv.Limits
+			}
+		}
+		opts.Stats.Set(Summarize(invs...), noSource, failed, limits)
+	}
+
+	return oo, nil
+}
+
+func appendEntries(oo []runtime.Object, inv *Inventory, fleet bool, opts *Opts, now time.Time) []runtime.Object {
+	entries := make([]*render.GPUEntry, 0, len(inv.Devices))
+	for i := range inv.Devices {
+		d := &inv.Devices[i]
+		if opts.IdleOnly && !opts.ByNode && d.Idle != Idle {
+			continue
+		}
+		entries = append(entries, entryOf(inv, d, fleet, now))
+	}
+	if opts.ByNode {
+		entries = groupByNode(entries)
+		if opts.IdleOnly {
+			entries = slices.DeleteFunc(entries, func(e *render.GPUEntry) bool { return e.IdleCount == 0 })
+		}
+	}
+	for _, e := range entries {
+		oo = append(oo, e)
+	}
+
+	return oo
+}
+
+func entryOf(inv *Inventory, d *Device, fleet bool, now time.Time) *render.GPUEntry {
+	e := &render.GPUEntry{
+		Name: inv.Name, Cluster: inv.Display, Fleet: fleet,
+		Node: nodeOf(d), NodeUnmatched: d.NodeName == "" && !d.AllocOnly,
+		Index: d.Index, Seq: d.Seq, Model: shortModel(d.Model),
+		Have: d.Have, Util: d.Util, MemUsed: d.MemUsed, MemTotal: d.MemTotal, TempC: d.TempC, PowerW: d.PowerW,
+		Shared: d.Shared, Idle: d.Idle, AllocOnly: d.AllocOnly,
+	}
+	if d.Instance != "" {
+		e.Index += ":" + d.Instance
+	}
+	if d.Pod != "" {
+		e.Namespace, e.Pod = client.Namespaced(d.Pod)
+	}
+	if !d.SampledAt.IsZero() && !d.AllocOnly {
+		e.Sampled, e.Age = d.SampledAt, max(now.Sub(d.SampledAt), 0)
+	}
+
+	return e
+}
+
+// nodeOf is how to call the node of a device: the node of the cluster if the
+// device has one, else what the exporter says.
+func nodeOf(d *Device) string {
+	if d.NodeName != "" {
+		return d.NodeName
+	}
+
+	return d.Node
+}
+
+// shortModel drops what every model of a vendor starts with.
+func shortModel(m string) string {
+	for _, p := range []string{"NVIDIA ", "Tesla ", "GeForce "} {
+		if len(m) > len(p) && m[:len(p)] == p {
+			m = m[len(p):]
+		}
+	}
+
+	return m
+}
+
+// groupByNode folds the entries of the devices into one per node, in the order
+// the nodes are first met.
+func groupByNode(devs []*render.GPUEntry) []*render.GPUEntry {
+	type key struct{ cluster, node string }
+	var (
+		order []key
+		nodes = map[key]*render.GPUEntry{}
+		utils = map[key]float64{}
+		nUtil = map[key]int{}
+		nss   = map[key]map[string]struct{}{}
+		pods  = map[key]map[string]struct{}{}
+	)
+	for _, d := range devs {
+		k := key{d.Name, d.Node}
+		g, ok := nodes[k]
+		if !ok {
+			g = &render.GPUEntry{Name: d.Name, Cluster: d.Cluster, Fleet: d.Fleet, Node: d.Node, Group: true, Model: d.Model}
+			nodes[k], nss[k], pods[k] = g, map[string]struct{}{}, map[string]struct{}{}
+			order = append(order, k)
+		}
+		g.Devices++
+		g.NodeUnmatched = g.NodeUnmatched || d.NodeUnmatched
+		if g.Model != d.Model && d.Model != "" {
+			if g.Model == "" {
+				g.Model = d.Model
+			} else {
+				g.Model = "mixed"
+			}
+		}
+		if d.Pod != "" {
+			g.Allocated++
+			nss[k][d.Namespace] = struct{}{}
+			pods[k][d.Namespace+"/"+d.Pod] = struct{}{}
+			g.Namespace, g.Pod = d.Namespace, d.Pod
+		}
+		switch {
+		case d.Idle == render.GPUIdling:
+			g.IdleCount++
+		case d.Idle == render.GPUIdleUnknown && d.Pod != "":
+			g.IdleUnknown++
+		}
+		if d.Have&gpuUtil != 0 {
+			utils[k] += d.Util
+			nUtil[k]++
+			g.Have |= gpuUtil
+		}
+		if d.Have&gpuMem == gpuMem {
+			g.MemUsed += d.MemUsed
+			g.MemTotal += d.MemTotal
+			g.Have |= gpuMem
+		}
+		if d.Have&client.GPUTemp != 0 {
+			g.TempC, g.Have = max(g.TempC, d.TempC), g.Have|client.GPUTemp
+		}
+		if d.Have&client.GPUPower != 0 {
+			g.PowerW, g.Have = g.PowerW+d.PowerW, g.Have|client.GPUPower
+		}
+		if !d.Sampled.IsZero() && (g.Sampled.IsZero() || d.Sampled.Before(g.Sampled)) {
+			g.Sampled, g.Age = d.Sampled, d.Age
+		}
+	}
+
+	out := make([]*render.GPUEntry, 0, len(order))
+	for _, k := range order {
+		g := nodes[k]
+		if n := nUtil[k]; n > 0 {
+			g.Util = utils[k] / float64(n)
+		}
+		g.Namespaces, g.Pods = len(nss[k]), len(pods[k])
+		out = append(out, g)
+	}
+
+	return out
+}

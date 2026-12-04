@@ -250,6 +250,19 @@ func (b *promBackend) Query(ctx context.Context, q string) (prom.Vector, error) 
 	return vec, nil
 }
 
+// failMatchers settles the status on a source that needs matchers to tell the
+// clusters it holds apart.
+func (m *MetricsServer) failMatchers() error {
+	b, ok := m.src.(*promBackend)
+	if !ok {
+		return errMatchersRequired
+	}
+	err := b.wrap(errMatchersRequired)
+	b.status.set(MetricsFailed, err)
+
+	return err
+}
+
 func (b *promBackend) wrap(err error) error {
 	n := b.spec.Name
 	if n == "" {
