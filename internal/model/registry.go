@@ -6,6 +6,7 @@ package model
 import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/gpu"
 	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
@@ -101,6 +102,10 @@ var registry = map[*client.GVR]resourceCtors{
 	client.TrafficGVR: {
 		DAO:      newDAO[istio.Traffic],
 		Renderer: newRenderer[render.Traffic],
+	},
+	client.GpuGVR: {
+		DAO:      newDAO[gpu.Devices],
+		Renderer: newRenderer[render.GPU],
 	},
 
 	// Discovery...

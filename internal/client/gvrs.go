@@ -73,6 +73,9 @@ var (
 	DriftGVR   = NewGVR("drift")
 	TrafficGVR = NewGVR("traffic")
 
+	// GPUs...
+	GpuGVR = NewGVR("gpu")
+
 	// Helm...
 	HmGVR  = NewGVR("helm")
 	HmhGVR = NewGVR("helm-history")
@@ -106,6 +109,7 @@ var reservedGVRs = sets.New(
 	MeshGVR,
 	DriftGVR,
 	TrafficGVR,
+	GpuGVR,
 	XGVR,
 	HlpGVR,
 	QGVR,
