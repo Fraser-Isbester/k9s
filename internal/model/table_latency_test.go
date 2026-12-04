@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	latencyRefresh = time.Second
-	latencyBound   = latencyRefresh + time.Second
+	// latencyRefresh is far longer than the bound: changes must not wait for it.
+	latencyRefresh = 10 * time.Second
+	latencyBound   = 150 * time.Millisecond
 	restartsCol    = 6
 	latencySamples = 8
 )
@@ -88,10 +89,12 @@ func TestTableChangeLatency(t *testing.T) {
 	defer cancel()
 	waitRows(ctx, t, ta, n)
 	require.NoError(t, ta.Watch(ctx))
+	// Subscribing to informers that hold the pods makes the table refresh once.
+	time.Sleep(500 * time.Millisecond)
 
 	lat := make([]time.Duration, 0, latencySamples)
 	for i := range latencySamples {
-		time.Sleep(latencyRefresh*time.Duration(i)/latencySamples + 37*time.Millisecond)
+		time.Sleep(time.Duration(i)*17*time.Millisecond + 37*time.Millisecond)
 
 		p := pods[(i*7919)%n]
 		id := p.GetNamespace() + "/" + p.GetName()
