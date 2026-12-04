@@ -327,6 +327,14 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
+	m[client.GpuGVR] = &metav1.APIResource{
+		Name:         "gpu",
+		Kind:         "GPU",
+		SingularName: "gpu",
+		ShortNames:   []string{"gpus"},
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
 	m[client.SdGVR] = &metav1.APIResource{
 		Name:         "screendumps",
 		Kind:         "ScreenDumps",

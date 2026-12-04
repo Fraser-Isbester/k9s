@@ -114,7 +114,7 @@ func TestAliasesLoad(t *testing.T) {
 	a := config.NewAliases()
 	require.NoError(t, a.Load(path.Join(config.AppConfigDir, "plain.yaml")))
 
-	assert.Len(t, a.Alias, 62)
+	assert.Len(t, a.Alias, 64)
 }
 
 func TestAliasesLoadFileInvalidYAML(t *testing.T) {
