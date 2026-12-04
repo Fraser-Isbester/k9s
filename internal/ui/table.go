@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/derailed/k9s/internal"
@@ -63,6 +64,8 @@ type Table struct {
 	countFn        func(rows int64) string
 	aliases        map[string]string
 	colors         map[string]tcell.Color
+	// view is what the table shows, see tableView.
+	view tableView
 }
 
 // fleetTally counts the clusters of a fleet that contribute to the table: ok
@@ -74,7 +77,7 @@ type fleetTally struct {
 
 // NewTable returns a new table view.
 func NewTable(gvr *client.GVR) *Table {
-	return &Table{
+	t := &Table{
 		SelectTable: &SelectTable{
 			Table: tview.NewTable(),
 			model: model.NewTable(gvr),
@@ -85,7 +88,22 @@ func NewTable(gvr *client.GVR) *Table {
 		actions: NewKeyActions(),
 		cmdBuff: model.NewFishBuff('/', model.FilterBuffer),
 		sortCol: model1.SortColumn{ASC: true},
+		view:    tableView{holder: tview.NewTableCell(""), gen: 1},
 	}
+	t.rowID = t.rowIDAt
+	t.ensureRow = func(r int) { t.build(r, r+1) }
+
+	return t
+}
+
+// rowIDAt returns the id of the row shown at a given position.
+func (t *Table) rowIDAt(r int) (string, bool) {
+	ids := t.view.order.ids
+	if r < 1 || r > len(ids) {
+		return "", false
+	}
+
+	return ids[r-1], true
 }
 
 // SetFullGVR toggles full GVR title display.
@@ -507,7 +525,12 @@ func (t *Table) FilterInput(r rune) bool {
 // Filter filters out table data.
 func (t *Table) Filter(string) {
 	t.ClearSelection()
-	t.doUpdate(t.filtered(t.GetModel().Peek()))
+	data := t.GetModel().Peek()
+	t.doUpdate(t.filtered(data))
+	if t.view.data != nil {
+		t.Decorate(data, t.hasMetrics)
+		t.rebuild(data)
+	}
 	t.UpdateTitle()
 	t.SelectFirstRow()
 }
@@ -552,15 +575,22 @@ func (t *Table) SetSortCol(name string, asc bool) {
 	t.setSortCol(model1.SortColumn{Name: name, ASC: asc})
 }
 
-// Update table content.
-func (t *Table) Update(data *model1.TableData, hasMetrics bool) *model1.TableData {
+// Decorate prepares data to be shown: it is given the cluster aliases and
+// what the view decorates rows with, and the table finds its sort column.
+func (t *Table) Decorate(data *model1.TableData, hasMetrics bool) {
 	t.applyClusterAliases(data)
 	if t.decorateFn != nil {
 		t.decorateFn(data)
 	}
 	t.hasMetrics = hasMetrics
+	t.doUpdate(data)
+}
 
-	return t.doUpdate(t.filtered(data))
+// Update table content.
+func (t *Table) Update(data *model1.TableData, hasMetrics bool) *model1.TableData {
+	t.Decorate(data, hasMetrics)
+
+	return t.filtered(data)
 }
 
 func (t *Table) GetNamespace() string {
@@ -571,7 +601,7 @@ func (t *Table) GetNamespace() string {
 	return client.NamespaceAll
 }
 
-func (t *Table) doUpdate(data *model1.TableData) *model1.TableData {
+func (t *Table) doUpdate(data *model1.TableData) {
 	if client.IsAllNamespaces(data.GetNamespace()) {
 		t.actions.Add(
 			KeyShiftP,
@@ -590,8 +620,6 @@ func (t *Table) doUpdate(data *model1.TableData) *model1.TableData {
 	if oldSortCol.Name != newSortCol.Name {
 		t.initSelectedColumn()
 	}
-
-	return data
 }
 
 func (t *Table) shouldExcludeColumn(h model1.HeaderColumn) bool {
@@ -601,91 +629,172 @@ func (t *Table) shouldExcludeColumn(h model1.HeaderColumn) bool {
 		(h.VS && vul.ImgScanner == nil)
 }
 
+// UpdateUI shows rows: cdata holds the rows of data to show. The table shows them
+// as they are ordered by the sort column.
 func (t *Table) UpdateUI(cdata, data *model1.TableData) {
-	// Marks are for rows of the data: the rows a filter hides still are.
+	t.prepare(data)
+	sel := t.rememberSelection()
+	cdata.Sort(t.getSortCol())
+
+	v := &t.view
+	v.order = rowOrder{ids: make([]string, 0, cdata.RowCount())}
+	cdata.RowsRange(func(_ int, re model1.RowEvent) bool {
+		v.order.ids = append(v.order.ids, re.Row.ID)
+		return true
+	})
+	v.data = data
+	t.countWidths(cdata.Header())
+	t.show(data, cdata.Header(), sel)
+}
+
+// prepare forgets the marks of rows that are gone. A row a filter hides still is.
+func (t *Table) prepare(data *model1.TableData) {
 	t.PruneMarks(func(id string) bool {
 		_, ok := data.FindRow(id)
 		return ok
 	})
-	t.Clear()
-	t.refreshHeaders(cdata.Header())
-	cdata.Sort(t.getSortCol())
+}
 
-	pads := make(MaxyPad, cdata.HeaderCount())
-	ComputeMaxColumns(pads, t.getSortCol().Name, cdata)
-	cdata.RowsRange(func(row int, re model1.RowEvent) bool {
-		ore, ok := data.FindRow(re.Row.ID)
-		if !ok {
-			slog.Error("Unable to find original row event", slogs.RowID, re.Row.ID)
-			return true
-		}
-		t.buildRow(row+1, &re, &ore, cdata.Header(), pads)
+// ShowData shows data, which has been decorated. chg tells what changed since
+// the data the table shows: the table follows the changes if it can, else it
+// shows data as a whole.
+func (t *Table) ShowData(data *model1.TableData, chg model.TableChange) {
+	v := &t.view
+	sc, f := t.getSortCol(), t.filterOpts()
+	hdr := data.Header()
+	if chg.Reset || v.data == nil || !v.order.fits(sc, f) || !slices.Equal(t.signature(hdr), v.sig) || data.GetNamespace() != v.ns {
+		t.rebuild(data)
+		return
+	}
 
-		return true
-	})
+	changed, deleted := chg.Changed, chg.Deleted
+	if t.decorateFn != nil {
+		// What decorates rows does not tell what it changed.
+		changed, deleted = data.ChangesFrom(v.data)
+	}
+	t.prepare(data)
+	sel := t.rememberSelection()
+	prev := v.data
+	if !v.order.apply(data, changed, deleted) {
+		t.rebuild(data)
+		return
+	}
+	t.followWidths(prev, data)
+	t.show(data, hdr, sel)
+}
 
+// rebuild shows data, arranging its rows from scratch.
+func (t *Table) rebuild(data *model1.TableData) {
+	t.prepare(data)
+	sel := t.rememberSelection()
+	v := &t.view
+	v.rebuilds++
+	v.order.reset(data, t.getSortCol(), t.filterOpts())
+	v.data = data
+	t.countWidths(data.Header())
+	t.show(data, data.Header(), sel)
+}
+
+// selection is what to restore of the selection once the rows changed.
+type selection struct {
+	id       string
+	row      int
+	offset   int
+	followed bool
+}
+
+// rememberSelection notes which row is selected and where on screen.
+func (t *Table) rememberSelection() selection {
+	row, _ := t.GetSelection()
+	off, _ := t.GetOffset()
+	sel := selection{row: row, offset: off}
+	if id, ok := t.rowIDAt(row); ok {
+		sel.id, sel.followed = id, true
+	}
+
+	return sel
+}
+
+// restoreSelection has the selection stay on its row, where on screen it was.
+// A row that is gone leaves the selection where it was.
+func (t *Table) restoreSelection(sel selection) {
+	if !sel.followed {
+		return
+	}
+	i := t.view.order.indexOf(sel.id)
+	if i < 0 || i+1 == sel.row {
+		return
+	}
+	_, col := t.GetSelection()
+	t.Select(i+1, col)
+	t.SetOffset(max(0, sel.offset+i+1-sel.row), 0)
+}
+
+// show makes the table show the rows of v.order, which are rows of data.
+func (t *Table) show(data *model1.TableData, hdr model1.Header, sel selection) {
+	v := &t.view
+	v.data, v.ns = data, data.GetNamespace()
+	v.sig = t.signature(hdr)
+	v.pads = t.computePads(hdr)
+	v.gen++
+	if !slices.Equal(v.sig, v.cellSig) || v.rows == 0 && len(v.built) == 0 {
+		v.cellSig = v.sig
+		t.resetCells()
+	} else {
+		t.refreshHeaders(hdr)
+	}
+	t.fitRows()
+	t.restoreSelection(sel)
+	t.materialize()
 	t.updateSelection(true)
 	t.UpdateTitle()
 }
 
-func (t *Table) buildRow(r int, re, ore *model1.RowEvent, h model1.Header, pads MaxyPad) {
-	color := model1.DefaultColorer
-	if t.colorerFn != nil {
-		color = t.colorerFn
+// countWidths counts the widths of the fields of all the rows of v.order.
+func (t *Table) countWidths(hdr model1.Header) {
+	v := &t.view
+	v.widths = make(widths, len(hdr))
+	for _, id := range v.order.ids {
+		if re, ok := v.data.FindRow(id); ok {
+			v.widths.count(&re, 1)
+		}
+	}
+}
+
+// followWidths accounts for the rows that left and entered the order, prev
+// being the data the rows that left were of.
+func (t *Table) followWidths(prev, data *model1.TableData) {
+	v := &t.view
+	for _, id := range v.order.dropped {
+		if re, ok := prev.FindRow(id); ok {
+			v.widths.count(&re, -1)
+		}
+	}
+	for _, id := range v.order.added {
+		if re, ok := data.FindRow(id); ok {
+			v.widths.count(&re, 1)
+		}
+	}
+}
+
+// computePads figures out how wide columns are.
+func (t *Table) computePads(hdr model1.Header) MaxyPad {
+	pads := make(MaxyPad, len(hdr))
+	sortName := t.getSortCol().Name
+	for i := range hdr {
+		pads[i] = len(hdr[i].Name)
+		if hdr[i].Name == sortName {
+			pads[i] += 2
+		}
+		pads[i] = max(pads[i], t.view.widths.max(i))
 	}
 
-	marked := t.IsMarked(re.Row.ID)
-	var col int
-	ns := t.GetModel().GetNamespace()
-	for c, field := range re.Row.Fields {
-		if c >= len(h) {
-			slog.Error("Field/header overflow detected. Check your mappings!",
-				slogs.GVR, t.GVR(),
-				slogs.Cell, c,
-				slogs.HeaderSize, len(h),
-			)
-			continue
-		}
-		if t.shouldExcludeColumn(h[c]) {
-			continue
-		}
+	return pads
+}
 
-		if !re.Deltas.IsBlank() && !h.IsTimeCol(c) {
-			var old string
-			if c < len(ore.Deltas) {
-				old = ore.Deltas[c]
-			}
-			if c < len(re.Deltas) {
-				old = re.Deltas[c]
-			}
-			field += Deltas(old, field)
-		}
-
-		if h[c].Decorator != nil {
-			field = h[c].Decorator(field)
-		}
-		if h[c].Align == tview.AlignLeft {
-			field = formatCell(field, pads[c])
-		}
-
-		cell := tview.NewTableCell(field)
-		cell.SetExpansion(1)
-		cell.SetAlign(h[c].Align)
-		fgColor := color(ns, h, re)
-		cell.SetTextColor(fgColor)
-		if cc, ok := t.clusterColor(re.Row.Cluster); ok && h[c].Name == model1.ClusterColName {
-			// The cluster is told by its color. Rows keep the color of their status elsewhere.
-			cell.SetTextColor(cc)
-		}
-		if marked {
-			cell.SetTextColor(t.styles.Table().MarkColor.Color())
-		}
-		if col == 0 {
-			cell.SetReference(re.Row.ID)
-		}
-		t.SetCell(r, col, cell)
-		col++
-	}
+// filterOpts returns what rows are filtered by.
+func (t *Table) filterOpts() model1.FilterOpts {
+	return model1.FilterOpts{Toast: t.toast, Filter: t.cmdBuff.GetText()}
 }
 
 // SortColCmd designates a sorted column.
@@ -719,7 +828,7 @@ func (t *Table) SortInvertCmd(*tcell.EventKey) *tcell.EventKey {
 // ClearMarks clear out marked items.
 func (t *Table) ClearMarks() {
 	t.SelectTable.ClearMarks()
-	t.Refresh()
+	t.Restyle()
 }
 
 // Refresh update the table data.
@@ -728,8 +837,20 @@ func (t *Table) Refresh() {
 	if data.HeaderCount() == 0 {
 		return
 	}
-	cdata := t.Update(data, t.hasMetrics)
-	t.UpdateUI(cdata, data)
+	t.Decorate(data, t.hasMetrics)
+	t.ShowData(data, model.TableChange{Reset: true})
+}
+
+// Restyle builds the cells of the rows again, for what they are shown as
+// changed but not the rows, like marks.
+func (t *Table) Restyle() {
+	if t.view.data == nil {
+		t.Refresh()
+		return
+	}
+	t.view.gen++
+	t.materialize()
+	t.updateSelection(true)
 }
 
 // GetSelectedRow returns the entire selected row or nil if nothing selected.
@@ -799,10 +920,7 @@ func (t *Table) refreshHeaders(header model1.Header) {
 }
 
 func (t *Table) filtered(data *model1.TableData) *model1.TableData {
-	return data.Filter(model1.FilterOpts{
-		Toast:  t.toast,
-		Filter: t.cmdBuff.GetText(),
-	})
+	return data.Filter(t.filterOpts())
 }
 
 // CmdBuff returns the associated command buffer.
