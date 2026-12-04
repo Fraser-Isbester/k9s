@@ -90,6 +90,9 @@ func (w *Workload) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(selections) == 0 {
 		return evt
 	}
+	if w.App().refuseReadOnly("delete", selections...) {
+		return nil
+	}
 
 	w.Stop()
 	defer w.Start()

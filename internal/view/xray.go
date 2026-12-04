@@ -416,6 +416,9 @@ func (x *Xray) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if spec == nil {
 		return evt
 	}
+	if x.app.refuseReadOnly("delete", spec.Path()) {
+		return nil
+	}
 
 	x.Stop()
 	defer x.Start()

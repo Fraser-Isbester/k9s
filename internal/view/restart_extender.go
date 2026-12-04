@@ -47,6 +47,9 @@ func (r *RestartExtender) restartCmd(*tcell.EventKey) *tcell.EventKey {
 	if len(paths) == 0 || paths[0] == "" {
 		return nil
 	}
+	if r.App().refuseReadOnly("restart", paths...) {
+		return nil
+	}
 
 	r.Stop()
 	defer r.Start()

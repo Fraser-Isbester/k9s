@@ -60,6 +60,9 @@ func (r *ReplicaSet) rollbackCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
+	if r.App().refuseReadOnly("rollback", path) {
+		return nil
+	}
 
 	msg := fmt.Sprintf("Rollback %s %s?", r.GVR(), r.App().displayPath(path))
 

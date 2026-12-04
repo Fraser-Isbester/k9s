@@ -208,6 +208,34 @@ func (a *App) readOnlyErr(action, ctx string) error {
 	return nil
 }
 
+// readOnlyRefusal returns the refusal of an action on rows of a read-only
+// context, naming it. Actions that ask for a confirmation check it first: the
+// dialog must not offer what would be refused once confirmed.
+func (a *App) readOnlyRefusal(action string, paths ...string) error {
+	for _, g := range a.groupByCluster(paths) {
+		if g.err != nil {
+			// Reported by the action itself, with the cluster it concerns.
+			continue
+		}
+		if err := a.readOnlyErr(action, g.ref.Context); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// refuseReadOnly flashes the refusal of an action on rows of a read-only
+// context and reports whether it did: the caller must then do nothing.
+func (a *App) refuseReadOnly(action string, paths ...string) bool {
+	err := a.readOnlyRefusal(action, paths...)
+	if err != nil {
+		a.Flash().Err(err)
+	}
+
+	return err != nil
+}
+
 // mutate resolves a row for an action that changes the cluster, and makes sure
 // the row's context may be written to.
 func (a *App) mutate(action, path string) (rowRef, error) {

@@ -216,6 +216,9 @@ func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(selections) == 0 {
 		return evt
 	}
+	if p.App().refuseReadOnly("kill", selections...) {
+		return nil
+	}
 
 	if len(selections) > 1 {
 		p.App().Flash().Infof("Delete %d marked %s", len(selections), p.GVR())
