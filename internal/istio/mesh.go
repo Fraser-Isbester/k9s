@@ -73,6 +73,8 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 		id       Identity
 		peers    []Peer
 		peersErr error
+		ew       bool
+		ewErr    error
 	}
 	done := make(chan result, 1)
 	go func() {
@@ -80,7 +82,7 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 			r  result
 			wg sync.WaitGroup
 		)
-		wg.Add(2)
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			if e.Cache != nil {
@@ -93,6 +95,10 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 			defer wg.Done()
 			r.peers, r.peersErr = Peers(cctx, m.Factory, e.rootNS())
 		}()
+		go func() {
+			defer wg.Done()
+			r.ew, r.ewErr = EastWest(cctx, m.Factory, e.rootNS())
+		}()
 		wg.Wait()
 		done <- r
 	}()
@@ -101,6 +107,13 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 	case r := <-done:
 		entry.MeshID, entry.Network, entry.Region = r.id.ClusterID, r.id.Network, r.id.Regions
 		entry.Istio = istioText(&r.id)
+		switch {
+		case r.ewErr != nil:
+		case r.ew:
+			entry.EW = "ok"
+		default:
+			entry.EW = "-"
+		}
 		switch {
 		case r.peersErr == nil:
 			entry.Peers, peers, known = strconv.Itoa(len(r.peers)), len(r.peers), true

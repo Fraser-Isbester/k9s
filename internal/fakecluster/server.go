@@ -119,6 +119,13 @@ func (c *Cluster) serveResource(w http.ResponseWriter, r *http.Request, gv schem
 		return
 	}
 	gvr := gv.WithResource(res.Name)
+	c.mx.Lock()
+	_, forbidden := c.forbidden[res.Name]
+	c.mx.Unlock()
+	if forbidden && r.Method == http.MethodGet {
+		status(w, http.StatusForbidden, metav1.StatusReasonForbidden, fmt.Sprintf("%s is forbidden", res.Name))
+		return
+	}
 	if sub != "" {
 		c.serveSub(w, r, gvr, ns, name, sub)
 		return
