@@ -68,9 +68,13 @@ func (*Drift) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 	}
 
 	var ready []Member
+	var names []string
 	for _, m := range env.Members() {
 		if m.Ready && m.Factory != nil {
 			ready = append(ready, m)
+		} else {
+			// A cluster that is down is left out of the comparison, and said so.
+			names = append(names, m.Display)
 		}
 	}
 	if len(ready) < 2 {
@@ -78,7 +82,6 @@ func (*Drift) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 	}
 
 	objs, failed := env.listWorkloads(ctx, ready, kinds, ns)
-	var names []string
 	order := make([]string, 0, len(ready))
 	for _, m := range ready {
 		if _, bad := failed[m.Name]; bad {

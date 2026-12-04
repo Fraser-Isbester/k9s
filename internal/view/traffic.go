@@ -90,7 +90,7 @@ func (t *Traffic) toggleCmd(*tcell.EventKey) *tcell.EventKey {
 	} else {
 		t.App().Flash().Info("Showing all services")
 	}
-	t.Refresh()
+	t.Start()
 
 	return nil
 }

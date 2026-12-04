@@ -463,7 +463,14 @@ func (b *Browser) showFrame(f *tableFrame) {
 
 	if f.noData {
 		if b.GetColumnCount() == 0 {
-			b.app.Flash().Warnf("No resources found for %s in %q namespace", b.GVR(), client.PrintNamespace(b.GetNamespace()))
+			switch {
+			case b.GVR() == client.FlGVR:
+				b.app.Flash().Warn("No fleets saved: make one with :fleet save <name>")
+			case client.IsClusterScoped(b.GetNamespace()):
+				b.app.Flash().Warnf("No resources found for %s", b.GVR())
+			default:
+				b.app.Flash().Warnf("No resources found for %s in %q namespace", b.GVR(), client.PrintNamespace(b.GetNamespace()))
+			}
 		}
 	} else if quiet := b.quiet.Swap(false); b.GetColumnCount() == 0 && !quiet {
 		if client.IsClusterScoped(b.GetNamespace()) {

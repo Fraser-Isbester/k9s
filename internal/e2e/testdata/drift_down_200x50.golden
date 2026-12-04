@@ -1,0 +1,49 @@
+ Fleet:   ad-hoc [RW] (2/3 ready)                  <0> all       <d> Diff                                                                                                      ____  __ ________
+ Primary: alpha                                    <1> default   <?> Help                                                                                                     |    |/  /   __   \______
+ K9s Rev: ~ver                                                   <t> Toggle Drifted Only                                                                                      |       /\____    /  ___/
+ CPU:     n/a                                                    <w> Warp To Namespace                                                                                        |    \   \  /    /\___  \
+ MEM:     n/a                                                                                                                                                                 |____|\__ \/____//____  /
+                                                                                                                                                                                       \/           \/
+
+┌───────────────────────────────────────────────────────────────────────────────────── drift(default)[3/5 !bravo] ─────────────────────────────────────────────────────────────────────────────────────┐
+│ KIND                       NAME                          CLUSTERS                IMAGES                REPLICAS                READY                 REV                   DRIFT↓                    │
+│ Deployment                 web-charlie-1                 1/2                     same                  -|1                     -|1                   same                  missing                   │
+│ Deployment                 web-alpha-1                   1/2                     same                  1|-                     1|-                   same                  missing                   │
+│ Deployment                 only-alpha                    1/2                     same                  1|-                     1|-                   same                  missing                   │
+│ Deployment                 same                          2/2                     same                  1|1                     1|1                   same                                            │
+│ Deployment                 api                           2/2                     same                  1|1                     1|1                   same                                            │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <drift>

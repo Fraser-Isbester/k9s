@@ -1,0 +1,49 @@
+ Context: alpha [RW]                               <0> all       <a>       Attach       <ctrl-k>  Kill            <o> Show Node                                                ____  __ ________
+ Cluster: alpha                                    <1> default   <ctrl-d>  Delete       <l>       Logs            <f> Show PortForward                                        |    |/  /   __   \______
+ User:    fake-user                                              <d>       Describe     <p>       Logs Previous   <t> Transfer                                                |       /\____    /  ___/
+ K9s Rev: ~ver                                                   <e>       Edit         <shift-f> Port-Forward    <w> Warp To Namespace                                       |    \   \  /    /\___  \
+ K8s Rev: ~ver                                                   <?>       Help         <z>       Sanitize        <y> YAML                                                    |____|\__ \/____//____  /
+ CPU:     50% ·prom                                              <shift-j> Jump Owner   <s>       Shell                                                                                \/           \/
+ MEM:     25% ·prom
+┌────────────────────────────────────────────────────────────────────────────────────────── pods(default)[3] ──────────────────────────────────────────────────────────────────────────────────────────┐
+│ NAME↑              PF        READY        STATUS                 RESTARTS        CPU        %CPU/R        %CPU/L        MEM        %MEM/R        %MEM/L IP               NODE           AGE          │
+│ web-alpha-1        ●         1/1          Running                       0        n/a           n/a           n/a        n/a           n/a           n/a 10.0.0.1         node-1         ~age         │
+│ web-alpha-2        ●         1/1          Running                       0        n/a           n/a           n/a        n/a           n/a           n/a 10.0.0.1         node-1         ~age         │
+│ web-alpha-3        ●         1/1          Running                       0        n/a           n/a           n/a        n/a           n/a           n/a 10.0.0.1         node-1         ~age         │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <pod>
