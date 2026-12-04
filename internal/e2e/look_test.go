@@ -36,10 +36,11 @@ func TestFleetLook(t *testing.T) {
 			})
 
 			h.WaitFor("(3/3 ready)", 10*time.Second)
-			s := h.WaitFor("web-charlie-3")
+			h.WaitFor("web-charlie-3")
+			// The clusters fill the table in as they answer.
+			s := h.WaitFor("⎈3/3")
 			assert.Contains(t, s, "CLUSTER")
 			assert.Contains(t, s, "Fleet:")
-			assert.Contains(t, s, "⎈3/3")
 			h.Golden(sz.name)
 		})
 	}

@@ -103,6 +103,7 @@ func NewTable(gvr *client.GVR) *Table {
 		refreshRate: 2 * time.Second,
 		rc:          model1.NewRenderCache(),
 		wake:        make(chan struct{}, 1),
+		fan:         fanState{sig: make(chan struct{}, 1)},
 	}
 }
 
@@ -112,7 +113,7 @@ func (t *Table) SetViewSetting(ctx context.Context, vs *config.ViewSetting) {
 	t.mx.Unlock()
 
 	if ctx != context.Background() {
-		if err := t.reconcile(ctx); err != nil {
+		if err := t.reconcile(syncMode(ctx)); err != nil {
 			slog.Error("Refresh failed", slogs.GVR, t.gvr)
 		}
 		t.Kick()
@@ -168,7 +169,9 @@ func (t *Table) RemoveListener(l TableListener) {
 // Watch initiates model updates: the table is refreshed when what it lists
 // changes, and every refresh rate anyway.
 func (t *Table) Watch(ctx context.Context) error {
-	if err := t.refresh(ctx, true); err != nil {
+	run := t.fan.goLive(ctx)
+	if err := t.refresh(firstPaint(ctx), true); err != nil {
+		t.fan.endLive(run)
 		return err
 	}
 	go t.updater(ctx)
@@ -178,7 +181,7 @@ func (t *Table) Watch(ctx context.Context) error {
 
 // Refresh updates the table content.
 func (t *Table) Refresh(ctx context.Context) error {
-	return t.refresh(ctx, true)
+	return t.refresh(syncMode(ctx), true)
 }
 
 // Get returns a resource instance if found, else an error.
@@ -285,8 +288,10 @@ func (t *Table) updater(ctx context.Context) {
 		bound = maxReaderRetryInterval
 	}
 	bf.InitialInterval, bf.MaxElapsedTime = initRefreshRate, bound
-	cw := &changeWatch{t: t, subs: make(map[subKey]func())}
+	cw := &changeWatch{t: t, subs: make(map[subKey]func()), want: t.wanted, kick: t.Kick}
 	defer cw.close()
+	run := t.fan.goLive(ctx)
+	defer t.fan.endLive(run)
 
 	// The timer is the safety net: it brings the table up to date, and moves
 	// what shows the passing of time, at least every refresh rate.
@@ -354,6 +359,9 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 	if err := t.reconcile(ctx); err != nil {
 		t.failed.Store(true)
 		return err
+	}
+	if t.fan.holding.Load() {
+		return nil
 	}
 	chg, ok := t.changes(force)
 	if !ok {

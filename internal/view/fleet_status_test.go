@@ -26,25 +26,28 @@ func TestTally(t *testing.T) {
 	}
 
 	uu := map[string]struct {
-		in            []model.ClusterStatus
-		ok, total, na int
+		in                     []model.ClusterStatus
+		ok, total, na, pending int
 	}{
-		"healthy":          {in: st(model.ClusterOK, model.ClusterOK, model.ClusterOK), ok: 3, total: 3},
-		"degraded":         {in: st(model.ClusterOK, model.ClusterFailed, model.ClusterStale), ok: 1, total: 3},
-		"denied":           {in: st(model.ClusterOK, model.ClusterDenied), ok: 1, total: 2},
-		"only-on-east":     {in: st(model.ClusterOK, model.ClusterSkipped, model.ClusterSkipped), ok: 1, total: 1, na: 2},
-		"missing-and-down": {in: st(model.ClusterOK, model.ClusterSkipped, model.ClusterFailed), ok: 1, total: 2, na: 1},
-		"nowhere":          {in: st(model.ClusterSkipped), ok: 0, total: 0, na: 1},
-		"none":             {},
+		"healthy":             {in: st(model.ClusterOK, model.ClusterOK, model.ClusterOK), ok: 3, total: 3},
+		"degraded":            {in: st(model.ClusterOK, model.ClusterFailed, model.ClusterStale), ok: 1, total: 3},
+		"denied":              {in: st(model.ClusterOK, model.ClusterDenied), ok: 1, total: 2},
+		"only-on-east":        {in: st(model.ClusterOK, model.ClusterSkipped, model.ClusterSkipped), ok: 1, total: 1, na: 2},
+		"missing-and-down":    {in: st(model.ClusterOK, model.ClusterSkipped, model.ClusterFailed), ok: 1, total: 2, na: 1},
+		"nowhere":             {in: st(model.ClusterSkipped), ok: 0, total: 0, na: 1},
+		"first-answers":       {in: st(model.ClusterOK, model.ClusterPending, model.ClusterPending), ok: 1, total: 1, pending: 2},
+		"pending-is-no-fault": {in: st(model.ClusterOK, model.ClusterPending, model.ClusterSkipped, model.ClusterFailed), ok: 1, total: 2, na: 1, pending: 1},
+		"none":                {},
 	}
 
 	for k := range uu {
 		u := uu[k]
 		t.Run(k, func(t *testing.T) {
-			ok, total, na := tally(u.in)
+			ok, total, na, pending := tally(u.in)
 			assert.Equal(t, u.ok, ok)
 			assert.Equal(t, u.total, total)
 			assert.Equal(t, u.na, na)
+			assert.Equal(t, u.pending, pending)
 		})
 	}
 }
@@ -80,6 +83,12 @@ func TestTitleTallySeparatesMissingFromUnhealthy(t *testing.T) {
 	b.TableClustersChanged(statuses(model.ClusterOK, model.ClusterFailed, model.ClusterSkipped))
 	b.UpdateTitle()
 	assert.Contains(t, plainTitle(b), "⎈1/2 +1n/a")
+
+	// Clusters not listed yet are neither healthy nor unhealthy.
+	b.TableClustersChanged(statuses(model.ClusterOK, model.ClusterPending, model.ClusterPending))
+	b.UpdateTitle()
+	assert.Contains(t, plainTitle(b), "⎈1/1 +2…")
+	assert.NotContains(t, b.GetTitle(), "::b]⎈", "pending clusters do not warn")
 }
 
 func TestTableFaultsAreOnlyWhatTheHealthCheckerCannotKnow(t *testing.T) {

@@ -152,8 +152,13 @@ func refreshInterval(took time.Duration) time.Duration {
 // within the interval whatever the rate of changes. It returns false if ctx
 // ended.
 func (t *Table) settle(ctx context.Context) bool {
-	idle := time.Since(time.Unix(0, t.passEnd.Load()))
-	wait := max(leadDelay, refreshInterval(time.Duration(t.passTook.Load()))-idle)
+	return settle(ctx, t.wake, time.Duration(t.passTook.Load()), time.Unix(0, t.passEnd.Load()))
+}
+
+// settle waits before a refresh asked for through wake, given how long the last
+// one took and when it ended.
+func settle(ctx context.Context, wake <-chan struct{}, took time.Duration, end time.Time) bool {
+	wait := max(leadDelay, refreshInterval(took)-time.Since(end))
 	tm := time.NewTimer(wait)
 	defer tm.Stop()
 
@@ -163,7 +168,7 @@ func (t *Table) settle(ctx context.Context) bool {
 	case <-tm.C:
 	}
 	select {
-	case <-t.wake:
+	case <-wake:
 	default:
 	}
 
@@ -185,13 +190,16 @@ func (t *Table) listNamespace() string {
 type changeWatch struct {
 	t    *Table
 	subs map[subKey]func()
+	// want tells what to watch, and kick is called when it changes.
+	want func(context.Context) map[subKey]*client.GVR
+	kick func()
 }
 
 // update subscribes to the informers the listing of the table reads from, on
 // every cluster it lists, and drops the subscriptions that no longer apply.
 // What can't be subscribed to is left to the timer.
 func (w *changeWatch) update(ctx context.Context) {
-	want := w.t.wanted(ctx)
+	want := w.want(ctx)
 	for k, cancel := range w.subs {
 		if _, ok := want[k]; ok {
 			continue
@@ -202,7 +210,7 @@ func (w *changeWatch) update(ctx context.Context) {
 		if _, ok := w.subs[k]; ok {
 			continue
 		}
-		cancel, err := k.f.Subscribe(gvr, k.ns, func(string) { w.t.Kick() })
+		cancel, err := k.f.Subscribe(gvr, k.ns, func(string) { w.kick() })
 		if err != nil {
 			// Not retried until what is watched changes: the timer covers it.
 			slog.Debug("Unable to watch resource", slogs.GVR, gvr, slogs.Namespace, k.ns, slogs.Error, err)
@@ -236,23 +244,30 @@ func (t *Table) wanted(ctx context.Context) map[subKey]*client.GVR {
 		return nil
 	}
 
-	want := make(map[subKey]*client.GVR)
-	if ss := t.fanoutSessions(ctx); ss != nil {
-		for _, s := range ss {
-			f := s.Factory()
-			if f == nil || s.Health() != fleet.Ready {
-				continue
-			}
-			if _, err := s.Meta().MetaFor(t.gvr); err != nil {
-				continue
-			}
-			t.wantFrom(ctx, f, want)
-		}
-		return want
+	if t.fanoutSessions(ctx) != nil {
+		// Each cluster of a fleet is watched by its own feed.
+		return nil
 	}
+	want := make(map[subKey]*client.GVR)
 	if f, ok := ctx.Value(internal.KeyFactory).(dao.Factory); ok {
 		t.wantFrom(ctx, f, want)
 	}
+
+	return want
+}
+
+// wantedFrom returns what the table is to watch on a cluster of a fleet, if it
+// is ready and has the resource.
+func (t *Table) wantedFrom(ctx context.Context, s *fleet.Session) map[subKey]*client.GVR {
+	want := make(map[subKey]*client.GVR)
+	f := s.Factory()
+	if f == nil || s.Health() != fleet.Ready {
+		return want
+	}
+	if _, err := s.Meta().MetaFor(t.gvr); err != nil {
+		return want
+	}
+	t.wantFrom(ctx, f, want)
 
 	return want
 }

@@ -48,14 +48,16 @@ func TestTableClusterAliases(t *testing.T) {
 
 func TestTableTallyTitle(t *testing.T) {
 	uu := map[string]struct {
-		ok, total, na int
-		want          string
-		warn          bool
+		ok, total, na, pending int
+		want                   string
+		warn                   bool
 	}{
 		"none":         {},
 		"all-ok":       {ok: 3, total: 3, want: "⎈3/3"},
 		"degraded":     {ok: 2, total: 3, want: "⎈2/3", warn: true},
 		"only-on-east": {ok: 1, total: 1, na: 2, want: "⎈1/1 +2n/a"},
+		"first-paint":  {ok: 2, total: 2, pending: 1, want: "⎈2/2 +1…"},
+		"nothing-yet":  {pending: 3, want: "⎈0/0 +3…"},
 		"east-is-down": {ok: 1, total: 2, na: 1, want: "⎈1/2 +1n/a", warn: true},
 	}
 
@@ -65,6 +67,7 @@ func TestTableTallyTitle(t *testing.T) {
 			v := ui.NewTable(client.NewGVR("fred"))
 			v.Init(makeContext())
 			v.SetFleetTally(u.ok, u.total, u.na)
+			v.SetFleetPending(u.pending)
 			v.UpdateTitle()
 
 			ok, total := v.FleetTally()
