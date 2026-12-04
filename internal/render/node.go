@@ -99,6 +99,9 @@ func (n Node) Render(o any, _ string, row *model1.Row) error {
 	if err := n.defaultRow(nwm, row); err != nil {
 		return err
 	}
+	if nwm.MXMissing {
+		naMX(defaultNOHeader, row.Fields, nodeUsageCols...)
+	}
 	if n.specs.isEmpty() {
 		return nil
 	}
@@ -220,9 +223,11 @@ func (Node) diagnose(ss []string) error {
 
 // NodeWithMetrics represents a node with its associated metrics.
 type NodeWithMetrics struct {
-	Raw      *unstructured.Unstructured
-	MX       *mv1beta1.NodeMetrics
-	PodCount int
+	Raw *unstructured.Unstructured
+	MX  *mv1beta1.NodeMetrics
+	// MXMissing is set when the metrics source has no sample for the node.
+	MXMissing bool
+	PodCount  int
 }
 
 // GetObjectKind returns a schema object.

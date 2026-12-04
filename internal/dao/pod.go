@@ -105,12 +105,17 @@ func (p *Pod) Get(ctx context.Context, path string) (runtime.Object, error) {
 		return nil, fmt.Errorf("expecting *unstructured.Unstructured but got `%T", o)
 	}
 
-	var pmx *mv1beta1.PodMetrics
+	var (
+		pmx     *mv1beta1.PodMetrics
+		missing bool
+	)
 	if withMx, ok := ctx.Value(internal.KeyWithMetrics).(bool); ok && withMx {
-		pmx, _ = client.DialMetrics(p.Client()).FetchPodMetrics(ctx, path)
+		mxs := client.DialMetrics(p.Client())
+		pmx, _ = mxs.FetchPodMetrics(ctx, path)
+		missing = pmx == nil && mxs.Spec() != nil
 	}
 
-	return &render.PodWithMetrics{Raw: u, MX: pmx}, nil
+	return &render.PodWithMetrics{Raw: u, MX: pmx, MXMissing: missing}, nil
 }
 
 // ListImages lists container images.
@@ -130,9 +135,15 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		return oo, err
 	}
 
-	var pmx client.PodsMetricsMap
+	var (
+		pmx client.PodsMetricsMap
+		// A source other than metrics-server may know nothing of a pod: say so.
+		custom bool
+	)
 	if withMx, ok := ctx.Value(internal.KeyWithMetrics).(bool); ok && withMx {
-		pmx, _ = client.DialMetrics(p.Client()).FetchPodsMetricsMap(ctx, ns)
+		mxs := client.DialMetrics(p.Client())
+		pmx, _ = mxs.FetchPodsMetricsMap(ctx, ns)
+		custom = mxs.Spec() != nil
 	}
 	sel, _ := ctx.Value(internal.KeyFields).(string)
 	fsel, err := labels.ConvertSelectorToLabelsMap(sel)
@@ -149,7 +160,7 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		}
 		fqn := extractFQN(o)
 		if nodeName == "" {
-			res = append(res, &render.PodWithMetrics{Raw: u, MX: pmx[fqn]})
+			res = append(res, &render.PodWithMetrics{Raw: u, MX: pmx[fqn], MXMissing: custom && pmx[fqn] == nil})
 			continue
 		}
 
@@ -158,7 +169,7 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 			return res, fmt.Errorf("expecting interface map but got `%T", o)
 		}
 		if spec["nodeName"] == nodeName {
-			res = append(res, &render.PodWithMetrics{Raw: u, MX: pmx[fqn]})
+			res = append(res, &render.PodWithMetrics{Raw: u, MX: pmx[fqn], MXMissing: custom && pmx[fqn] == nil})
 		}
 	}
 

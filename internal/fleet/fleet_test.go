@@ -282,6 +282,29 @@ func TestDialProxyFor(t *testing.T) {
 	require.ErrorContains(t, w.Err(), "bad proxy")
 }
 
+func TestDialMetricsFor(t *testing.T) {
+	spec := &client.MetricsSpec{Name: "thanos", Kind: client.PrometheusKind, URL: "https://prom.example.com"}
+	opts := fleet.Options{MetricsFor: func(ctx string) *client.MetricsSpec {
+		if ctx == "west" {
+			return spec
+		}
+
+		return nil
+	}}
+	f, _ := setup(t, opts, "east", "west", "north")
+	require.NoError(t, f.Dial(context.Background(), "east", "west", "north"))
+
+	for n, want := range map[fleet.ClusterName]*client.MetricsSpec{"east": nil, "west": spec, "north": nil} {
+		s, ok := f.Get(n)
+		require.True(t, ok, n)
+		assert.Same(t, want, s.Conn().Config().MetricsSpec(), n)
+	}
+	w, _ := f.Get("west")
+	assert.False(t, client.DialMetrics(w.Conn()).Status().Default)
+	e, _ := f.Get("east")
+	assert.True(t, client.DialMetrics(e.Conn()).Status().Default)
+}
+
 func TestDialSkipsDuplicateServer(t *testing.T) {
 	east := fakecluster.New(t, fakecluster.Options{Name: "east"})
 	west := fakecluster.New(t, fakecluster.Options{Name: "west"})

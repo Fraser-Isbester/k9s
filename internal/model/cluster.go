@@ -41,7 +41,6 @@ type (
 	// Cluster represents a kubernetes resource.
 	Cluster struct {
 		factory dao.Factory
-		mx      MetricsServer
 		cache   *cache.LRUExpireCache
 	}
 )
@@ -50,7 +49,6 @@ type (
 func NewCluster(f dao.Factory) *Cluster {
 	return &Cluster{
 		factory: f,
-		mx:      client.DialMetrics(f.Client()),
 		cache:   cache.NewLRUExpireCache(clusterCacheSize),
 	}
 }
@@ -114,9 +112,11 @@ func (c *Cluster) Metrics(ctx context.Context, mx *client.ClusterMetrics) error 
 		c.cache.Add(clusterNodesKey, nn, clusterCacheExpiry)
 	}
 	var nmx *mv1beta1.NodeMetricsList
-	if nmx, err = c.mx.FetchNodesMetrics(ctx); err != nil {
+	// The source is the connection's own, which may change with its configuration.
+	mxs := client.DialMetrics(c.factory.Client())
+	if nmx, err = mxs.FetchNodesMetrics(ctx); err != nil {
 		return err
 	}
 
-	return c.mx.ClusterLoad(nn, nmx, mx)
+	return mxs.ClusterLoad(nn, nmx, mx)
 }

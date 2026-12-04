@@ -45,9 +45,15 @@ func (c *Container) List(ctx context.Context, _ string) ([]runtime.Object, error
 		return nil, err
 	}
 
-	var cmx client.ContainersMetrics
+	var (
+		cmx client.ContainersMetrics
+		// A source other than metrics-server may know nothing of a container: say so.
+		custom bool
+	)
 	if withMx, ok := ctx.Value(internal.KeyWithMetrics).(bool); ok && withMx {
-		cmx, _ = client.DialMetrics(c.Client()).FetchContainersMetrics(ctx, fqn)
+		mxs := client.DialMetrics(c.Client())
+		cmx, _ = mxs.FetchContainersMetrics(ctx, fqn)
+		custom = mxs.Spec() != nil
 	}
 
 	po, err := c.fetchPod(fqn)
@@ -61,7 +67,8 @@ func (c *Container) List(ctx context.Context, _ string) ([]runtime.Object, error
 			i,
 			&(po.Spec.InitContainers[i]),
 			po,
-			cmx[po.Spec.InitContainers[i].Name]),
+			cmx[po.Spec.InitContainers[i].Name],
+			custom),
 		)
 	}
 	for i := range po.Spec.Containers {
@@ -70,7 +77,8 @@ func (c *Container) List(ctx context.Context, _ string) ([]runtime.Object, error
 			i,
 			&(po.Spec.Containers[i]),
 			po,
-			cmx[po.Spec.Containers[i].Name]),
+			cmx[po.Spec.Containers[i].Name],
+			custom),
 		)
 	}
 	for i := range po.Spec.EphemeralContainers {
@@ -80,7 +88,8 @@ func (c *Container) List(ctx context.Context, _ string) ([]runtime.Object, error
 			i,
 			&co,
 			po,
-			cmx[co.Name]),
+			cmx[co.Name],
+			custom),
 		)
 	}
 
@@ -98,12 +107,13 @@ func (c *Container) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, 
 // ----------------------------------------------------------------------------
 // Helpers...
 
-func makeContainerRes(kind string, idx int, co *v1.Container, po *v1.Pod, cmx *mv1beta1.ContainerMetrics) render.ContainerRes {
+func makeContainerRes(kind string, idx int, co *v1.Container, po *v1.Pod, cmx *mv1beta1.ContainerMetrics, custom bool) render.ContainerRes {
 	return render.ContainerRes{
 		Idx:       kind + strconv.Itoa(idx+1),
 		Container: co,
 		Status:    getContainerStatus(kind, co.Name, &po.Status),
 		MX:        cmx,
+		MXMissing: custom && cmx == nil,
 		Age:       po.GetCreationTimestamp(),
 	}
 }

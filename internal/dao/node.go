@@ -161,9 +161,14 @@ func (n *Node) Get(ctx context.Context, path string) (runtime.Object, error) {
 		return nil, fmt.Errorf("unable to locate node %s", path)
 	}
 
-	var nmx *mv1beta1.NodeMetrics
+	var (
+		nmx     *mv1beta1.NodeMetrics
+		missing bool
+	)
 	if withMx, ok := ctx.Value(internal.KeyWithMetrics).(bool); ok && withMx {
-		nmx, _ = client.DialMetrics(n.Client()).FetchNodeMetrics(ctx, path)
+		mxs := client.DialMetrics(n.Client())
+		nmx, _ = mxs.FetchNodeMetrics(ctx, path)
+		missing = nmx == nil && mxs.Spec() != nil
 	}
 
 	podCount := -1
@@ -173,7 +178,7 @@ func (n *Node) Get(ctx context.Context, path string) (runtime.Object, error) {
 		}
 	}
 
-	return &render.NodeWithMetrics{Raw: raw, MX: nmx, PodCount: podCount}, nil
+	return &render.NodeWithMetrics{Raw: raw, MX: nmx, MXMissing: missing, PodCount: podCount}, nil
 }
 
 // List returns a collection of node resources.
@@ -183,9 +188,15 @@ func (n *Node) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		return oo, err
 	}
 
-	var nmx client.NodesMetricsMap
+	var (
+		nmx client.NodesMetricsMap
+		// A source other than metrics-server may know nothing of a node: say so.
+		custom bool
+	)
 	if withMx, ok := ctx.Value(internal.KeyWithMetrics).(bool); withMx || !ok {
-		nmx, _ = client.DialMetrics(n.Client()).FetchNodesMetricsMap(ctx)
+		mxs := client.DialMetrics(n.Client())
+		nmx, _ = mxs.FetchNodesMetricsMap(ctx)
+		custom = mxs.Spec() != nil
 	}
 
 	shouldCountPods, _ := ctx.Value(internal.KeyPodCounting).(bool)
@@ -210,9 +221,10 @@ func (n *Node) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 			podCount = podCounts[name]
 		}
 		res = append(res, &render.NodeWithMetrics{
-			Raw:      u,
-			MX:       nmx[name],
-			PodCount: podCount,
+			Raw:       u,
+			MX:        nmx[name],
+			MXMissing: custom && nmx[name] == nil,
+			PodCount:  podCount,
 		})
 	}
 

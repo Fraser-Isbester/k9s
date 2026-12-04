@@ -57,6 +57,9 @@ type fleetState struct {
 	confirmFn func(title, msg string, ok func())
 	// fleetNote says what a fleet adjustment did, to head the next summary.
 	fleetNote string
+	// metricsSeen is the state each cluster's metrics source was last seen in.
+	metricsSeen metricsSeen
+	metricsMx   sync.Mutex
 }
 
 // Fleet returns the clusters the app is connected to. The primary connection
@@ -73,10 +76,11 @@ func (a *App) Fleet() *fleet.Fleet {
 func (a *App) initFleet() {
 	conn := a.Conn()
 	a.fleet = fleet.New(conn.Config(), fleet.Options{
-		Dialer:    a.dialer,
-		ProxyFor:  a.Config.K9s.ContextProxy,
-		FailAfter: int(a.Config.K9s.MaxConnRetry),
-		OnReady:   a.activateSession,
+		Dialer:     a.dialer,
+		ProxyFor:   a.Config.K9s.ContextProxy,
+		MetricsFor: a.metricsSpecFor,
+		FailAfter:  int(a.Config.K9s.MaxConnRetry),
+		OnReady:    a.activateSession,
 	})
 	if !conn.ConnectionOK() && !a.fleetMode() {
 		slog.Warn("Primary connection is not ready. Starting with an empty fleet")
