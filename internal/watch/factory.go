@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
@@ -34,6 +35,9 @@ type Factory struct {
 	stopChan   chan struct{}
 	forwarders Forwarders
 	mx         sync.RWMutex
+	// gen counts terminations, subs the live subscriptions, see Subscribe.
+	gen  atomic.Uint64
+	subs atomic.Int64
 }
 
 // NewFactory returns a new informers factory.
@@ -63,6 +67,8 @@ func (f *Factory) Terminate() {
 	f.mx.Lock()
 	defer f.mx.Unlock()
 
+	f.gen.Add(1)
+	f.gen.Add(1)
 	if f.stopChan != nil {
 		close(f.stopChan)
 		f.stopChan = nil
