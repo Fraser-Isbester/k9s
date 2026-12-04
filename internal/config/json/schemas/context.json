@@ -11,6 +11,15 @@
         "readOnly": {"type": "boolean"},
         "skin": { "type": "string" },
         "logo": { "type": "string" },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": { "type": "string", "minLength": 1 },
+            "matchers": { "type": "string" }
+          },
+          "required": ["source"]
+        },
         "proxy": {
           "oneOf": [
             { "type": "null" },

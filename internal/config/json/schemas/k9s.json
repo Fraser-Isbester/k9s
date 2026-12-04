@@ -48,9 +48,29 @@
               "colors": {
                 "type": "object",
                 "additionalProperties": { "type": "string" }
-              }
+              },
+              "metrics": { "$ref": "#/definitions/metricsBinding" }
             },
             "required": ["contexts"]
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "default": { "type": "string" },
+            "discover": { "type": "boolean" },
+            "sources": {
+              "type": "object",
+              "propertyNames": { "minLength": 1, "not": { "enum": ["metrics-server", "discover"] } },
+              "additionalProperties": { "$ref": "#/definitions/metricsSource" }
+            },
+            "contexts": {
+              "type": "object",
+              "propertyNames": { "minLength": 1 },
+              "additionalProperties": { "$ref": "#/definitions/metricsBinding" }
+            },
+            "gpu": { "$ref": "#/definitions/gpuMetrics" }
           }
         },
         "istio": {
@@ -239,6 +259,129 @@
             }
           }
         }
+      }
+    }
+  },
+  "definitions": {
+    "metricsBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "matchers": { "type": "string" }
+      },
+      "required": ["source"]
+    },
+    "gpuMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "util": { "type": "string" },
+            "memUsed": { "type": "string" },
+            "memFree": { "type": "string" },
+            "memTotal": { "type": "string" },
+            "temp": { "type": "string" },
+            "power": { "type": "string" },
+            "memUnit": { "enum": ["MiB", "bytes"] }
+          }
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gpu": { "$ref": "#/definitions/labelNames" },
+            "uuid": { "$ref": "#/definitions/labelNames" },
+            "model": { "$ref": "#/definitions/labelNames" },
+            "node": { "$ref": "#/definitions/labelNames" },
+            "namespace": { "$ref": "#/definitions/labelNames" },
+            "pod": { "$ref": "#/definitions/labelNames" },
+            "container": { "$ref": "#/definitions/labelNames" },
+            "instance": { "$ref": "#/definitions/labelNames" }
+          }
+        },
+        "idle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "threshold": { "type": "number", "minimum": 0, "maximum": 100 },
+            "window": { "type": "string" }
+          }
+        },
+        "temp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "warn": { "type": "number" },
+            "critical": { "type": "number" }
+          }
+        }
+      }
+    },
+    "labelNames": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "metricsSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["prometheus", "metrics-server"] },
+        "url": { "type": "string", "pattern": "^https?://" },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "namespace": { "type": "string", "minLength": 1 },
+            "name": { "type": "string", "minLength": 1 },
+            "port": { "type": ["string", "integer"] },
+            "scheme": { "enum": ["http", "https"] }
+          },
+          "required": ["namespace", "name", "port"]
+        },
+        "pathPrefix": { "type": "string" },
+        "profile": { "enum": ["cadvisor", "resource"] },
+        "matchers": { "type": "string" },
+        "timeout": { "type": "string" },
+        "wait": { "type": "string" },
+        "ttl": { "type": "string" },
+        "staleAfter": { "type": "string" },
+        "rateWindow": { "type": "string" },
+        "fallback": { "enum": ["metrics-server", "none"] },
+        "insecureSkipVerify": { "type": "boolean" },
+        "caFile": { "type": "string" },
+        "queries": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "podCPU": { "type": "string" },
+            "podMEM": { "type": "string" },
+            "nodeCPU": { "type": "string" },
+            "nodeMEM": { "type": "string" }
+          }
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "namespace": { "type": "string" },
+            "pod": { "type": "string" },
+            "container": { "type": "string" },
+            "node": { "type": "string" }
+          }
+        },
+        "gpu": { "$ref": "#/definitions/gpuMetrics" }
+      },
+      "if": { "properties": { "type": { "const": "prometheus" } }, "required": ["type"] },
+      "then": {
+        "oneOf": [
+          { "required": ["url"] },
+          { "required": ["service"] }
+        ]
       }
     }
   },

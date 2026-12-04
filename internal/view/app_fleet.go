@@ -73,10 +73,11 @@ func (a *App) Fleet() *fleet.Fleet {
 func (a *App) initFleet() {
 	conn := a.Conn()
 	a.fleet = fleet.New(conn.Config(), fleet.Options{
-		Dialer:    a.dialer,
-		ProxyFor:  a.Config.K9s.ContextProxy,
-		FailAfter: int(a.Config.K9s.MaxConnRetry),
-		OnReady:   a.activateSession,
+		Dialer:     a.dialer,
+		ProxyFor:   a.Config.K9s.ContextProxy,
+		MetricsFor: a.metricsSpecFor,
+		FailAfter:  int(a.Config.K9s.MaxConnRetry),
+		OnReady:    a.activateSession,
 	})
 	if !conn.ConnectionOK() && !a.fleetMode() {
 		slog.Warn("Primary connection is not ready. Starting with an empty fleet")

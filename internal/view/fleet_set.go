@@ -77,6 +77,7 @@ func (a *App) reconcileFleet(sel config.FleetSelection) {
 		}
 	}
 	a.Config.SetFleetSelection(sel)
+	a.applyMetricsSpecs()
 
 	if a.fleet != nil && slices.ContainsFunc(sel.Contexts, func(c string) bool {
 		_, ok := a.fleet.Get(fleet.ClusterName(c))
@@ -332,6 +333,7 @@ func (a *App) replaceFleet(oldFactory *watch.Factory, conn client.Connection, na
 			Colors:   keepKey(cur.Colors, name),
 		})
 	}
+	a.applyMetricsSpecs()
 	if a.fleet == nil {
 		return
 	}
