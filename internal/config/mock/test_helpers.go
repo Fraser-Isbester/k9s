@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/derailed/k9s/internal/client"
@@ -25,6 +26,8 @@ import (
 	versioned "k8s.io/metrics/pkg/client/clientset/versioned"
 )
 
+var contextsDir sync.Once
+
 func EnsureDir(d string) error {
 	if _, err := os.Stat(d); errors.Is(err, fs.ErrNotExist) {
 		return os.MkdirAll(d, 0700)
@@ -37,9 +40,19 @@ func EnsureDir(d string) error {
 }
 
 func NewMockConfig(t testing.TB) *config.Config {
-	// Each test owns its contexts dir: packages run in parallel and used to
-	// remove each other's shared directory.
-	config.AppContextsDir = t.TempDir()
+	// One contexts dir per test binary, emptied for each test. Packages run in
+	// parallel and must not share it; the global is written once because
+	// goroutines left behind by earlier tests may still read it.
+	contextsDir.Do(func() {
+		d, err := os.MkdirTemp("", "k9s-test-contexts-")
+		if err != nil {
+			t.Fatalf("contexts dir: %s", err)
+		}
+		config.AppContextsDir = d
+	})
+	if err := EnsureDir(config.AppContextsDir); err != nil {
+		t.Fatalf("contexts dir: %s", err)
+	}
 	cl, ct := "cl-1", "ct-1-1"
 	flags := genericclioptions.ConfigFlags{
 		ClusterName: &cl,
