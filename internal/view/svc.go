@@ -37,7 +37,7 @@ func NewService(gvr *client.GVR) ResourceViewer {
 	s := Service{
 		ResourceViewer: NewPortForwardExtender(
 			NewOwnerExtender(
-				NewLogsExtender(NewBrowser(gvr), nil),
+				NewTrafficExtender(NewLogsExtender(NewBrowser(gvr), nil)),
 			),
 		),
 	}

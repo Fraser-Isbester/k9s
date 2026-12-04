@@ -68,8 +68,9 @@ var (
 	QGVR   = NewGVR("quit")
 
 	// Istio...
-	MeshGVR  = NewGVR("mesh")
-	DriftGVR = NewGVR("drift")
+	MeshGVR    = NewGVR("mesh")
+	DriftGVR   = NewGVR("drift")
+	TrafficGVR = NewGVR("traffic")
 
 	// Helm...
 	HmGVR  = NewGVR("helm")
@@ -102,6 +103,7 @@ var reservedGVRs = sets.New(
 	AliGVR,
 	MeshGVR,
 	DriftGVR,
+	TrafficGVR,
 	XGVR,
 	HlpGVR,
 	QGVR,
