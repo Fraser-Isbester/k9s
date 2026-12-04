@@ -39,10 +39,17 @@ var masks = []mask{
 
 // Normalize makes a screen comparable across runs: ages, versions, random
 // suffixes and temporary paths are replaced by fixed tokens that keep the
-// columns aligned, and trailing blanks are dropped.
+// columns aligned, the flash line and the signs of changed values are dropped, and so are
+// trailing blanks.
 func Normalize(screen string) string {
 	lines := strings.Split(screen, "\n")
 	for i, l := range lines {
+		if isFlash(l) {
+			lines[i] = ""
+			continue
+		}
+		// The sign of a changed value goes after the next refresh.
+		l = strings.ReplaceAll(l, "Δ", " ")
 		for _, m := range masks {
 			l = padMask(m, l)
 		}
@@ -50,6 +57,20 @@ func Normalize(screen string) string {
 	}
 
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+}
+
+// flashFaces start the flash line, which comes and goes on its own time.
+var flashFaces = []string{"😎", "😗", "😡"}
+
+func isFlash(line string) bool {
+	t := strings.TrimSpace(line)
+	for _, f := range flashFaces {
+		if strings.HasPrefix(t, f) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // padMask replaces each match, and the blanks following it, by the token and

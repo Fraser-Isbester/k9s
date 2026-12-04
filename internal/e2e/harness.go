@@ -390,6 +390,11 @@ func (h *Harness) Screen() string {
 	return h.capture(false)
 }
 
+// ScreenANSI returns the current screen with its colors, as escape sequences.
+func (h *Harness) ScreenANSI() string {
+	return h.capture(true)
+}
+
 // SaveScreen writes the current screen to dir as name.txt and, with colors,
 // as name.ansi, for people to look at (cat name.ansi in a terminal).
 func (h *Harness) SaveScreen(dir, name string) {

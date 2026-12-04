@@ -99,7 +99,7 @@ func (Mesh) Render(o any, _ string, r *model1.Row) error {
 	if e.PeersDiffer && peers != "" {
 		peers += "!"
 	}
-	r.ID = e.Name
+	r.ID, r.Cluster = e.Name, e.Name
 	r.Fields = model1.Fields{
 		e.Cluster,
 		e.Context,

@@ -24,6 +24,8 @@ import (
 const (
 	keyName       = "name"
 	keyImage      = "image"
+	keyContainers = "containers"
+	keyApp        = "app"
 	containerName = "main"
 )
 
@@ -128,8 +130,8 @@ func SeedPods(c *fakecluster.Cluster, ns, prefix string, n int) {
 func RunningPod(ns, name string) *unstructured.Unstructured {
 	p := fakecluster.Pod(ns, name)
 	p.Object["spec"] = map[string]any{
-		"nodeName":   "node-1",
-		"containers": []any{map[string]any{keyName: containerName, keyImage: "busybox:1.36"}},
+		"nodeName":    "node-1",
+		keyContainers: []any{map[string]any{keyName: containerName, keyImage: "busybox:1.36"}},
 	}
 	p.Object["status"] = map[string]any{
 		"phase": "Running",
@@ -155,10 +157,10 @@ func Deployment(ns, name, image string) *unstructured.Unstructured {
 	d := fakecluster.NewObject("apps/v1", "Deployment", ns, name)
 	d.Object["spec"] = map[string]any{
 		"replicas": int64(1),
-		"selector": map[string]any{"matchLabels": map[string]any{"app": name}},
+		"selector": map[string]any{"matchLabels": map[string]any{keyApp: name}},
 		"template": map[string]any{
-			"metadata": map[string]any{"labels": map[string]any{"app": name}},
-			"spec":     map[string]any{"containers": []any{map[string]any{keyName: containerName, keyImage: image}}},
+			"metadata": map[string]any{"labels": map[string]any{keyApp: name}},
+			"spec":     map[string]any{keyContainers: []any{map[string]any{keyName: containerName, keyImage: image}}},
 		},
 	}
 	d.Object["status"] = map[string]any{"replicas": int64(1), "readyReplicas": int64(1), "availableReplicas": int64(1)}

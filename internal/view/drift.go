@@ -101,7 +101,7 @@ func (d *Drift) toggleCmd(*tcell.EventKey) *tcell.EventKey {
 	} else {
 		d.App().Flash().Info("Showing all workloads")
 	}
-	d.Refresh()
+	d.Start()
 
 	return nil
 }

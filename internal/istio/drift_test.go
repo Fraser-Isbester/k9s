@@ -149,6 +149,25 @@ func TestDriftListToleratesAFailedCluster(t *testing.T) {
 	assert.Equal(t, []string{"ap-south"}, failed)
 }
 
+func TestDriftListNamesAClusterThatIsDown(t *testing.T) {
+	use1 := driftCluster(t, "use1", deploy("web", "img:1", 3))
+	euw1 := driftCluster(t, "euw1", deploy("web", "img:1", 3))
+	apse2 := driftCluster(t, "apse2", deploy("web", "img:1", 3))
+	mm := []istio.Member{
+		member(t, use1, "us-east", true, true),
+		member(t, euw1, "eu-west", false, true),
+		member(t, apse2, "ap-south", false, false),
+	}
+
+	var stats istio.DriftStats
+	ee := driftList(t, envOf(5*time.Second, mm...), "shop", &istio.DriftOpts{Stats: &stats})
+
+	require.Len(t, ee, 1)
+	assert.Equal(t, "2/2", ee[0].Clusters)
+	_, _, failed := stats.Snapshot()
+	assert.Equal(t, []string{"ap-south"}, failed, "the title says which cluster is left out")
+}
+
 func TestDriftListSlowClusterIsLeftOut(t *testing.T) {
 	use1 := driftCluster(t, "use1", deploy("web", "img:1", 3))
 	euw1 := driftCluster(t, "euw1", deploy("web", "img:1", 3))
