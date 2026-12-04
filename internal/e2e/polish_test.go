@@ -129,10 +129,18 @@ func TestClusterColorsInTrafficAndContexts(t *testing.T) {
 	h.WaitFor("web-charlie-3")
 	h.WaitFor("(3/3 ready)", time.Minute)
 
-	h.Type(":pods\n")
-	h.WaitFor("web-bravo-1")
-	h.WaitFor("bee")
-	podsANSI := h.ScreenANSI()
+	// It opens on the pods, filled in as the clusters answer.
+	var podsANSI string
+	h.Eventually("the pods of every cluster", func() bool {
+		podsANSI = h.ScreenANSI()
+		for _, want := range []string{"web-alpha-1", "web-bravo-1", "web-charlie-1", "bee"} {
+			if !strings.Contains(podsANSI, want) {
+				return false
+			}
+		}
+
+		return true
+	})
 
 	row := func(ansi string, markers ...string) string {
 	lines:

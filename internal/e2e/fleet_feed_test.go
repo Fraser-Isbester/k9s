@@ -24,9 +24,16 @@ func TestProgressiveFirstPaint(t *testing.T) {
 	h.Cluster("charlie").SetLatency(3 * time.Second)
 	h.Type(":deploy\n")
 
-	// The title and the rows of a frame may be caught apart.
+	// The pods it leaves have the same names, and the title and the rows of
+	// a frame may be caught apart.
 	s := h.WaitUntil("the clusters that answered", func(s string) bool {
-		return strings.Contains(s, "⎈2/2 +1…") && strings.Contains(s, "web-alpha-1") && strings.Contains(s, "web-bravo-1")
+		for _, want := range []string{"deployments(", "⎈2/2 +1…", "web-alpha-1", "web-bravo-1"} {
+			if !strings.Contains(s, want) {
+				return false
+			}
+		}
+
+		return true
 	}, 2*time.Second)
 	assert.NotContains(t, s, "web-charlie-1", "charlie has not answered")
 	assert.NotContains(t, s, "No resources found")
