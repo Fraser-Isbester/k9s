@@ -125,7 +125,7 @@ func (a *App) Init(version string, _ int) error {
 		a.initFactory(ns)
 
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
-		a.clusterModel.SetFleetSource(a.fleetView)
+		a.clusterModel.SetFleetSource(a.headerFleetView)
 		a.clusterModel.AddListener(a.clusterInfo())
 		a.clusterModel.AddListener(a.statusIndicator())
 		if a.Conn().ConnectionOK() {

@@ -9,6 +9,7 @@ import (
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/tcell/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -55,6 +56,14 @@ type Renderer interface {
 
 	// Healthy checks if the resource is healthy.
 	Healthy(ctx context.Context, o any) error
+}
+
+// Preparer renderers are told the objects they are about to render, whether
+// the rows of those are rendered anew or held from an earlier refresh. A
+// renderer whose header depends on what the objects are, tells it there.
+type Preparer interface {
+	// Prepare is called before the header is asked for, on every refresh.
+	Prepare(oo []runtime.Object)
 }
 
 // Generic represents a generic resource.

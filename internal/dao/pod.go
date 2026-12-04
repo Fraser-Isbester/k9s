@@ -115,7 +115,12 @@ func (p *Pod) Get(ctx context.Context, path string) (runtime.Object, error) {
 		missing = pmx == nil && mxs.Spec() != nil
 	}
 
-	return &render.PodWithMetrics{Raw: u, MX: pmx, MXMissing: missing}, nil
+	pwm := &render.PodWithMetrics{Raw: u, MX: pmx, MXMissing: missing}
+	if g := loadGPU(ctx, p.getFactory(), false); g != nil {
+		pwm.GPUCols, pwm.GPU = true, g.forPod(extractFQN(u), u)
+	}
+
+	return pwm, nil
 }
 
 // ListImages lists container images.
@@ -145,6 +150,7 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		pmx, _ = mxs.FetchPodsMetricsMap(ctx, ns)
 		custom = mxs.Spec() != nil
 	}
+	gpus := loadGPU(ctx, p.getFactory(), false)
 	sel, _ := ctx.Value(internal.KeyFields).(string)
 	fsel, err := labels.ConvertSelectorToLabelsMap(sel)
 	if err != nil {
@@ -160,7 +166,7 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		}
 		fqn := extractFQN(o)
 		if nodeName == "" {
-			res = append(res, &render.PodWithMetrics{Raw: u, MX: pmx[fqn], MXMissing: custom && pmx[fqn] == nil})
+			res = append(res, withGPU(&render.PodWithMetrics{Raw: u, MX: pmx[fqn], MXMissing: custom && pmx[fqn] == nil}, gpus, fqn))
 			continue
 		}
 
@@ -169,11 +175,20 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 			return res, fmt.Errorf("expecting interface map but got `%T", o)
 		}
 		if spec["nodeName"] == nodeName {
-			res = append(res, &render.PodWithMetrics{Raw: u, MX: pmx[fqn], MXMissing: custom && pmx[fqn] == nil})
+			res = append(res, withGPU(&render.PodWithMetrics{Raw: u, MX: pmx[fqn], MXMissing: custom && pmx[fqn] == nil}, gpus, fqn))
 		}
 	}
 
 	return res, nil
+}
+
+// withGPU tells a pod what is known of its GPUs, if its cluster has any.
+func withGPU(pwm *render.PodWithMetrics, g *gpuListing, fqn string) *render.PodWithMetrics {
+	if g != nil {
+		pwm.GPUCols, pwm.GPU = true, g.forPod(fqn, pwm.Raw)
+	}
+
+	return pwm
 }
 
 // Logs fetch container logs for a given pod and container.

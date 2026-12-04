@@ -116,7 +116,7 @@ func TestGPUView(t *testing.T) {
 
 	made := rows[pathOf("gamma", "g1|#0|batch/job")]
 	require.NotNil(t, made, "%v", rowIDs(b))
-	assert.Equal(t, []string{"gamma", "g1", "-", "", "", "", "", "", "", "batch", "job", "?", "n/a"}, made)
+	assert.Equal(t, []string{"gamma", "g1", "-", "", "", "", "", "", "", "batch", "job", "n/a", "n/a"}, made)
 
 	t.Run("title", func(t *testing.T) {
 		assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · no GPU metrics: gamma", g.countText(6))
@@ -149,7 +149,7 @@ func TestGPUViewSingleCluster(t *testing.T) {
 	assert.Equal(t, "NODE", hdr[0].Name, "no cluster column")
 	rows := fieldsOf(b)
 	require.Len(t, rows, 2)
-	assert.Equal(t, []string{"a1", "-", "", "", "", "", "", "", "ml", "train", "?", "n/a"}, rows["a1|#0|ml/train"])
+	assert.Equal(t, []string{"a1", "-", "", "", "", "", "", "", "ml", "train", "n/a", "n/a"}, rows["a1|#0|ml/train"])
 	assert.Equal(t, "2 · alloc 1/2 · util n/a · idle n/a · no GPU metrics source configured", g.countText(2))
 }
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,7 +126,16 @@ func (*Pod) ColorerFunc() model1.ColorerFunc {
 
 // Header returns a header row.
 func (p *Pod) Header(string) model1.Header {
-	return p.doHeader(defaultPodHeader)
+	return p.doHeader(p.header())
+}
+
+// header is the header the rows are rendered for.
+func (p *Pod) header() model1.Header {
+	if p.gpuCols {
+		return gpuPodHeader
+	}
+
+	return defaultPodHeader
 }
 
 // Render renders a K8s resource to screen.
@@ -138,7 +148,7 @@ func (p *Pod) Render(o any, _ string, row *model1.Row) error {
 		return err
 	}
 	if pwm.MXMissing {
-		naMX(defaultPodHeader, row.Fields, usageCols...)
+		naMX(p.header(), row.Fields, usageCols...)
 	}
 	if p.specs.isEmpty() {
 		return nil
@@ -207,6 +217,9 @@ func (p *Pod) defaultRow(pwm *PodWithMetrics, row *model1.Row) error {
 		ToAge(pwm.Raw.GetCreationTimestamp()),
 	}
 	stashAge(row, pwm.Raw.GetCreationTimestamp())
+	if p.gpuCols {
+		row.Fields = slices.Insert(row.Fields, len(row.Fields)-1, podGPUCells(pwm, r.gpu)...)
+	}
 
 	return nil
 }
@@ -300,6 +313,10 @@ type PodWithMetrics struct {
 	MX  *mv1beta1.PodMetrics
 	// MXMissing is set when the metrics source has no sample for the pod.
 	MXMissing bool
+	// GPUCols is set on every pod of a cluster that has GPUs: the table then
+	// has columns for them. GPU is what a source tells of the pod's GPUs.
+	GPUCols bool
+	GPU     *client.PodGPU
 }
 
 // GetObjectKind returns a schema object.

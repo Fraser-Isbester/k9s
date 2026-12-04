@@ -178,7 +178,12 @@ func (n *Node) Get(ctx context.Context, path string) (runtime.Object, error) {
 		}
 	}
 
-	return &render.NodeWithMetrics{Raw: raw, MX: nmx, MXMissing: missing, PodCount: podCount}, nil
+	nwm := &render.NodeWithMetrics{Raw: raw, MX: nmx, MXMissing: missing, PodCount: podCount}
+	if g := loadGPU(ctx, n.getFactory(), true); g != nil {
+		nwm.GPUCols, nwm.GPU = true, g.forNode(path)
+	}
+
+	return nwm, nil
 }
 
 // List returns a collection of node resources.
@@ -199,6 +204,7 @@ func (n *Node) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		custom = mxs.Spec() != nil
 	}
 
+	gpus := loadGPU(ctx, n.getFactory(), true)
 	shouldCountPods, _ := ctx.Value(internal.KeyPodCounting).(bool)
 	var podCounts map[string]int
 	if shouldCountPods {
@@ -220,12 +226,16 @@ func (n *Node) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 		if shouldCountPods {
 			podCount = podCounts[name]
 		}
-		res = append(res, &render.NodeWithMetrics{
+		nwm := &render.NodeWithMetrics{
 			Raw:       u,
 			MX:        nmx[name],
 			MXMissing: custom && nmx[name] == nil,
 			PodCount:  podCount,
-		})
+		}
+		if gpus != nil {
+			nwm.GPUCols, nwm.GPU = true, gpus.forNode(name)
+		}
+		res = append(res, nwm)
 	}
 
 	return res, nil

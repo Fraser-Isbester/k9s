@@ -80,7 +80,7 @@ func (a *App) swapConnectionTo(name string, sel *config.FleetSelection) (*data.C
 	a.replaceFleet(oldFactory, newConn, name, sel)
 	if a.clusterModel == nil {
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
-		a.clusterModel.SetFleetSource(a.fleetView)
+		a.clusterModel.SetFleetSource(a.headerFleetView)
 		a.clusterModel.AddListener(a.clusterInfo())
 		a.clusterModel.AddListener(a.statusIndicator())
 	} else {

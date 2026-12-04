@@ -205,7 +205,9 @@ func groupByNode(devs []*render.GPUEntry) []*render.GPUEntry {
 		if d.Have&client.GPUPower != 0 {
 			g.PowerW, g.Have = g.PowerW+d.PowerW, g.Have|client.GPUPower
 		}
-		if !d.Sampled.IsZero() && (g.Sampled.IsZero() || d.Sampled.Before(g.Sampled)) {
+		// The newest sample: a node is as old as its freshest device, so that
+		// one that stopped reporting does not dim the others.
+		if !d.Sampled.IsZero() && (g.Sampled.IsZero() || d.Sampled.After(g.Sampled)) {
 			g.Sampled, g.Age = d.Sampled, d.Age
 		}
 	}

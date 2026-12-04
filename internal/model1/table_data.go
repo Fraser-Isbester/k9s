@@ -119,6 +119,7 @@ func (t *TableData) Sort(sc SortColumn) {
 		return
 	}
 	_, t.rowEvents.clusterCol = t.HeadCol(ClusterColName, true)
+	t.rowEvents.naLast = col.NALast
 	t.rowEvents.Sort(
 		t.GetNamespace(),
 		idx,
@@ -291,6 +292,9 @@ func (t *TableData) RenderCached(
 // reusing the rows c holds for objects that did not change, see HydrateCached.
 func RenderRows(ns string, r Renderer, oo []runtime.Object, c *RenderCache, now time.Time, floor time.Duration) (Rows, Header, error) {
 	var rows Rows
+	if p, ok := r.(Preparer); ok {
+		p.Prepare(oo)
+	}
 	if len(oo) > 0 {
 		if r.IsGeneric() {
 			table, ok := oo[0].(*metav1.Table)
