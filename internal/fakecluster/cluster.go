@@ -64,6 +64,8 @@ type Cluster struct {
 	columns   map[schema.GroupVersionResource][]string
 	store     map[schema.GroupVersionResource]map[string]*unstructured.Unstructured
 	log       []event
+	logs      map[string]*podLog
+	logDrop   chan struct{}
 	watchers  map[*watcher]struct{}
 }
 
@@ -91,6 +93,8 @@ func New(t testing.TB, opts Options) *Cluster {
 		columns:   make(map[schema.GroupVersionResource][]string),
 		store:     make(map[schema.GroupVersionResource]map[string]*unstructured.Unstructured),
 		watchers:  make(map[*watcher]struct{}),
+		logs:      make(map[string]*podLog),
+		logDrop:   make(chan struct{}),
 	}
 	c.addDefaults()
 	c.srv = httptest.NewServer(http.HandlerFunc(c.serve))

@@ -134,12 +134,7 @@ func (p *Pod) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (p *Pod) logOptions(prev bool) (*dao.LogOptions, error) {
-	path := p.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil, errors.New("you must provide a selection")
-	}
-
+func (p *Pod) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 	ref, err := p.App().ref(path)
 	if err != nil {
 		return nil, err

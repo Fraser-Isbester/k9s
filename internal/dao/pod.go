@@ -5,6 +5,7 @@ package dao
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,19 @@ var (
 	_ ContainsPodSpec = (*Pod)(nil)
 	_ ImageLister     = (*Pod)(nil)
 )
+
+// LogRetries is how many times a log stream is opened again before giving up.
+const LogRetries = logRetryCount
+
+// NewLogBackoff returns the schedule log streams are opened again on.
+func NewLogBackoff() *backoff.ExponentialBackOff {
+	bf := backoff.NewExponentialBackOff()
+	bf.InitialInterval = logBackoffInitial
+	bf.MaxElapsedTime = 0
+	bf.MaxInterval = logBackoffMax / 2
+
+	return bf
+}
 
 type streamResult int
 
@@ -391,16 +405,18 @@ func tailLogs(ctx context.Context, logger Logger, opts *LogOptions) LogChan {
 	go func() {
 		defer wg.Done()
 		podOpts := opts.ToPodLogOptions()
+		st := newStreamState(opts, podOpts)
 
 		// Setup exponential backoff following project pattern
-		bf := backoff.NewExponentialBackOff()
-		bf.InitialInterval = logBackoffInitial
-		bf.MaxElapsedTime = 0
-		bf.MaxInterval = logBackoffMax / 2
+		bf := NewLogBackoff()
 		backoffCtx := backoff.WithContext(bf, ctx)
 		delay := logBackoffInitial
 
 		for range logRetryCount {
+			// A stream that is picked up again goes on after its own last line.
+			if last := st.last; !last.IsZero() {
+				podOpts = resumeAfter(podOpts, last)
+			}
 			req, err := logger.Logs(opts.Path, podOpts)
 			if err != nil {
 				slog.Error("Log request failed",
@@ -450,7 +466,7 @@ func tailLogs(ctx context.Context, logger Logger, opts *LogOptions) LogChan {
 			}
 
 			// Process logs until completion
-			result := readLogs(ctx, stream, out, opts)
+			result := readLogsFrom(ctx, stream, out, opts, &st)
 			switch result {
 			case streamEOF:
 				slog.Debug("Log stream ended cleanly",
@@ -498,7 +514,53 @@ func tailLogs(ctx context.Context, logger Logger, opts *LogOptions) LogChan {
 	return out
 }
 
+// streamState is what a stream remembers across its reconnections.
+type streamState struct {
+	// last is the timestamp of the last line handed out.
+	last time.Time
+}
+
+// newStreamState returns the state of a stream that is opened. A stream that
+// was read before picks up after the line it ended on.
+func newStreamState(opts *LogOptions, podOpts *v1.PodLogOptions) streamState {
+	var st streamState
+	if podOpts.SinceTime == nil || podOpts.SinceSeconds != nil || opts.Resume == nil {
+		return st
+	}
+	if t, err := time.Parse(time.RFC3339Nano, opts.Resume.Get(opts.StreamID())); err == nil {
+		st.last = t
+	}
+
+	return st
+}
+
+// resumeAfter returns the options to read a stream again from a given line on.
+// The api server takes a time with a precision of a second: the lines it sends
+// again are skipped by the reader.
+func resumeAfter(o *v1.PodLogOptions, last time.Time) *v1.PodLogOptions {
+	r := *o
+	r.SinceSeconds, r.TailLines = nil, nil
+	r.SinceTime = &metav1.Time{Time: last.Truncate(time.Second)}
+
+	return &r
+}
+
+// lineTime returns the timestamp a log line starts with.
+func lineTime(bb []byte) (time.Time, bool) {
+	i := bytes.IndexByte(bb, ' ')
+	if i <= 0 {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, string(bb[:i]))
+
+	return t, err == nil
+}
+
 func readLogs(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, opts *LogOptions) streamResult {
+	return readLogsFrom(ctx, stream, out, opts, new(streamState))
+}
+
+func readLogsFrom(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, opts *LogOptions, st *streamState) streamResult {
 	defer func() {
 		if err := stream.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			slog.Error("Failed to close stream",
@@ -512,13 +574,20 @@ func readLogs(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, op
 	var droppedLines int64
 
 	for {
-		bytes, err := r.ReadBytes('\n')
+		bb, err := r.ReadBytes('\n')
 		if err == nil {
-			item := opts.ToLogItem(tview.EscapeBytes(bytes))
+			ts, hasTS := lineTime(bb)
+			if hasTS && !st.last.IsZero() && !ts.After(st.last) {
+				continue
+			}
+			item := opts.ToLogItem(tview.EscapeBytes(bb))
 			select {
 			case <-ctx.Done():
 				return streamCanceled
 			case out <- item:
+				if hasTS {
+					st.last = ts
+				}
 			default:
 				droppedLines++
 				if droppedLines == 1 || droppedLines%100 == 0 {
@@ -539,9 +608,9 @@ func readLogs(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, op
 		}
 
 		if errors.Is(err, io.EOF) {
-			if len(bytes) > 0 {
+			if len(bb) > 0 {
 				// Emit trailing partial line before EOF
-				out <- opts.ToLogItem(tview.EscapeBytes(bytes))
+				out <- opts.ToLogItem(tview.EscapeBytes(bb))
 			}
 			slog.Debug("Log reader reached EOF", slogs.Container, opts.Info())
 			out <- opts.ToErrLogItem(fmt.Errorf("stream closed: %w for %s", err, opts.Info()))

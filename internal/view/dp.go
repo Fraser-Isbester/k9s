@@ -4,8 +4,6 @@
 package view
 
 import (
-	"errors"
-
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/ui"
@@ -49,11 +47,7 @@ func (d *Deploy) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (d *Deploy) logOptions(prev bool) (*dao.LogOptions, error) {
-	path := d.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil, errors.New("you must provide a selection")
-	}
+func (d *Deploy) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 	dp, err := d.getInstance(path)
 	if err != nil {
 		return nil, err

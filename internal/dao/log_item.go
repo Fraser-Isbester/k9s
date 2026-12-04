@@ -5,6 +5,9 @@ package dao
 
 import (
 	"bytes"
+	"sync"
+
+	"github.com/derailed/tview"
 )
 
 // LogChan represents a channel for logs.
@@ -14,6 +17,9 @@ var ItemEOF = new(LogItem)
 
 // LogItem represents a container log line.
 type LogItem struct {
+	// Cluster is the display name of the cluster the line comes from. It is
+	// blank unless the logs of several clusters are tailed together.
+	Cluster         string
 	Pod, Container  string
 	SingleContainer bool
 	Bytes           []byte
@@ -34,12 +40,23 @@ func NewLogItemFromString(s string) *LogItem {
 	}
 }
 
-// ID returns pod and or container based id.
+// ID returns pod and or container based id. The cluster is part of it, so the
+// same pod name in two clusters is not given the same color.
 func (l *LogItem) ID() string {
+	id := l.Container
 	if l.Pod != "" {
-		return l.Pod
+		id = l.Pod
 	}
-	return l.Container
+	if l.Cluster != "" {
+		return l.Cluster + "/" + id
+	}
+
+	return id
+}
+
+// Stream returns the identity of the stream the line was read from.
+func (l *LogItem) Stream() StreamID {
+	return StreamID{Cluster: l.Cluster, Pod: l.Pod, Container: l.Container}
 }
 
 // GetTimestamp fetch log lime timestamp
@@ -63,7 +80,7 @@ func (l *LogItem) IsEmpty() bool {
 
 // Size returns the size of the item.
 func (l *LogItem) Size() int {
-	return 100 + len(l.Bytes) + len(l.Pod) + len(l.Container)
+	return 100 + len(l.Bytes) + len(l.Cluster) + len(l.Pod) + len(l.Container)
 }
 
 // Render returns a log line as string.
@@ -79,16 +96,26 @@ func (l *LogItem) Render(paint string, showTime bool, bb *bytes.Buffer) {
 		bb.WriteString("[-::-]")
 	}
 
+	prefixed := l.Pod != "" || l.Cluster != ""
+	if l.Cluster != "" {
+		bb.WriteString("[" + paint + "::]" + tview.Escape(l.Cluster))
+		if l.Pod != "" {
+			bb.WriteString("/")
+		}
+	}
 	if l.Pod != "" {
-		bb.WriteString("[" + paint + "::]" + l.Pod)
+		if l.Cluster == "" {
+			bb.WriteString("[" + paint + "::]")
+		}
+		bb.WriteString(l.Pod)
 	}
 
 	if !l.SingleContainer && l.Container != "" {
-		if l.Pod != "" {
+		if prefixed {
 			bb.WriteString(" ")
 		}
 		bb.WriteString("[" + paint + "::b]" + l.Container + "[-::-] ")
-	} else if l.Pod != "" {
+	} else if prefixed {
 		bb.WriteString("[-::] ")
 	}
 
@@ -97,4 +124,39 @@ func (l *LogItem) Render(paint string, showTime bool, bb *bytes.Buffer) {
 	} else {
 		bb.Write(l.Bytes)
 	}
+}
+
+// StreamID identifies one log stream: a container of a pod of a cluster. The
+// pod is only known for lines of several pods.
+type StreamID struct {
+	Cluster, Pod, Container string
+}
+
+// Resume tracks the timestamp of the last line read from each stream, so a
+// restarted stream picks up after its own last line. Clusters don't share a
+// clock: a single timestamp for every stream would skip or repeat lines.
+type Resume struct {
+	mx   sync.RWMutex
+	seen map[StreamID]string
+}
+
+// NewResume returns an empty tracker.
+func NewResume() *Resume {
+	return &Resume{seen: make(map[StreamID]string)}
+}
+
+// Set records the timestamp of the last line of a stream.
+func (r *Resume) Set(id StreamID, ts string) {
+	r.mx.Lock()
+	defer r.mx.Unlock()
+
+	r.seen[id] = ts
+}
+
+// Get returns the timestamp of the last line of a stream, if any.
+func (r *Resume) Get(id StreamID) string {
+	r.mx.RLock()
+	defer r.mx.RUnlock()
+
+	return r.seen[id]
 }

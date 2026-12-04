@@ -4,8 +4,6 @@
 package view
 
 import (
-	"errors"
-
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/ui"
@@ -46,11 +44,7 @@ func (d *DaemonSet) showPods(app *App, _ ui.Tabular, _ *client.GVR, path string)
 	showPodsFromSelector(app, path, ds.Spec.Selector)
 }
 
-func (d *DaemonSet) logOptions(prev bool) (*dao.LogOptions, error) {
-	path := d.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil, errors.New("you must provide a selection")
-	}
+func (d *DaemonSet) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 	ds, err := d.getInstance(path)
 	if err != nil {
 		return nil, err

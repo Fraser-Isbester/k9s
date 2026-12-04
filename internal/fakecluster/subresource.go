@@ -25,19 +25,13 @@ const (
 )
 
 // serveSub serves the few subresources tests need: scale (get, update) and
-// log (get).
+// log (get; see AppendLog).
 func (c *Cluster) serveSub(w http.ResponseWriter, r *http.Request, gvr schema.GroupVersionResource, ns, name, sub string) {
 	switch {
 	case sub == subScale && (r.Method == http.MethodGet || r.Method == http.MethodPut):
 		c.serveScale(w, r, gvr, ns, name)
 	case sub == subLog && r.Method == http.MethodGet:
-		if _, ok := c.Get(gvr, ns, name); !ok {
-			notFound(w, gvr, name)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, logLine)
+		c.serveLog(w, r, gvr, ns, name)
 	default:
 		status(w, http.StatusNotFound, metav1.StatusReasonNotFound, fmt.Sprintf("subresource %s of %s is not supported", sub, gvr.Resource))
 	}

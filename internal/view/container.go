@@ -104,7 +104,7 @@ func (c *Container) k9sEnv() Env {
 	return env
 }
 
-func (c *Container) logOptions(prev bool) (*dao.LogOptions, error) {
+func (c *Container) logOptions(_ string, prev bool) (*dao.LogOptions, error) {
 	path := c.GetTable().GetSelectedItem()
 	if path == "" {
 		return nil, errors.New("nothing selected")

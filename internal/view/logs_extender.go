@@ -4,8 +4,12 @@
 package view
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
 	v1 "k8s.io/api/core/v1"
@@ -36,10 +40,17 @@ func (l *LogsExtender) bindKeys(aa *ui.KeyActions) {
 		ui.KeyL: ui.NewKeyAction("Logs", l.logsCmd(false), true),
 		ui.KeyP: ui.NewKeyAction("Logs Previous", l.logsCmd(true), true),
 	})
+	if l.fleetLogs() {
+		aa.Add(ui.KeyShiftL, ui.NewKeyAction("Logs Fleet", l.fleetLogsCmd, true))
+	}
 }
 
 func (l *LogsExtender) logsCmd(prev bool) func(evt *tcell.EventKey) *tcell.EventKey {
 	return func(*tcell.EventKey) *tcell.EventKey {
+		if pp := l.GetTable().GetSelectedItems(); len(pp) > 1 && allResources(pp) {
+			l.showMultiLogs(pp, prev)
+			return nil
+		}
 		path := l.GetTable().GetSelectedItem()
 		if path == "" {
 			return nil
@@ -72,22 +83,92 @@ func (l *LogsExtender) showLogs(path string, prev bool) {
 // newLog returns the log viewer of a resource. It reads the logs of the cluster
 // the resource lives in, with the plain path.
 func (l *LogsExtender) newLog(path string, prev bool) (*Log, error) {
-	ref, err := l.App().ref(path)
+	src, ref, err := l.logSource(path, prev)
 	if err != nil {
 		return nil, err
 	}
+	lv := NewLog(l.GVR(), src.Opts)
+	lv.cluster = ref.Cluster
+
+	return lv, nil
+}
+
+// logSource returns what to read the logs of a resource from. Across clusters,
+// the lines are told apart by the cluster they come from.
+func (l *LogsExtender) logSource(path string, prev bool) (model.LogSource, rowRef, error) {
+	ref, err := l.App().ref(path)
+	if err != nil {
+		return model.LogSource{}, ref, err
+	}
 	ns, _ := client.Namespaced(ref.Path)
 	if _, err = ref.Factory.CanForResource(ns, client.PodGVR, client.ListAccess); err != nil {
-		return nil, err
+		return model.LogSource{}, ref, err
 	}
 	opts := l.buildLogOpts(ref.Path, "", prev)
 	if l.optionsFn != nil {
-		if opts, err = l.optionsFn(prev); err != nil {
-			return nil, err
+		if opts, err = l.optionsFn(path, prev); err != nil {
+			return model.LogSource{}, ref, err
 		}
 	}
-	lv := NewLog(l.GVR(), opts)
-	lv.cluster = ref.Cluster
+	if l.App().isFleet() {
+		opts.Cluster = l.App().clusterLabel(ref.Cluster)
+	}
+
+	return model.LogSource{Factory: ref.Factory, Opts: opts}, ref, nil
+}
+
+func allResources(paths []string) bool {
+	for _, p := range paths {
+		if !isResourcePath(plainOf(p)) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// showMultiLogs shows the logs of several rows, which may live in different
+// clusters, in one viewer.
+func (l *LogsExtender) showMultiLogs(paths []string, prev bool) {
+	lv, err := l.newMultiLog(paths, prev)
+	if err != nil {
+		l.App().Flash().Err(err)
+		return
+	}
+	if err := l.App().inject(lv, false); err != nil {
+		l.App().Flash().Err(err)
+	}
+}
+
+// newMultiLog returns a log viewer with a source per row. A row that can't be
+// read is reported by a line of the log, and does not fail the others.
+func (l *LogsExtender) newMultiLog(paths []string, prev bool) (*Log, error) {
+	var (
+		ss      = make([]model.LogSource, 0, len(paths))
+		plains  = make([]string, 0, len(paths))
+		tailed  int
+		firstEr error
+	)
+	for _, p := range paths {
+		src, ref, err := l.logSource(p, prev)
+		if err != nil {
+			if firstEr == nil {
+				firstEr = err
+			}
+			ss = append(ss, l.App().errSource(ref.Cluster, ref.Path, err))
+			continue
+		}
+		tailed++
+		ss = append(ss, src)
+		if plain := plainOf(p); !slices.Contains(plains, plain) {
+			plains = append(plains, plain)
+		}
+	}
+	if tailed == 0 {
+		return nil, firstEr
+	}
+	lv := NewLogSources(l.GVR(), ss)
+	lv.titlePath, lv.tally = strings.Join(plains, ","), tallyOf(tailed, len(paths))
 
 	return lv, nil
 }

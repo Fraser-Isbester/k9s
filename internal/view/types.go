@@ -34,8 +34,8 @@ type (
 	// EnterFunc represents an enter key action.
 	EnterFunc func(app *App, model ui.Tabular, gvr *client.GVR, path string)
 
-	// LogOptionsFunc returns the active log options.
-	LogOptionsFunc func(bool) (*dao.LogOptions, error)
+	// LogOptionsFunc returns the log options of a row path.
+	LogOptionsFunc func(path string, prev bool) (*dao.LogOptions, error)
 
 	// ContextFunc enhances a given context.
 	ContextFunc func(context.Context) context.Context

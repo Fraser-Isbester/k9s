@@ -55,6 +55,9 @@ type Log struct {
 	// cluster is the cluster the logs are read from. It is blank for the
 	// cluster the app works with.
 	cluster string
+	// titlePath and tally replace the path in the title of a log that spans
+	// several clusters.
+	titlePath, tally string
 }
 
 var _ model.Component = (*Log)(nil)
@@ -65,6 +68,24 @@ func NewLog(gvr *client.GVR, opts *dao.LogOptions) *Log {
 		Flex:  tview.NewFlex(),
 		model: model.NewLog(gvr, opts, defaultFlushTimeout),
 	}
+}
+
+// NewLogSources returns a viewer that tails several sources at once. At least
+// one of them must be tailed, rather than be a note.
+func NewLogSources(gvr *client.GVR, ss []model.LogSource) *Log {
+	var opts *dao.LogOptions
+	for _, s := range ss {
+		if opts == nil || s.Note == nil {
+			opts = s.Opts
+		}
+		if s.Note == nil {
+			break
+		}
+	}
+	lv := NewLog(gvr, opts)
+	lv.model.SetSources(ss)
+
+	return lv
 }
 
 func (*Log) SetCommand(*cmd.Interpreter)            {}
@@ -333,6 +354,12 @@ func (l *Log) updateTitle() {
 		path, co = displayPath(client.ClusterFQN(l.cluster, l.model.GetPath())), l.model.GetContainer()
 		styles   = l.app.Styles.Frame()
 	)
+	if l.titlePath != "" {
+		path = l.titlePath
+	}
+	if l.tally != "" {
+		path += " " + l.tally
+	}
 	if co == "" {
 		title += ui.SkinTitle(fmt.Sprintf(logFmt, path, since), &styles)
 	} else {

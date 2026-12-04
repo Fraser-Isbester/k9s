@@ -4,8 +4,6 @@
 package view
 
 import (
-	"errors"
-
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/ui"
@@ -38,11 +36,7 @@ func NewStatefulSet(gvr *client.GVR) ResourceViewer {
 	return &s
 }
 
-func (s *StatefulSet) logOptions(prev bool) (*dao.LogOptions, error) {
-	path := s.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil, errors.New("you must provide a selection")
-	}
+func (s *StatefulSet) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 	sts, err := s.getInstance(path)
 	if err != nil {
 		return nil, err

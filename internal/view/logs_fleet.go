@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/tcell/v2"
+	"github.com/derailed/tview"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
+)
+
+// clusterLabel returns the name a cluster is shown with: its alias, if it has
+// one. A blank cluster is the primary one.
+func (a *App) clusterLabel(cluster string) string {
+	if cluster == "" {
+		cluster = a.primaryName()
+	}
+	if alias := a.Config.FleetSelection().Aliases[cluster]; alias != "" {
+		return alias
+	}
+
+	return cluster
+}
+
+// errSource is the source of a row whose logs can't be read: it tells why.
+func (a *App) errSource(cluster, path string, err error) model.LogSource {
+	label := a.clusterLabel(cluster)
+	opts := &dao.LogOptions{Path: path, Cluster: label}
+	note := dao.NewErrLogItem(fmt.Errorf("%s: %s", label, tview.Escape(err.Error())))
+
+	return model.LogSource{Opts: opts, Note: note}
+}
+
+// infoSource is the source of a cluster that is left out of a log: it tells why.
+func (a *App) infoSource(cluster, path, msg string) model.LogSource {
+	label := a.clusterLabel(cluster)
+	opts := &dao.LogOptions{Path: path, Cluster: label}
+
+	return model.LogSource{Opts: opts, Note: dao.NewInfoLogItem(tview.Escape(label + ": " + msg))}
+}
+
+// tallyOf renders how many clusters of a total are tailed.
+func tallyOf(ok, total int) string {
+	return fmt.Sprintf("⎈%d/%d", ok, total)
+}
+
+// fleetLoggable returns true for the resources whose logs can be tailed in
+// every cluster of a fleet.
+func fleetLoggable(gvr *client.GVR) bool {
+	switch gvr {
+	case client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR:
+		return true
+	default:
+		return false
+	}
+}
+
+// fleetLogs returns true if the viewer lets logs be tailed in every cluster.
+func (l *LogsExtender) fleetLogs() bool {
+	return l.optionsFn != nil && fleetLoggable(l.GVR()) && l.App().isFleet()
+}
+
+func (l *LogsExtender) fleetLogsCmd(evt *tcell.EventKey) *tcell.EventKey {
+	if !l.fleetLogs() {
+		return evt
+	}
+	plain := plainOf(l.GetTable().GetSelectedItem())
+	if !isResourcePath(plain) {
+		return nil
+	}
+	lv, err := l.newFleetLog(plain)
+	if err != nil {
+		l.App().Flash().Err(err)
+		return nil
+	}
+	if err := l.App().inject(lv, false); err != nil {
+		l.App().Flash().Err(err)
+	}
+
+	return nil
+}
+
+// newFleetLog returns a log viewer that tails a resource, by its plain path,
+// in every ready cluster. A cluster that does not have the resource is left
+// out, and says so. A cluster that can't be read is reported by a line of the
+// log, and does not fail the others.
+func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
+	app := l.App()
+	var (
+		sessions = app.fleet.Sessions()
+		ss       = make([]model.LogSource, 0, len(sessions))
+		tailed   int
+	)
+	for _, s := range sessions {
+		name := string(s.Name())
+		if s.Health() != fleet.Ready {
+			msg := "not ready, skipped"
+			if err := s.Err(); err != nil {
+				msg += ": " + shorten(err.Error())
+			}
+			ss = append(ss, app.infoSource(name, plain, msg))
+			continue
+		}
+		src, ref, err := l.logSource(client.ClusterFQN(name, plain), false)
+		switch {
+		case err == nil:
+			tailed++
+			ss = append(ss, src)
+		case isNotFound(err):
+			ss = append(ss, app.infoSource(name, plain, fmt.Sprintf("%s not found, skipped", plain)))
+		default:
+			ss = append(ss, app.errSource(ref.Cluster, ref.Path, err))
+		}
+	}
+	if tailed == 0 {
+		return nil, fmt.Errorf("no ready cluster to tail %s on", plain)
+	}
+	lv := NewLogSources(l.GVR(), ss)
+	lv.titlePath, lv.tally = plain, tallyOf(tailed, len(sessions))
+
+	return lv, nil
+}
+
+// isNotFound returns true if the error says the resource does not exist.
+func isNotFound(err error) bool {
+	var st kerrors.APIStatus
+	if errors.As(err, &st) {
+		return kerrors.IsNotFound(err)
+	}
+
+	return strings.Contains(err.Error(), "not found")
+}
