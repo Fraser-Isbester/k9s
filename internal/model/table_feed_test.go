@@ -275,7 +275,7 @@ func TestFleetStaleThenFailedWithInformers(t *testing.T) {
 	eventually(t, func() bool { return status(t, ta, "west").State == model.ClusterStale }, "west stale")
 	assert.True(t, l.has(client.ClusterFQN("west", "default/b")))
 	eventually(t, func() bool { return status(t, ta, "west").State == model.ClusterFailed }, "west failed")
-	assert.False(t, l.has(client.ClusterFQN("west", "default/b")))
+	eventually(t, func() bool { return !l.has(client.ClusterFQN("west", "default/b")) }, "west rows dropped")
 	assert.True(t, l.has(client.ClusterFQN("east", "default/a")))
 }
 

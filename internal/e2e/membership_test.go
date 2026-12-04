@@ -58,6 +58,9 @@ func TestFleetMembership(t *testing.T) {
 	// Using a fleet from the list.
 	h.Type(":ctx alpha\n")
 	h.WaitGone("Fleet:")
+	// The switch is over once the cluster's own pods show: a command typed
+	// before goes to the view the switch replaces.
+	h.WaitFor("web-alpha-1")
 	h.Type(":pods @fleet:duo\n")
 	h.WaitFor("Fleet:   duo")
 	h.WaitFor("web-charlie-1")
