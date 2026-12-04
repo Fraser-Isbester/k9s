@@ -119,6 +119,10 @@ func (p *PortForwarder) HasPortMapping(portMap string) bool {
 
 // Start initiates a port forward session for a given pod and ports.
 func (p *PortForwarder) Start(path string, tt port.PortTunnel) (*portforward.PortForwarder, error) {
+	path, err := LocalPath(p.Factory, path)
+	if err != nil {
+		return nil, err
+	}
 	p.path, p.tunnel, p.age = path, tt, time.Now()
 
 	ns, n := client.Namespaced(path)

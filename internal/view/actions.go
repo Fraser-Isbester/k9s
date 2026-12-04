@@ -29,6 +29,9 @@ type Runner interface {
 	// GetSelectedItem returns the current selected item.
 	GetSelectedItem() string
 
+	// RowPath qualifies the path of a selected row with the cluster it belongs to.
+	RowPath(string) string
+
 	// Aliases returns all aliases assoxciated with the view GVR.
 	Aliases() sets.Set[string]
 
@@ -86,15 +89,9 @@ func hotKeyActions(r Runner, aa *ui.KeyActions) error {
 			)
 		}
 
-		command, err := r.EnvFn()().Substitute(hk.Command)
-		if err != nil {
-			slog.Warn("Invalid shortcut command", slogs.Error, err)
-			continue
-		}
-
 		aa.Add(key, ui.NewKeyActionWithOpts(
 			hk.Description,
-			gotoCmd(r, command, "", !hk.KeepHistory),
+			hotKeyCmd(r, hk.Command, !hk.KeepHistory),
 			ui.ActionOpts{
 				Shared: true,
 				HotKey: true,
@@ -103,6 +100,34 @@ func hotKeyActions(r Runner, aa *ui.KeyActions) error {
 	}
 
 	return errs
+}
+
+// hotKeyCmd runs a hotkey for the row selected when it is pressed: bindings
+// outlive the selection they were made under, and so may its cluster.
+func hotKeyCmd(r Runner, command string, clearStack bool) ui.ActionHandler {
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		env, err := r.EnvFn()()
+		if err != nil {
+			// Don't run what can't tell which cluster it is for.
+			return refuse(r, "hotkey", err)(evt)
+		}
+		cmd, err := env.Substitute(command)
+		if err != nil {
+			r.App().Flash().Err(fmt.Errorf("invalid hotkey command: %w", err))
+			return nil
+		}
+
+		return gotoCmd(r, cmd, "", clearStack)(evt)
+	}
+}
+
+// refuse flashes why an action, that needs the environment of the selected
+// row, doesn't run.
+func refuse(r Runner, what string, err error) ui.ActionHandler {
+	return func(*tcell.EventKey) *tcell.EventKey {
+		r.App().Flash().Err(fmt.Errorf("%s refused: %w", what, err))
+		return nil
+	}
 }
 
 func gotoCmd(r Runner, cmd, path string, clearStack bool) ui.ActionHandler {
@@ -186,6 +211,18 @@ func pluginAction(r Runner, p *config.Plugin) ui.ActionHandler {
 		if r.EnvFn() == nil {
 			return nil
 		}
+		if p.Dangerous {
+			// The menu follows the primary: the row's own context has the last word.
+			if err := r.App().dangerousErr(p.Description, r.RowPath(path)); err != nil {
+				r.App().Flash().Err(err)
+				return nil
+			}
+		}
+		// No input is asked for a plugin that can't run.
+		if _, err := r.EnvFn()(); err != nil {
+			r.App().Flash().Err(fmt.Errorf("plugin refused: %w", err))
+			return nil
+		}
 
 		// Collect inputs if defined, then execute plugin
 		if len(p.Inputs) > 0 {
@@ -209,7 +246,11 @@ func pluginAction(r Runner, p *config.Plugin) ui.ActionHandler {
 
 func executePlugin(r Runner, p *config.Plugin, inputValues dialog.PluginInputValues) {
 	// Get base environment and add input values with INPUT_ prefix
-	env := r.EnvFn()()
+	env, err := r.EnvFn()()
+	if err != nil {
+		r.App().Flash().Err(fmt.Errorf("plugin refused: %w", err))
+		return
+	}
 	for name, value := range inputValues {
 		env["INPUT_"+strings.ToUpper(name)] = value
 	}

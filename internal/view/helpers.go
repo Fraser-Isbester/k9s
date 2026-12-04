@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"regexp"
 	"strconv"
@@ -20,7 +19,6 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
-	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
@@ -130,32 +128,48 @@ func describeResource(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
 	}
 }
 
+// ownNamespaceOf has a view, drilled down from a row, list in the namespace of
+// the row. A cluster scoped row has the view list in all namespaces.
+func ownNamespaceOf(v ResourceViewer, path string) {
+	ns, _ := client.Namespaced(path)
+	if ns == client.BlankNamespace {
+		ns = client.NamespaceAll
+	}
+	v.SetOwnNamespace(ns)
+}
+
 func showReplicasets(app *App, path string, labelSel labels.Selector, fieldSel string) {
+	// The children live where their parent does: they are pinned to its cluster
+	// and carry the plain path.
+	cluster, plain := clusterOf(path)
 	v := NewReplicaSet(client.RsGVR)
-	v.SetContextFn(func(ctx context.Context) context.Context {
-		ctx = context.WithValue(ctx, internal.KeyPath, path)
+	v.SetContextFn(pinned(cluster, func(ctx context.Context) context.Context {
+		ctx = context.WithValue(ctx, internal.KeyPath, plain)
 		return context.WithValue(ctx, internal.KeyFields, fieldSel)
-	})
+	}))
 	v.SetLabelSelector(labelSel, true)
 
-	ns, _ := client.Namespaced(path)
-	if err := app.Config.SetActiveNamespace(ns); err != nil {
-		slog.Error("Unable to set active namespace during show replicasets", slogs.Error, err)
-	}
+	ownNamespaceOf(v, path)
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}
 }
 
-func showPods(app *App, path string, labelSel labels.Selector, fieldSel string) {
+// podsViewFor returns the pods that hang off a resource. The view is pinned to
+// the cluster of the resource and carries its plain path.
+func podsViewFor(app *App, path string, labelSel labels.Selector, fieldSel string) ResourceViewer {
+	cluster, plain := clusterOf(path)
 	v := NewPod(client.PodGVR)
-	v.SetContextFn(podCtx(app, path, fieldSel))
+	v.SetContextFn(pinned(cluster, podCtx(app, plain, fieldSel)))
 	v.SetLabelSelector(labelSel, true)
 
-	ns, _ := client.Namespaced(path)
-	if err := app.Config.SetActiveNamespace(ns); err != nil {
-		slog.Error("Unable to set active namespace during show pods", slogs.Error, err)
-	}
+	return v
+}
+
+func showPods(app *App, path string, labelSel labels.Selector, fieldSel string) {
+	v := podsViewFor(app, path, labelSel, fieldSel)
+
+	ownNamespaceOf(v, path)
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}

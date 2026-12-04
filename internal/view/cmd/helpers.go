@@ -115,9 +115,14 @@ func completeNS(s string, nn client.NamespaceNames) []string {
 
 func completeCtx(command, s string, contexts []string) []string {
 	var suggests []string
+	// Complete the last element of a list of contexts.
+	list := strings.Contains(s, ",")
+	if list {
+		s = s[strings.LastIndex(s, ",")+1:]
+	}
 	for _, ctxName := range contexts {
 		if suggest, ok := ShouldAddSuggest(s, ctxName); ok {
-			if s == "" && !strings.HasSuffix(command, " ") {
+			if s == "" && !list && !strings.HasSuffix(command, " ") {
 				suggests = append(suggests, " "+suggest)
 				continue
 			}

@@ -49,10 +49,70 @@ type shellOpts struct {
 	binary            string
 	banner            string
 	args              []string
+	// context is the kube context to run against. It defaults to the active one.
+	context string
 }
 
 func (s shellOpts) String() string {
 	return fmt.Sprintf("%s %s", s.binary, strings.Join(s.args, " "))
+}
+
+// kubectlFlags returns the flags every kubectl command of the app runs with.
+// The command runs against the given kube context, or else the active one.
+func kubectlFlags(a *App, kctx string, insecure bool) []string {
+	var args []string
+	cfg := a.Conn().Config()
+	if u, err := cfg.ImpersonateUser(); err == nil {
+		args = append(args, "--as", u)
+	}
+	if g, err := cfg.ImpersonateGroups(); err == nil {
+		args = append(args, "--as-group", g)
+	}
+	if isInsecure := cfg.Flags().Insecure; insecure && isInsecure != nil && *isInsecure {
+		args = append(args, "--insecure-skip-tls-verify")
+	}
+	if kctx == "" {
+		kctx = a.Config.K9s.ActiveContextName()
+	}
+	args = append(args, "--context", kctx)
+	if kcfg := cfg.Flags().KubeConfig; kcfg != nil && *kcfg != "" {
+		args = append(args, "--kubeconfig", *kcfg)
+	}
+
+	return args
+}
+
+// withoutContext drops the context flags of kubectl arguments, up to the
+// command that is run in a container.
+func withoutContext(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--":
+			return append(out, args[i:]...)
+		case args[i] == "--context":
+			i++
+		case strings.HasPrefix(args[i], "--context="):
+		default:
+			out = append(out, args[i])
+		}
+	}
+
+	return out
+}
+
+// kubectlArgs returns the arguments to run kubectl with. The first one is the
+// command, the others are what the command is run with.
+func kubectlArgs(a *App, opts *shellOpts) []string {
+	args := []string{opts.args[0]}
+	args = append(args, kubectlFlags(a, opts.context, true)...)
+	rest := opts.args[1:]
+	if opts.context != "" {
+		// Any other context would win over the one the command is meant for.
+		rest = withoutContext(rest)
+	}
+
+	return append(args, rest...)
 }
 
 func runK(a *App, opts *shellOpts) error {
@@ -63,23 +123,7 @@ func runK(a *App, opts *shellOpts) error {
 	if err != nil {
 		return fmt.Errorf("kubectl command is not in your path: %w", err)
 	}
-	args := []string{opts.args[0]}
-	if u, err := a.Conn().Config().ImpersonateUser(); err == nil {
-		args = append(args, "--as", u)
-	}
-	if g, err := a.Conn().Config().ImpersonateGroups(); err == nil {
-		args = append(args, "--as-group", g)
-	}
-	if isInsecure := a.Conn().Config().Flags().Insecure; isInsecure != nil && *isInsecure {
-		args = append(args, "--insecure-skip-tls-verify")
-	}
-	args = append(args, "--context", a.Config.K9s.ActiveContextName())
-	if cfg := a.Conn().Config().Flags().KubeConfig; cfg != nil && *cfg != "" {
-		args = append(args, "--kubeconfig", *cfg)
-	}
-	if len(args) > 0 {
-		opts.args = append(args, opts.args[1:]...)
-	}
+	opts.args = kubectlArgs(a, opts)
 	opts.binary = bin
 
 	suspended, errChan, stChan := run(a, opts)
@@ -262,20 +306,11 @@ func runKu(ctx context.Context, a *App, opts *shellOpts) (string, error) {
 		slog.Error("Kubectl exec not found", slogs.Error, err)
 		return "", err
 	}
-	var args []string
-	if u, err := a.Conn().Config().ImpersonateUser(); err == nil {
-		args = append(args, "--as", u)
+	args := kubectlFlags(a, opts.context, false)
+	if opts.context != "" {
+		opts.args = withoutContext(opts.args)
 	}
-	if g, err := a.Conn().Config().ImpersonateGroups(); err == nil {
-		args = append(args, "--as-group", g)
-	}
-	args = append(args, "--context", a.Config.K9s.ActiveContextName())
-	if cfg := a.Conn().Config().Flags().KubeConfig; cfg != nil && *cfg != "" {
-		args = append(args, "--kubeconfig", *cfg)
-	}
-	if len(args) > 0 {
-		opts.args = append(args, opts.args...)
-	}
+	opts.args = append(args, opts.args...)
 	opts.binary, opts.background = bin, false
 
 	return oneShoot(ctx, opts)

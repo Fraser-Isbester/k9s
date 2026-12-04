@@ -5,6 +5,7 @@ package model_test
 
 import (
 	"sort"
+	"sync"
 	"testing"
 
 	"github.com/derailed/k9s/internal/model"
@@ -22,10 +23,10 @@ func TestFishAdd(t *testing.T) {
 	f.Add('b')
 	f.SetActive(true)
 
-	assert.True(t, m.active)
-	assert.Equal(t, 1, m.changeCount)
-	assert.Equal(t, 1, m.suggCount)
-	assert.Equal(t, "blee", m.suggestion)
+	assert.True(t, m.getActive())
+	assert.Equal(t, 1, m.getChangeCount())
+	assert.Equal(t, 1, m.getSuggCount())
+	assert.Equal(t, "blee", m.getSuggestion())
 
 	c, ok := f.CurrentSuggestion()
 	assert.True(t, ok)
@@ -52,10 +53,10 @@ func TestFishDelete(t *testing.T) {
 	f.Delete()
 	f.SetActive(true)
 
-	assert.Equal(t, 2, m.changeCount)
-	assert.Equal(t, 3, m.suggCount)
-	assert.True(t, m.active)
-	assert.Equal(t, "blee", m.suggestion)
+	assert.Equal(t, 2, m.getChangeCount())
+	assert.Equal(t, 3, m.getSuggCount())
+	assert.True(t, m.getActive())
+	assert.Equal(t, "blee", m.getSuggestion())
 
 	c, ok := f.CurrentSuggestion()
 	assert.True(t, ok)
@@ -72,17 +73,54 @@ func TestFishDelete(t *testing.T) {
 
 // Helpers...
 
+// mockSuggestionListener is notified from the buffer's own goroutines, hence
+// the lock.
 type mockSuggestionListener struct {
+	mx                     sync.Mutex
 	changeCount, suggCount int
 	suggestion, text       string
 	active                 bool
 }
 
+func (m *mockSuggestionListener) getChangeCount() int {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
+	return m.changeCount
+}
+
+func (m *mockSuggestionListener) getSuggCount() int {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
+	return m.suggCount
+}
+
+func (m *mockSuggestionListener) getSuggestion() string {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
+	return m.suggestion
+}
+
+func (m *mockSuggestionListener) getActive() bool {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
+	return m.active
+}
+
 func (m *mockSuggestionListener) BufferChanged(_, _ string) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	m.changeCount++
 }
 
 func (m *mockSuggestionListener) BufferCompleted(text, suggest string) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	if m.suggestion != suggest {
 		m.suggCount++
 	}
@@ -90,10 +128,16 @@ func (m *mockSuggestionListener) BufferCompleted(text, suggest string) {
 }
 
 func (m *mockSuggestionListener) BufferActive(state bool, _ model.BufferKind) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	m.active = state
 }
 
 func (m *mockSuggestionListener) SuggestionChanged(_, sugg string) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	m.suggestion = sugg
 	m.suggCount++
 }

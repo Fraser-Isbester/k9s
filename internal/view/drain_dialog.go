@@ -74,7 +74,7 @@ func ShowDrain(view ResourceViewer, sels []string, opts dao.DrainOptions, okFn D
 	modal := tview.NewModalForm("<Drain>", f)
 	path := "Drain "
 	if len(sels) == 1 {
-		path += sels[0]
+		path += view.App().displayPath(sels[0])
 	} else {
 		path += fmt.Sprintf("(%d) nodes", len(sels))
 	}

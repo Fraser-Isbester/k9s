@@ -36,6 +36,10 @@ func (h *HelmHistory) List(ctx context.Context, _ string) ([]runtime.Object, err
 	if !ok {
 		return nil, fmt.Errorf("expecting FQN in context")
 	}
+	path, err := h.local(path)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(path)
 
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
@@ -58,6 +62,10 @@ func (h *HelmHistory) List(ctx context.Context, _ string) ([]runtime.Object, err
 
 // Get returns a resource.
 func (h *HelmHistory) Get(_ context.Context, path string) (runtime.Object, error) {
+	path, err := h.local(path)
+	if err != nil {
+		return nil, err
+	}
 	fqn, rev, found := strings.Cut(path, ":")
 	if !found || rev == "" {
 		return nil, fmt.Errorf("invalid path %q", path)
@@ -136,6 +144,10 @@ func (h *HelmHistory) GetValues(path string, allValues bool) ([]byte, error) {
 }
 
 func (h *HelmHistory) Rollback(_ context.Context, path, rev string) error {
+	path, err := h.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
 	if err != nil {
@@ -154,6 +166,10 @@ func (h *HelmHistory) Rollback(_ context.Context, path, rev string) error {
 
 // Delete uninstall a Helm.
 func (h *HelmHistory) Delete(_ context.Context, path string, _ *metav1.DeletionPropagation, _ Grace) error {
+	path, err := h.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	cfg, err := ensureHelmConfig(h.Client().Config().Flags(), ns)
 	if err != nil {

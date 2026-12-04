@@ -47,7 +47,7 @@ func (s *StatusIndicator) StylesChanged(styles *config.Styles) {
 	s.SetTextColor(styles.FgColor())
 }
 
-const statusIndicatorFmt = "[%s::b]K9s [%s::]%s [%s::]%s:%s:%s [%s::]%s[%s::]::[%s::]%s"
+const statusIndicatorFmt = "[%s::b]K9s [%s::]%s [%s::]%s [%s::]%s[%s::]::[%s::]%s"
 
 // ClusterInfoUpdated notifies the cluster meta was updated.
 func (s *StatusIndicator) ClusterInfoUpdated(data *model.ClusterMeta) {
@@ -58,9 +58,7 @@ func (s *StatusIndicator) ClusterInfoUpdated(data *model.ClusterMeta) {
 			s.styles.K9s.Info.K9sRevColor.String(),
 			data.K9sVer,
 			s.styles.K9s.Info.FgColor.String(),
-			data.Context,
-			data.Cluster,
-			data.K8sVer,
+			identity(data),
 			s.styles.K9s.Info.CPUColor.String(),
 			render.PrintPerc(data.Cpu),
 			s.styles.Body().FgColor.String(),
@@ -82,9 +80,7 @@ func (s *StatusIndicator) ClusterInfoChanged(prev, cur *model.ClusterMeta) {
 			s.styles.K9s.Info.K9sRevColor.String(),
 			cur.K9sVer,
 			s.styles.K9s.Info.FgColor.String(),
-			cur.Context,
-			cur.Cluster,
-			cur.K8sVer,
+			identity(cur),
 			s.styles.K9s.Info.CPUColor.String(),
 			AsPercDelta(prev.Cpu, cur.Cpu),
 			s.styles.Body().FgColor.String(),
@@ -92,6 +88,16 @@ func (s *StatusIndicator) ClusterInfoChanged(prev, cur *model.ClusterMeta) {
 			AsPercDelta(prev.Cpu, cur.Mem),
 		))
 	})
+}
+
+// identity names what the indicator reports on: the cluster, or in fleet mode
+// the fleet and how many of its clusters are ready.
+func identity(m *model.ClusterMeta) string {
+	if m.Fleet != nil {
+		return fmt.Sprintf("%s ⎈%d/%d", m.Fleet.Label(), m.Fleet.Ready(), len(m.Fleet.Members))
+	}
+
+	return fmt.Sprintf("%s:%s:%s", m.Context, m.Cluster, m.K8sVer)
 }
 
 // SetPermanent sets permanent title to be reset to after updates.

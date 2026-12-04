@@ -7,15 +7,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"text/template"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
-	"github.com/derailed/k9s/internal/dao"
-	"github.com/derailed/k9s/internal/slogs"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -94,13 +91,13 @@ func customJump(app *App, sourceGVR *client.GVR, sourcePath string, rule *config
 	}
 
 	// Set up the context for the jump
-	v.SetContextFn(chainContext(v.GetContextFn(), fieldSel))
+	// The target lives where the source does.
+	cluster, _ := clusterOf(sourcePath)
+	v.SetContextFn(pinned(cluster, chainContext(v.GetContextFn(), fieldSel)))
 
 	// Jump to the target namespace if needed
 	if targetNS != "" && targetNS != client.NamespaceAll && targetNS != client.ClusterScope {
-		if err := app.Config.SetActiveNamespace(targetNS); err != nil {
-			slog.Error("Unable to set active namespace during custom jump", slogs.Error, err)
-		}
+		v.SetOwnNamespace(targetNS)
 	}
 
 	// Inject the new view
@@ -113,12 +110,12 @@ func customJump(app *App, sourceGVR *client.GVR, sourcePath string, rule *config
 
 // fetchResourceObject retrieves the full resource object for templating.
 func fetchResourceObject(app *App, gvr *client.GVR, path string) (map[string]any, error) {
-	accessor, err := dao.AccessorFor(app.factory, gvr)
+	accessor, ref, err := app.accessorFor(gvr, path)
 	if err != nil {
 		return nil, err
 	}
 
-	o, err := accessor.Get(context.Background(), path)
+	o, err := accessor.Get(context.Background(), ref.Path)
 	if err != nil {
 		return nil, err
 	}

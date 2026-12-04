@@ -16,7 +16,7 @@ import (
 
 const envFGNodeShell = "K9S_FEATURE_GATE_NODE_SHELL"
 
-var invalidPathCharsRX = regexp.MustCompile(`[:/]+`)
+var invalidPathCharsRX = regexp.MustCompile(`[:/\x00-\x1f\x7f]+`)
 
 // SanitizeContextSubpath ensure cluster/context produces a valid path.
 func SanitizeContextSubpath(cluster, context string) string {

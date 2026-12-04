@@ -70,6 +70,11 @@ func (s *ImageExtender) setImageCmd(*tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
+	if _, err := s.App().mutate("set image", path); err != nil {
+		s.App().Flash().Err(err)
+		return nil
+	}
+
 	s.Stop()
 	defer s.Start()
 	if err := s.showImageDialog(path); err != nil {
@@ -85,7 +90,7 @@ func (s *ImageExtender) showImageDialog(path string) error {
 		return err
 	}
 	confirm := tview.NewModalForm("<Set image>", form)
-	confirm.SetText(fmt.Sprintf("Set image %s %s", s.GVR(), path))
+	confirm.SetText(fmt.Sprintf("Set image %s %s", s.GVR(), s.App().displayPath(path)))
 	confirm.SetDoneFunc(func(int, string) {
 		s.dismissDialog()
 	})
@@ -127,17 +132,22 @@ func (s *ImageExtender) makeSetImageForm(fqn string) (*tview.Form, error) {
 					imageSpecsModified = append(imageSpecsModified, v.imageSpec())
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), s.App().Conn().Config().CallTimeout())
+			ref, err := s.App().mutate("set image", fqn)
+			if err != nil {
+				s.App().Flash().Err(err)
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), ref.Conn.Config().CallTimeout())
 			defer cancel()
-			if err := s.setImages(ctx, fqn, imageSpecsModified); err != nil {
+			if err := s.setImages(ctx, &ref, imageSpecsModified); err != nil {
 				slog.Error("Unable to set image name",
-					slogs.FQN, fqn,
+					slogs.FQN, s.App().displayPath(fqn),
 					slogs.Error, err,
 				)
 				s.App().Flash().Err(err)
 				return
 			}
-			s.App().Flash().Infof("Resource %s:%s image updated successfully", s.GVR(), fqn)
+			s.App().Flash().Infof("Resource %s:%s image updated successfully", s.GVR(), s.App().displayPath(fqn))
 		}).
 		AddButton("Cancel", func() {
 			s.dismissDialog()
@@ -164,7 +174,7 @@ func (s *ImageExtender) dismissDialog() {
 }
 
 func (s *ImageExtender) getPodSpec(path string) (*corev1.PodSpec, error) {
-	res, err := dao.AccessorFor(s.App().factory, s.GVR())
+	res, ref, err := s.App().accessorFor(s.GVR(), path)
 	if err != nil {
 		return nil, err
 	}
@@ -173,11 +183,11 @@ func (s *ImageExtender) getPodSpec(path string) (*corev1.PodSpec, error) {
 		return nil, fmt.Errorf("expecting a ContainsPodSpec for %q but got %T", s.GVR(), res)
 	}
 
-	return resourceWPodSpec.GetPodSpec(path)
+	return resourceWPodSpec.GetPodSpec(ref.Path)
 }
 
-func (s *ImageExtender) setImages(ctx context.Context, path string, imageSpecs dao.ImageSpecs) error {
-	res, err := dao.AccessorFor(s.App().factory, s.GVR())
+func (s *ImageExtender) setImages(ctx context.Context, ref *rowRef, imageSpecs dao.ImageSpecs) error {
+	res, err := dao.AccessorFor(ref.Factory, s.GVR())
 	if err != nil {
 		return err
 	}
@@ -187,5 +197,5 @@ func (s *ImageExtender) setImages(ctx context.Context, path string, imageSpecs d
 		return fmt.Errorf("expecting a scalable resource for %q", s.GVR())
 	}
 
-	return resourceWPodSpec.SetImages(ctx, path, imageSpecs)
+	return resourceWPodSpec.SetImages(ctx, ref.Path, imageSpecs)
 }

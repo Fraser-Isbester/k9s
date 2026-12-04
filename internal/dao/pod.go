@@ -5,6 +5,7 @@ package dao
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +19,6 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
-	"github.com/derailed/k9s/internal/watch"
 	"github.com/derailed/tview"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,6 +39,19 @@ var (
 	_ ContainsPodSpec = (*Pod)(nil)
 	_ ImageLister     = (*Pod)(nil)
 )
+
+// LogRetries is how many times a log stream is opened again before giving up.
+const LogRetries = logRetryCount
+
+// NewLogBackoff returns the schedule log streams are opened again on.
+func NewLogBackoff() *backoff.ExponentialBackOff {
+	bf := backoff.NewExponentialBackOff()
+	bf.InitialInterval = logBackoffInitial
+	bf.MaxElapsedTime = 0
+	bf.MaxInterval = logBackoffMax / 2
+
+	return bf
+}
 
 type streamResult int
 
@@ -78,6 +91,10 @@ func (p *Pod) shouldStopRetrying(path string) bool {
 
 // Get returns a resource instance if found, else an error.
 func (p *Pod) Get(ctx context.Context, path string) (runtime.Object, error) {
+	path, err := p.local(path)
+	if err != nil {
+		return nil, err
+	}
 	o, err := p.Resource.Get(ctx, path)
 	if err != nil {
 		return o, err
@@ -150,6 +167,10 @@ func (p *Pod) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 
 // Logs fetch container logs for a given pod and container.
 func (p *Pod) Logs(path string, opts *v1.PodLogOptions) (*restclient.Request, error) {
+	path, err := p.local(path)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := p.Client().CanI(ns, client.NewGVR(client.PodGVR.String()+":log"), n, client.GetAccess)
 	if err != nil {
@@ -189,7 +210,11 @@ func (p *Pod) Containers(path string, includeInit bool) ([]string, error) {
 }
 
 // Pod returns a pod victim by name.
-func (*Pod) Pod(fqn string) (string, error) {
+func (p *Pod) Pod(fqn string) (string, error) {
+	if _, err := p.local(fqn); err != nil {
+		return "", err
+	}
+
 	return fqn, nil
 }
 
@@ -211,9 +236,15 @@ func (p *Pod) GetInstance(fqn string) (*v1.Pod, error) {
 
 // TailLogs tails a given container logs.
 func (p *Pod) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error) {
-	fac, ok := ctx.Value(internal.KeyFactory).(*watch.Factory)
+	fac, ok := ctx.Value(internal.KeyFactory).(Factory)
 	if !ok {
 		return nil, errors.New("no factory in context")
+	}
+	if _, err := LocalPath(fac, opts.Path); err != nil {
+		return nil, err
+	}
+	if _, err := p.local(opts.Path); err != nil {
+		return nil, err
 	}
 	o, err := fac.Get(p.gvr, opts.Path, true, labels.Everything())
 	if err != nil {
@@ -257,6 +288,10 @@ func (p *Pod) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error)
 
 // ScanSA scans for ServiceAccount refs.
 func (p *Pod) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := p.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := p.getFactory().List(p.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -287,6 +322,10 @@ func (p *Pod) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
 
 // Scan scans for cluster resource refs.
 func (p *Pod) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := p.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := p.getFactory().List(p.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -366,16 +405,18 @@ func tailLogs(ctx context.Context, logger Logger, opts *LogOptions) LogChan {
 	go func() {
 		defer wg.Done()
 		podOpts := opts.ToPodLogOptions()
+		st := newStreamState(opts, podOpts)
 
 		// Setup exponential backoff following project pattern
-		bf := backoff.NewExponentialBackOff()
-		bf.InitialInterval = logBackoffInitial
-		bf.MaxElapsedTime = 0
-		bf.MaxInterval = logBackoffMax / 2
+		bf := NewLogBackoff()
 		backoffCtx := backoff.WithContext(bf, ctx)
 		delay := logBackoffInitial
 
 		for range logRetryCount {
+			// A stream that is picked up again goes on after its own last line.
+			if last := st.last; !last.IsZero() {
+				podOpts = resumeAfter(podOpts, last)
+			}
 			req, err := logger.Logs(opts.Path, podOpts)
 			if err != nil {
 				slog.Error("Log request failed",
@@ -425,7 +466,7 @@ func tailLogs(ctx context.Context, logger Logger, opts *LogOptions) LogChan {
 			}
 
 			// Process logs until completion
-			result := readLogs(ctx, stream, out, opts)
+			result := readLogsFrom(ctx, stream, out, opts, &st)
 			switch result {
 			case streamEOF:
 				slog.Debug("Log stream ended cleanly",
@@ -473,7 +514,53 @@ func tailLogs(ctx context.Context, logger Logger, opts *LogOptions) LogChan {
 	return out
 }
 
+// streamState is what a stream remembers across its reconnections.
+type streamState struct {
+	// last is the timestamp of the last line handed out.
+	last time.Time
+}
+
+// newStreamState returns the state of a stream that is opened. A stream that
+// was read before picks up after the line it ended on.
+func newStreamState(opts *LogOptions, podOpts *v1.PodLogOptions) streamState {
+	var st streamState
+	if podOpts.SinceTime == nil || podOpts.SinceSeconds != nil || opts.Resume == nil {
+		return st
+	}
+	if t, err := time.Parse(time.RFC3339Nano, opts.Resume.Get(opts.StreamID())); err == nil {
+		st.last = t
+	}
+
+	return st
+}
+
+// resumeAfter returns the options to read a stream again from a given line on.
+// The api server takes a time with a precision of a second: the lines it sends
+// again are skipped by the reader.
+func resumeAfter(o *v1.PodLogOptions, last time.Time) *v1.PodLogOptions {
+	r := *o
+	r.SinceSeconds, r.TailLines = nil, nil
+	r.SinceTime = &metav1.Time{Time: last.Truncate(time.Second)}
+
+	return &r
+}
+
+// lineTime returns the timestamp a log line starts with.
+func lineTime(bb []byte) (time.Time, bool) {
+	i := bytes.IndexByte(bb, ' ')
+	if i <= 0 {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, string(bb[:i]))
+
+	return t, err == nil
+}
+
 func readLogs(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, opts *LogOptions) streamResult {
+	return readLogsFrom(ctx, stream, out, opts, new(streamState))
+}
+
+func readLogsFrom(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, opts *LogOptions, st *streamState) streamResult {
 	defer func() {
 		if err := stream.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			slog.Error("Failed to close stream",
@@ -487,13 +574,20 @@ func readLogs(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, op
 	var droppedLines int64
 
 	for {
-		bytes, err := r.ReadBytes('\n')
+		bb, err := r.ReadBytes('\n')
 		if err == nil {
-			item := opts.ToLogItem(tview.EscapeBytes(bytes))
+			ts, hasTS := lineTime(bb)
+			if hasTS && !st.last.IsZero() && !ts.After(st.last) {
+				continue
+			}
+			item := opts.ToLogItem(tview.EscapeBytes(bb))
 			select {
 			case <-ctx.Done():
 				return streamCanceled
 			case out <- item:
+				if hasTS {
+					st.last = ts
+				}
 			default:
 				droppedLines++
 				if droppedLines == 1 || droppedLines%100 == 0 {
@@ -514,9 +608,9 @@ func readLogs(ctx context.Context, stream io.ReadCloser, out chan<- *LogItem, op
 		}
 
 		if errors.Is(err, io.EOF) {
-			if len(bytes) > 0 {
+			if len(bb) > 0 {
 				// Emit trailing partial line before EOF
-				out <- opts.ToLogItem(tview.EscapeBytes(bytes))
+				out <- opts.ToLogItem(tview.EscapeBytes(bb))
 			}
 			slog.Debug("Log reader reached EOF", slogs.Container, opts.Info())
 			out <- opts.ToErrLogItem(fmt.Errorf("stream closed: %w for %s", err, opts.Info()))
@@ -554,6 +648,10 @@ func (p *Pod) GetPodSpec(path string) (*v1.PodSpec, error) {
 
 // SetImages sets container images.
 func (p *Pod) SetImages(ctx context.Context, path string, imageSpecs ImageSpecs) error {
+	path, err := p.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := p.Client().CanI(ns, p.gvr, n, client.PatchAccess)
 	if err != nil {

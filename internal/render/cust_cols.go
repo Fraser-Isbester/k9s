@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/itchyny/gojq"
@@ -308,4 +309,32 @@ func jqParse(spec string, o map[string]any) (string, bool) {
 	}
 
 	return strings.Join(rr, ","), true
+}
+
+// WithoutClusterCol returns the view setting minus the column naming the
+// fleet's cluster column, along with the position the user gave it. The
+// position is -1 if the view does not name the column.
+//
+// The cluster column is not a resource column: a table merged across a fleet
+// always carries it, ahead of any custom column unless the view repositions it.
+func WithoutClusterCol(vs *config.ViewSetting) (out *config.ViewSetting, pos int) {
+	pos = -1
+	if vs == nil {
+		return nil, pos
+	}
+	cols := make([]string, 0, len(vs.Columns))
+	for i, c := range vs.Columns {
+		if def, err := parse(c); err == nil && def.name == model1.ClusterColName && pos < 0 {
+			pos = i
+			continue
+		}
+		cols = append(cols, c)
+	}
+	if pos < 0 {
+		return vs, pos
+	}
+	cp := *vs
+	cp.Columns = cols
+
+	return &cp, pos
 }

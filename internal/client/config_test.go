@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,7 +204,77 @@ func TestConfigGetContext(t *testing.T) {
 	}
 }
 
-func TestConfigSwitchContext(t *testing.T) {
+func TestConfigForContext(t *testing.T) {
+	cluster, ns, timeout := "duh", "fred-ns", "42s"
+	user, group, token := "bob", []string{"g1", "g2"}, "tok"
+	insecure := true
+	flags := genericclioptions.ConfigFlags{
+		KubeConfig:       &kubeConfig,
+		Context:          &cluster,
+		Namespace:        &ns,
+		Timeout:          &timeout,
+		Impersonate:      &user,
+		ImpersonateGroup: &group,
+		BearerToken:      &token,
+		Insecure:         &insecure,
+	}
+	proxyURL, err := url.Parse("http://proxy:3128")
+	require.NoError(t, err)
+	proxy := func(*http.Request) (*url.URL, error) { return proxyURL, nil }
+
+	cfg := client.NewConfig(&flags)
+	cfg.SetProxy(proxy)
+
+	next, err := cfg.ForContext("blee")
+	require.NoError(t, err)
+
+	assert.NotSame(t, cfg, next)
+	assert.NotSame(t, cfg.Flags(), next.Flags())
+
+	ctx, err := next.CurrentContextName()
+	require.NoError(t, err)
+	assert.Equal(t, "blee", ctx)
+	cl, err := next.CurrentClusterName()
+	require.NoError(t, err)
+	assert.Equal(t, "blee", cl)
+
+	// Receiver is untouched.
+	ctx, err = cfg.CurrentContextName()
+	require.NoError(t, err)
+	assert.Equal(t, "duh", ctx)
+	assert.Equal(t, "duh", *cfg.Flags().Context)
+
+	// Settings are carried over.
+	assert.Equal(t, 42*time.Second, next.CallTimeout())
+	assert.Equal(t, kubeConfig, *next.Flags().KubeConfig)
+	assert.Equal(t, ns, *next.Flags().Namespace)
+	u, err := next.ImpersonateUser()
+	require.NoError(t, err)
+	assert.Equal(t, "bob", u)
+	g, err := next.ImpersonateGroups()
+	require.NoError(t, err)
+	assert.Equal(t, "g1,g2", g)
+	assert.Equal(t, "tok", *next.Flags().BearerToken)
+	assert.True(t, *next.Flags().Insecure)
+	rc, err := next.RESTConfig()
+	require.NoError(t, err)
+	require.NotNil(t, rc.Proxy)
+	pu, err := rc.Proxy(nil)
+	require.NoError(t, err)
+	assert.Equal(t, proxyURL, pu)
+
+	// Mutating the new config does not leak back.
+	*next.Flags().Impersonate = "alice"
+	*next.Flags().ImpersonateGroup = []string{"x"}
+	assert.Equal(t, "bob", user)
+	assert.Equal(t, []string{"g1", "g2"}, group)
+	next.SetProxy(nil)
+	rc, err = cfg.RESTConfig()
+	require.NoError(t, err)
+	assert.NotNil(t, rc.Proxy)
+}
+
+func TestConfigForContextUnknown(t *testing.T) {
 	cluster := "duh"
 	flags := genericclioptions.ConfigFlags{
 		KubeConfig: &kubeConfig,
@@ -209,11 +282,48 @@ func TestConfigSwitchContext(t *testing.T) {
 	}
 
 	cfg := client.NewConfig(&flags)
-	err := cfg.SwitchContext("blee")
-	require.NoError(t, err)
+	next, err := cfg.ForContext("nope")
+	require.Error(t, err)
+	assert.Nil(t, next)
 	ctx, err := cfg.CurrentContextName()
 	require.NoError(t, err)
-	assert.Equal(t, "blee", ctx)
+	assert.Equal(t, "duh", ctx)
+}
+
+func TestConfigConcurrentAccess(t *testing.T) {
+	cluster, timeout := "duh", "10s"
+	flags := genericclioptions.ConfigFlags{
+		KubeConfig: &kubeConfig,
+		Context:    &cluster,
+		Timeout:    &timeout,
+	}
+	cfg := client.NewConfig(&flags)
+
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				switch i % 4 {
+				case 0:
+					cfg.SetProxy(func(*http.Request) (*url.URL, error) { return nil, nil })
+				case 1:
+					_, err := cfg.RESTConfig()
+					assert.NoError(t, err)
+				case 2:
+					_, err := cfg.ForContext("blee")
+					assert.NoError(t, err)
+				default:
+					_, err := cfg.CurrentContextName()
+					assert.NoError(t, err)
+					_ = cfg.CallTimeout()
+					_ = cfg.Flags()
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestConfigAccess(t *testing.T) {

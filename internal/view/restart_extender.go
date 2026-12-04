@@ -50,7 +50,7 @@ func (r *RestartExtender) restartCmd(*tcell.EventKey) *tcell.EventKey {
 
 	r.Stop()
 	defer r.Start()
-	msg := fmt.Sprintf("Restart %s %s?", singularize(r.GVR().R()), paths[0])
+	msg := fmt.Sprintf("Restart %s %s?", singularize(r.GVR().R()), r.App().displayPath(paths[0]))
 	if len(paths) > 1 {
 		msg = fmt.Sprintf("Restart %d %s?", len(paths), r.GVR().R())
 	}
@@ -61,15 +61,20 @@ func (r *RestartExtender) restartCmd(*tcell.EventKey) *tcell.EventKey {
 		Message:      msg,
 		FieldManager: "kubectl-rollout",
 		Ack: func(opts *metav1.PatchOptions) bool {
-			ctx, cancel := context.WithTimeout(context.Background(), r.App().Conn().Config().CallTimeout())
-			defer cancel()
-			for _, path := range paths {
-				if err := r.restartRollout(ctx, path, opts); err != nil {
-					r.App().Flash().Err(err)
-				} else {
-					r.App().Flash().Infof("Restart in progress for `%s...", path)
+			_, errs := r.App().perRow("restart", paths, func(ref rowRef, path string) error {
+				ctx, cancel := context.WithTimeout(context.Background(), ref.Conn.Config().CallTimeout())
+				defer cancel()
+				if err := r.restartRollout(ctx, &ref, opts); err != nil {
+					return err
 				}
+				r.App().Flash().Infof("Restart in progress for `%s...", r.App().displayPath(path))
+
+				return nil
+			})
+			if len(errs) > 0 {
+				r.App().Flash().Err(errors.New(joinErrs(errs)))
 			}
+
 			return true
 		},
 		Cancel: func() {},
@@ -79,8 +84,8 @@ func (r *RestartExtender) restartCmd(*tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
-func (r *RestartExtender) restartRollout(ctx context.Context, path string, opts *metav1.PatchOptions) error {
-	res, err := dao.AccessorFor(r.App().factory, r.GVR())
+func (r *RestartExtender) restartRollout(ctx context.Context, ref *rowRef, opts *metav1.PatchOptions) error {
+	res, err := dao.AccessorFor(ref.Factory, r.GVR())
 	if err != nil {
 		return err
 	}
@@ -89,7 +94,7 @@ func (r *RestartExtender) restartRollout(ctx context.Context, path string, opts 
 		return errors.New("resource is not restartable")
 	}
 
-	return s.Restart(ctx, path, opts)
+	return s.Restart(ctx, ref.Path, opts)
 }
 
 // Helpers...

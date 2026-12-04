@@ -4,6 +4,8 @@
 package client
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/user"
@@ -59,8 +61,76 @@ func IsClusterScoped(ns string) bool {
 	return ns == ClusterScope
 }
 
-// Namespaced converts a resource path to namespace and resource name.
+// ClusterSep separates a cluster name from a resource path in a cluster
+// qualified path. The ASCII unit separator can't be part of a kube name and is
+// unlikely to be typed into a context name.
+const ClusterSep = "\x1f"
+
+// ClusterFQN qualifies a resource path with the cluster it lives in. A blank
+// cluster leaves the path unchanged.
+func ClusterFQN(cluster, p string) string {
+	if cluster == "" {
+		return p
+	}
+
+	return cluster + ClusterSep + p
+}
+
+// SplitClusterFQN splits a cluster qualified path. A path that is not
+// qualified yields a blank cluster.
+func SplitClusterFQN(p string) (cluster, rest string) {
+	if i := strings.Index(p, ClusterSep); i >= 0 {
+		return p[:i], p[i+len(ClusterSep):]
+	}
+
+	return "", p
+}
+
+// qualifiedRX matches the cluster qualified path in a text: the cluster, and
+// the path that follows the separator.
+var qualifiedRX = regexp.MustCompile("([^\\s\"'`(\\[,;]+)" + ClusterSep + "([^\\s\"'`)\\],;]+)")
+
+// ScrubClusterSep makes a text that holds cluster qualified paths fit for
+// humans: ns/name@cluster stands for the raw path. It is a safety net for the
+// text sinks of the UI, where the separator must never reach the screen. Any
+// separator it can't make sense of is replaced by an at sign.
+func ScrubClusterSep(s string) string {
+	if !strings.Contains(s, ClusterSep) {
+		return s
+	}
+	s = qualifiedRX.ReplaceAllString(s, "$2@$1")
+
+	return strings.ReplaceAll(s, ClusterSep, "@")
+}
+
+// ErrWrongCluster is returned when a path names another cluster than the one a
+// connection or factory is bound to.
+var ErrWrongCluster = errors.New("path belongs to another cluster")
+
+// LocalPath checks a possibly cluster qualified path against the cluster the
+// connection is bound to, and returns the unqualified path. An unqualified path,
+// or one qualified for the connection's own cluster, is accepted. Anything else,
+// including a qualified path with no connection to compare it to, is refused.
+func LocalPath(conn Connection, p string) (string, error) {
+	i := strings.Index(p, ClusterSep)
+	if i < 0 {
+		return p, nil
+	}
+	cluster, rest := p[:i], p[i+len(ClusterSep):]
+	if conn == nil {
+		return rest, fmt.Errorf("%w: %q is qualified for cluster %q but nothing is bound to a cluster", ErrWrongCluster, rest, cluster)
+	}
+	if bound := conn.ActiveContext(); bound != cluster {
+		return rest, fmt.Errorf("%w: %q is qualified for cluster %q but this is cluster %q", ErrWrongCluster, rest, cluster, bound)
+	}
+
+	return rest, nil
+}
+
+// Namespaced converts a resource path to namespace and resource name. A cluster
+// qualifier, if any, is ignored.
 func Namespaced(p string) (ns, name string) {
+	_, p = SplitClusterFQN(p)
 	ns, name = path.Split(p)
 
 	return strings.Trim(ns, "/"), name

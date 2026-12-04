@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal"
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/slogs"
 	"k8s.io/apimachinery/pkg/labels"
@@ -25,6 +26,18 @@ const (
 
 	// NSTitleFmt represents a namespaced view title.
 	NSTitleFmt = " [fg:bg:b]%s([hilite:bg:b]%s[fg:bg:-])[fg:bg:-][[count:bg:b]%s[fg:bg:-]][fg:bg:-] "
+
+	// TallyFmt represents the clusters tally of a view merged across a fleet.
+	TallyFmt = "[%s:bg:b]⎈%d/%d[fg:bg:-] "
+
+	// TallyNAFmt represents the clusters of a fleet that do not have the resource.
+	TallyNAFmt = "[fg:bg:-]+%dn/a[fg:bg:-] "
+
+	// TallyWarnFmt represents the tally of a fleet where some cluster is not healthy.
+	TallyWarnFmt = "[%s::b]⎈%d/%d[-::-] "
+
+	// ClusterTagFmt represents the cluster a view that is not merged is about.
+	ClusterTagFmt = "[hilite:bg:b]@%s[fg:bg:-] "
 
 	// TitleFmt represents a standard view title.
 	TitleFmt = " [fg:bg:b]%s[fg:bg:-][[count:bg:b]%s[fg:bg:-]][fg:bg:-] "
@@ -70,6 +83,8 @@ func ExtractLabelSelector(s string) (labels.Selector, error) {
 
 // SkinTitle decorates a title.
 func SkinTitle(fmat string, style *config.Frame) string {
+	// A cluster qualified path is for the app, not for the screen.
+	fmat = client.ScrubClusterSep(fmat)
 	bgColor := style.Title.BgColor
 	if bgColor == config.DefaultColor {
 		bgColor = config.TransparentColor
@@ -82,6 +97,11 @@ func SkinTitle(fmat string, style *config.Frame) string {
 	fmat = strings.ReplaceAll(fmat, ":bg:", ":"+bgColor.String()+":")
 
 	return fmat
+}
+
+// ClusterTag renders the cluster a view is about, for its title.
+func ClusterTag(label string, style *config.Frame) string {
+	return SkinTitle(fmt.Sprintf(ClusterTagFmt, label), style)
 }
 
 func columnIndicator(sort, selected, asc bool, style *config.Table, name string) string {

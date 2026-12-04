@@ -196,6 +196,11 @@ linters:
           - lll
           - goconst
 
+      # model1.Row grew past the threshold by carrying its cluster. Rows are values by design.
+      - path: internal/model1/
+        linters: [gocritic]
+        text: "hugeParam: \\w+ is heavy \\(80 bytes\\)"
+
       # Based on existing code, the modifications should be limited to make maintenance easier.
       - path: pkg/golinters/unused/unused.go
         linters: [gocritic]

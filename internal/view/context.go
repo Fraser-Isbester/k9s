@@ -4,12 +4,16 @@
 package view
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
+	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/ui/dialog"
@@ -34,13 +38,20 @@ func NewContext(gvr *client.GVR) ResourceViewer {
 		ResourceViewer: NewBrowser(gvr),
 	}
 	c.GetTable().SetEnterFn(c.useCtx)
+	c.SetContextFn(c.fleetContext)
 	c.AddBindKeysFn(c.bindKeys)
 
 	return &c
 }
 
+// fleetContext tells the model how contexts relate to the fleet.
+func (c *Context) fleetContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, internal.KeyFleetInfo, render.FleetLookup(c.App().fleetRole))
+}
+
 func (c *Context) bindKeys(aa *ui.KeyActions) {
-	aa.Delete(ui.KeyShiftA, tcell.KeyCtrlSpace, ui.KeySpace)
+	aa.Delete(ui.KeyShiftA)
+	aa.Add(ui.KeyU, ui.NewKeyAction("Use as Fleet", c.useFleetCmd, true))
 	if !c.App().Config.IsReadOnly() {
 		c.bindDangerousKeys(aa)
 	}
@@ -56,6 +67,10 @@ func (c *Context) renameCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if contextName == "" {
 		return evt
 	}
+	if err := c.App().checkNotMember(contextName, "rename"); err != nil {
+		c.App().Flash().Err(err)
+		return nil
+	}
 
 	c.showRenameModal(contextName, c.renameDialogCallback)
 
@@ -66,6 +81,10 @@ func (c *Context) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	contextName := c.GetTable().GetSelectedItem()
 	if contextName == "" {
 		return evt
+	}
+	if err := c.App().checkNotMember(contextName, "delete"); err != nil {
+		c.App().Flash().Err(err)
+		return nil
 	}
 
 	d := c.App().Styles.Dialog()
@@ -82,6 +101,9 @@ func (c *Context) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 func (c *Context) renameDialogCallback(form *tview.Form, contextName string) error {
 	app := c.App()
+	if err := app.checkNotMember(contextName, "rename"); err != nil {
+		return err
+	}
 	input := form.GetFormItemByLabel(inputField).(*tview.InputField)
 	if err := app.factory.Client().Config().RenameContext(contextName, input.GetText()); err != nil {
 		c.App().Flash().Err(err)
@@ -129,6 +151,27 @@ func (c *Context) showRenameModal(name string, ok func(form *tview.Form, context
 	}
 }
 
+// useFleetCmd makes the marked contexts the fleet.
+func (c *Context) useFleetCmd(*tcell.EventKey) *tcell.EventKey {
+	app := c.App()
+	marked := c.GetTable().MarkedItems()
+	if len(marked) == 0 {
+		app.Flash().Warn("Mark the contexts to use as a fleet first")
+		return nil
+	}
+	sel := app.fleetFromMarks(marked, c.GetTable().GetSelectedItem())
+	if err := useFleet(app, sel); err != nil {
+		app.Flash().Err(err)
+		return nil
+	}
+	app.clearHistory()
+	c.GetTable().ClearMarks()
+	c.Refresh()
+	c.GetTable().Select(1, 0)
+
+	return nil
+}
+
 func (c *Context) useCtx(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
 	slog.Debug("Using context",
 		slogs.GVR, gvr,
@@ -143,17 +186,31 @@ func (c *Context) useCtx(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
 	c.GetTable().Select(1, 0)
 }
 
-func useContext(app *App, name string) error {
-	if app.Content.Top() != nil {
-		app.Content.Top().Stop()
-	}
-	res, err := dao.AccessorFor(app.factory, client.CtGVR)
+// useContext switches to the context, or sets the fleet, the argument names.
+func useContext(app *App, arg string) error {
+	sel, err := app.selectionFor(arg)
 	if err != nil {
 		return err
 	}
-	switcher, ok := res.(dao.Switchable)
-	if !ok {
-		return errors.New("expecting a switchable resource")
+
+	return useFleet(app, sel)
+}
+
+// useFleet makes the selection the fleet. A single context is a plain, forced
+// context switch.
+func useFleet(app *App, sel config.FleetSelection) (err error) {
+	if e := checkSwitchable(app, sel.Primary); e != nil {
+		return e
+	}
+	force := !sel.IsFleet()
+	if top := app.Content.Top(); top != nil && (force || sel.Primary != app.Config.ActiveContextName()) {
+		top.Stop()
+		// A failed switch leaves the current views untouched.
+		defer func() {
+			if err != nil {
+				top.Start()
+			}
+		}()
 	}
 
 	app.Config.K9s.ToggleContextSwitch(true)
@@ -164,10 +221,25 @@ func useContext(app *App, name string) error {
 		slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
 	}
 
-	if err := switcher.Switch(name); err != nil {
+	if err := app.applyFleet(sel, cmd.NewInterpreter(""), force); err != nil {
 		slog.Error("Context switch failed during use command", slogs.Error, err)
 		return err
 	}
 
-	return app.switchContext(cmd.NewInterpreter("ctx "+name), true)
+	return nil
+}
+
+// checkSwitchable verifies a context can be switched to. The actual switch is
+// orchestrated by App.switchContext.
+func checkSwitchable(app *App, name string) error {
+	res, err := dao.AccessorFor(app.factory, client.CtGVR)
+	if err != nil {
+		return err
+	}
+	switcher, ok := res.(dao.Switchable)
+	if !ok {
+		return errors.New("expecting a switchable resource")
+	}
+
+	return switcher.CanSwitch(name)
 }

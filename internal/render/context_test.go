@@ -16,7 +16,20 @@ import (
 func TestContextHeader(t *testing.T) {
 	var c render.Context
 
-	assert.Len(t, c.Header(""), 4)
+	assert.Len(t, c.Header(""), 6)
+}
+
+// The fleet columns are for the default view, not only for the wide one.
+func TestContextHeaderFleetColumnsAreNotWide(t *testing.T) {
+	var c render.Context
+
+	for _, name := range []string{"FLEET", "HEALTH"} {
+		idx, ok := c.Header("").IndexOf(name, false)
+		require.True(t, ok, name)
+		col := c.Header("")[idx]
+		assert.False(t, col.Wide, name)
+		assert.False(t, col.Hide, name)
+	}
 }
 
 func TestContextRender(t *testing.T) {
@@ -37,7 +50,20 @@ func TestContextRender(t *testing.T) {
 			},
 			e: model1.Row{
 				ID:     "c1",
-				Fields: model1.Fields{"c1", "c1", "u1", "ns1"},
+				Fields: model1.Fields{"c1", "c1", "u1", "ns1", "", ""},
+			},
+		},
+		"fleet_member": {
+			ctx: &render.NamedContext{
+				Name:    "c1",
+				Context: &api.Context{Cluster: "c1", AuthInfo: "u1", Namespace: "ns1"},
+				Config:  &config{},
+				Fleet:   "member",
+				Health:  "degraded",
+			},
+			e: model1.Row{
+				ID:     "c1",
+				Fields: model1.Fields{"c1", "c1", "u1", "ns1", "member", "degraded"},
 			},
 		},
 	}

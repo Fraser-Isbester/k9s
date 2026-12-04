@@ -76,7 +76,8 @@ func (p *Pod) portForwardIndicator(data *model1.TableData) {
 	}
 
 	data.RowsRange(func(_ int, re model1.RowEvent) bool {
-		if ff.IsPodForwarded(re.Row.ID) {
+		// Port-forwards are those of the primary cluster.
+		if p.App().isPrimaryPath(re.Row.ID) && ff.IsPodForwarded(plainOf(re.Row.ID)) {
 			re.Row.Fields[idx] = pfIndicator
 		}
 		return true
@@ -133,18 +134,17 @@ func (p *Pod) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (p *Pod) logOptions(prev bool) (*dao.LogOptions, error) {
-	path := p.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil, errors.New("you must provide a selection")
+func (p *Pod) logOptions(path string, prev bool) (*dao.LogOptions, error) {
+	ref, err := p.App().ref(path)
+	if err != nil {
+		return nil, err
 	}
-
-	pod, err := fetchPod(p.App().factory, path)
+	pod, err := fetchPod(ref.Factory, ref.Path)
 	if err != nil {
 		return nil, err
 	}
 
-	return podLogOptions(p.App(), path, prev, &pod.ObjectMeta, &pod.Spec), nil
+	return podLogOptions(p.App(), ref.Path, prev, &pod.ObjectMeta, &pod.Spec), nil
 }
 
 func (p *Pod) showContainers(app *App, _ ui.Tabular, _ *client.GVR, _ string) {
@@ -156,7 +156,12 @@ func (p *Pod) showContainers(app *App, _ ui.Tabular, _ *client.GVR, _ string) {
 }
 
 func (p *Pod) coContext(ctx context.Context) context.Context {
-	return context.WithValue(ctx, internal.KeyPath, p.GetTable().GetSelectedItem())
+	// The containers belong to the pod's cluster: they carry the plain path.
+	cluster, path := clusterOf(p.GetTable().GetSelectedItem())
+
+	return pinned(cluster, func(ctx context.Context) context.Context {
+		return context.WithValue(ctx, internal.KeyPath, path)
+	})(ctx)
 }
 
 // Handlers...
@@ -166,23 +171,37 @@ func (p *Pod) showNode(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	pod, err := fetchPod(p.App().factory, path)
+	no, err := nodeViewOf(p.App(), path)
 	if err != nil {
 		p.App().Flash().Err(err)
 		return nil
 	}
-	nodeName := render.PodNodeName(&pod.Spec)
-	if nodeName == "" {
-		p.App().Flash().Err(errors.New("no node assigned"))
-		return nil
-	}
-	no := NewNode(client.NodeGVR)
-	no.SetInstance(nodeName)
 	if err := p.App().inject(no, false); err != nil {
 		p.App().Flash().Err(err)
 	}
 
 	return nil
+}
+
+// nodeViewOf returns a view of the node a pod runs on, pinned to the pod's cluster.
+func nodeViewOf(a *App, podPath string) (ResourceViewer, error) {
+	f, plain, err := a.factoryFor(podPath)
+	if err != nil {
+		return nil, err
+	}
+	pod, err := fetchPod(f, plain)
+	if err != nil {
+		return nil, err
+	}
+	nodeName := render.PodNodeName(&pod.Spec)
+	if nodeName == "" {
+		return nil, errors.New("no node assigned")
+	}
+	no := NewNode(client.NodeGVR)
+	cluster, _ := clusterOf(podPath)
+	no.SetInstance(client.ClusterFQN(cluster, nodeName))
+
+	return no, nil
 }
 
 func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -191,29 +210,33 @@ func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	res, err := dao.AccessorFor(p.App().factory, p.GVR())
-	if err != nil {
-		p.App().Flash().Err(err)
-		return nil
-	}
-	nuker, ok := res.(dao.Nuker)
-	if !ok {
-		p.App().Flash().Err(fmt.Errorf("expecting a nuker for %q", p.GVR()))
-		return nil
-	}
 	if len(selections) > 1 {
 		p.App().Flash().Infof("Delete %d marked %s", len(selections), p.GVR())
 	} else {
-		p.App().Flash().Infof("Delete resource %s %s", p.GVR(), selections[0])
+		p.App().Flash().Infof("Delete resource %s %s", p.GVR(), p.App().displayPath(selections[0]))
 	}
 	p.GetTable().ShowDeleted()
-	for _, path := range selections {
-		if err := nuker.Delete(context.Background(), path, nil, dao.NowGrace); err != nil {
-			p.App().Flash().Errf("Delete failed with %s", err)
-		} else {
-			p.App().factory.DeleteForwarder(path)
+	done, errs := p.App().perRow("kill", selections, func(r rowRef, _ string) error {
+		res, err := dao.AccessorFor(r.Factory, p.GVR())
+		if err != nil {
+			return err
 		}
+		nuker, ok := res.(dao.Nuker)
+		if !ok {
+			return fmt.Errorf("expecting a nuker for %q", p.GVR())
+		}
+		if err := nuker.Delete(context.Background(), r.Path, nil, dao.NowGrace); err != nil {
+			return err
+		}
+		r.Factory.DeleteForwarder(r.Path)
+
+		return nil
+	})
+	for _, path := range done {
 		p.GetTable().DeleteMark(path)
+	}
+	if len(errs) > 0 {
+		p.App().Flash().Errf("Delete failed with %s", joinErrs(errs))
 	}
 	p.Refresh()
 
@@ -226,8 +249,13 @@ func (p *Pod) shellCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	if !podIsRunning(p.App().factory, path) {
-		p.App().Flash().Errf("%s is not in a running state", path)
+	f, plain, err := p.App().factoryFor(path)
+	if err != nil {
+		p.App().Flash().Err(err)
+		return nil
+	}
+	if !podIsRunning(f, plain) {
+		p.App().Flash().Errf("%s is not in a running state", p.App().displayPath(path))
 		return nil
 	}
 
@@ -244,8 +272,13 @@ func (p *Pod) attachCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	if !podIsRunning(p.App().factory, path) {
-		p.App().Flash().Errf("%s is not in a happy state", path)
+	f, plain, err := p.App().factoryFor(path)
+	if err != nil {
+		p.App().Flash().Err(err)
+		return nil
+	}
+	if !podIsRunning(f, plain) {
+		p.App().Flash().Errf("%s is not in a happy state", p.App().displayPath(path))
 		return nil
 	}
 
@@ -257,6 +290,11 @@ func (p *Pod) attachCmd(evt *tcell.EventKey) *tcell.EventKey {
 }
 
 func (p *Pod) sanitizeCmd(*tcell.EventKey) *tcell.EventKey {
+	if p.App().isFleet() {
+		// It sweeps a whole namespace, not the cluster of a row.
+		p.App().Flash().Err(errors.New(notSupportedMsg("sanitize")))
+		return nil
+	}
 	res, err := dao.AccessorFor(p.App().factory, p.GVR())
 	if err != nil {
 		p.App().Flash().Err(err)
@@ -290,14 +328,19 @@ func (p *Pod) transferCmd(*tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	ns, n := client.Namespaced(path)
+	ref, err := p.App().mutate("transfer", path)
+	if err != nil {
+		p.App().Flash().Err(err)
+		return nil
+	}
+	ns, n := client.Namespaced(ref.Path)
 	ack := func(args dialog.TransferArgs) bool {
 		local := args.To
 		if !args.Download {
 			local = args.From
 		}
-		if _, err := os.Stat(local); !args.Download && errors.Is(err, fs.ErrNotExist) {
-			p.App().Flash().Err(err)
+		if _, serr := os.Stat(local); !args.Download && errors.Is(serr, fs.ErrNotExist) {
+			p.App().Flash().Err(serr)
 			return false
 		}
 
@@ -317,22 +360,23 @@ func (p *Pod) transferCmd(*tcell.EventKey) *tcell.EventKey {
 		cliOpts := shellOpts{
 			background: true,
 			args:       opts,
+			context:    ref.Context,
 		}
 		op := trUpload
 		if args.Download {
 			op = trDownload
 		}
 
-		fqn := path + ":" + args.CO
-		if err := runK(p.App(), &cliOpts); err != nil {
-			p.App().cowCmd(err.Error())
+		fqn := p.App().displayPath(path) + ":" + args.CO
+		if rerr := runK(p.App(), &cliOpts); rerr != nil {
+			p.App().cowCmd(rerr.Error())
 		} else {
 			p.App().Flash().Infof("%s successful on %s!", op, fqn)
 		}
 		return true
 	}
 
-	pod, err := fetchPod(p.App().factory, path)
+	pod, err := fetchPod(ref.Factory, ref.Path)
 	if err != nil {
 		p.App().Flash().Err(err)
 		return nil
@@ -362,7 +406,11 @@ func containerShellIn(a *App, comp model.Component, path, co string) error {
 		return nil
 	}
 
-	pod, err := fetchPod(a.factory, path)
+	f, plain, err := a.factoryFor(path)
+	if err != nil {
+		return err
+	}
+	pod, err := fetchPod(f, plain)
 	if err != nil {
 		return err
 	}
@@ -401,20 +449,32 @@ func resumeShellIn(a *App, c model.Component, path, co string) {
 	err = shellIn(a, path, co)
 }
 
+// shellOptsFor returns what it takes to open a shell in the container of a pod
+// of any cluster.
+func shellOptsFor(ref *rowRef, co, platform string) *shellOpts {
+	args := computeShellArgs(ref.Path, co, ref.Conn.Config().Flags(), platform)
+	c := color.New(color.BgGreen).Add(color.FgBlack).Add(color.Bold)
+
+	return &shellOpts{
+		clear:   true,
+		banner:  c.Sprintf(bannerFmt, ref.Path, co),
+		args:    args,
+		context: ref.Context,
+	}
+}
+
 func shellIn(a *App, fqn, co string) error {
-	platform, err := getPodOS(a.factory, fqn)
+	ref, err := a.mutate("shell", fqn)
+	if err != nil {
+		return err
+	}
+	platform, err := getPodOS(ref.Factory, ref.Path)
 	if err != nil {
 		slog.Warn("OS detection failed (assuming linux)", slogs.Error, err)
 		platform = "linux"
 	}
 
-	args := computeShellArgs(fqn, co, a.Conn().Config().Flags(), platform)
-	c := color.New(color.BgGreen).Add(color.FgBlack).Add(color.Bold)
-	return runK(a, &shellOpts{
-		clear:  true,
-		banner: c.Sprintf(bannerFmt, fqn, co),
-		args:   args},
-	)
+	return runK(a, shellOptsFor(&ref, co, platform))
 }
 
 func containerAttachIn(a *App, comp model.Component, path, co string) error {
@@ -423,7 +483,11 @@ func containerAttachIn(a *App, comp model.Component, path, co string) error {
 		return nil
 	}
 
-	pod, err := fetchPod(a.factory, path)
+	f, plain, err := a.factoryFor(path)
+	if err != nil {
+		return err
+	}
+	pod, err := fetchPod(f, plain)
 	if err != nil {
 		return err
 	}
@@ -451,10 +515,27 @@ func resumeAttachIn(a *App, c model.Component, path, co string) {
 	attachIn(a, path, co)
 }
 
-func attachIn(a *App, path, co string) {
-	args := buildShellArgs("attach", path, co, a.Conn().Config().Flags())
+// attachOptsFor returns what it takes to attach to a container of a pod of any
+// cluster.
+func attachOptsFor(ref *rowRef, co string) *shellOpts {
+	args := buildShellArgs("attach", ref.Path, co, ref.Conn.Config().Flags())
 	c := color.New(color.BgGreen).Add(color.FgBlack).Add(color.Bold)
-	if err := runK(a, &shellOpts{clear: true, banner: c.Sprintf(bannerFmt, path, co), args: args}); err != nil {
+
+	return &shellOpts{
+		clear:   true,
+		banner:  c.Sprintf(bannerFmt, ref.Path, co),
+		args:    args,
+		context: ref.Context,
+	}
+}
+
+func attachIn(a *App, path, co string) {
+	ref, err := a.mutate("attach", path)
+	if err != nil {
+		a.Flash().Err(err)
+		return
+	}
+	if err := runK(a, attachOptsFor(&ref, co)); err != nil {
 		a.Flash().Errf("Attach exec failed: %s", err)
 	}
 }

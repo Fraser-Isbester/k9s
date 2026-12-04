@@ -15,7 +15,9 @@ import (
 	"github.com/derailed/tcell/v2"
 )
 
-// ValueExtender adds values actions to a given viewer.
+// ValueExtender adds values actions to a given viewer. It extends the helm
+// views, which list the releases of the primary cluster only: their models do
+// not carry the fleet, and their rows are not cluster qualified.
 type ValueExtender struct {
 	ResourceViewer
 }

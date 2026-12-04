@@ -32,6 +32,10 @@ func TestSanitizeFileName(t *testing.T) {
 			file: "bumble::bee:tuna",
 			e:    "bumble-bee-tuna",
 		},
+		"separator": {
+			file: "west\x1fdefault/web\n",
+			e:    "west-default-web-",
+		},
 		"eks": {
 			file: "arn:aws:eks:us-east-1:123456789:cluster/us-east-1-app-dev-common-eks",
 			e:    "arn-aws-eks-us-east-1-123456789-cluster-us-east-1-app-dev-common-eks",

@@ -109,6 +109,7 @@ func (t *TableData) Sort(sc SortColumn) {
 	if idx < 0 {
 		return
 	}
+	_, t.rowEvents.clusterCol = t.HeadCol(ClusterColName, true)
 	t.rowEvents.Sort(
 		t.GetNamespace(),
 		idx,
@@ -317,6 +318,13 @@ func (t *TableData) Labelize(labels []string) *TableData {
 	cols := []int{0, 1}
 	if client.IsNamespaced(t.namespace) {
 		cols = cols[1:]
+	}
+	if t.header.IsClusterHeader() {
+		// The leading cluster column shifts the others, and is always kept.
+		for i := range cols {
+			cols[i]++
+		}
+		cols = append([]int{0}, cols...)
 	}
 	data := TableData{
 		namespace: t.namespace,

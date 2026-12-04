@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/derailed/k9s/internal/client"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -26,6 +27,7 @@ func toGVR(gvr string) schema.GroupVersionResource {
 }
 
 func namespaced(n string) (ns, res string) {
+	_, n = client.SplitClusterFQN(n)
 	ns, res = path.Split(n)
 
 	return strings.Trim(ns, "/"), res

@@ -58,6 +58,18 @@ type Table struct {
 	readOnly       bool
 	noIcon         bool
 	fullGVR        bool
+	tally          fleetTally
+	clusterTagFn   func() string
+	countFn        func(rows int64) string
+	aliases        map[string]string
+	colors         map[string]tcell.Color
+}
+
+// fleetTally counts the clusters of a fleet that contribute to the table: ok
+// of the total that have the resource are healthy. The clusters that do not
+// have the resource are counted apart, they are not unhealthy.
+type fleetTally struct {
+	ok, total, na int
 }
 
 // NewTable returns a new table view.
@@ -82,6 +94,118 @@ func (t *Table) SetFullGVR(b bool) {
 	defer t.mx.Unlock()
 
 	t.fullGVR = b
+}
+
+// SetFleetTally records how many of the clusters merged in the table that have
+// the resource are healthy, and how many clusters do not have it. A blank
+// total and none missing clears the tally.
+func (t *Table) SetFleetTally(ok, total, na int) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.tally = fleetTally{ok: ok, total: total, na: na}
+}
+
+// SetClusterTag sets a function that names the cluster the table is about, to
+// show in its title. A blank name shows nothing.
+func (t *Table) SetClusterTag(f func() string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.clusterTagFn = f
+}
+
+func (t *Table) clusterTag(styles *config.Frame) string {
+	t.mx.RLock()
+	f := t.clusterTagFn
+	t.mx.RUnlock()
+	if f == nil {
+		return ""
+	}
+	if label := f(); label != "" {
+		return ClusterTag(label, styles)
+	}
+
+	return ""
+}
+
+// FleetNA returns how many clusters do not have the resource of the table.
+func (t *Table) FleetNA() int {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.tally.na
+}
+
+// FleetTally returns how many clusters are healthy out of how many are merged
+// in the table. The total is blank if the table is not merged.
+func (t *Table) FleetTally() (ok, total int) {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.tally.ok, t.tally.total
+}
+
+// SetClusterAliases sets the names the cluster column of a merged table shows
+// in place of cluster names.
+func (t *Table) SetClusterAliases(aa map[string]string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.aliases = aa
+}
+
+// SetClusterColors sets the colors the cluster cell of a merged table is shown
+// in, by cluster. A color that can't be made sense of is left out.
+func (t *Table) SetClusterColors(cc map[string]string) {
+	colors := make(map[string]tcell.Color, len(cc))
+	for k, v := range cc {
+		if c := config.NewColor(v).Color(); c != tcell.ColorDefault {
+			colors[k] = c
+		}
+	}
+
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.colors = colors
+}
+
+// clusterColor returns the color of a cluster, if it has one.
+func (t *Table) clusterColor(cluster string) (tcell.Color, bool) {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	c, ok := t.colors[cluster]
+
+	return c, ok
+}
+
+func (t *Table) clusterAliases() map[string]string {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.aliases
+}
+
+// applyClusterAliases swaps cluster names for their alias in the cluster column.
+func (t *Table) applyClusterAliases(data *model1.TableData) {
+	aa := t.clusterAliases()
+	if len(aa) == 0 {
+		return
+	}
+	idx, ok := data.IndexOfHeader(model1.ClusterColName)
+	if !ok {
+		return
+	}
+	data.RowsRange(func(i int, re model1.RowEvent) bool {
+		if alias, ok := aa[re.Row.Cluster]; ok && idx < len(re.Row.Fields) {
+			re.Row.Fields[idx] = alias
+			data.SetRow(i, &re)
+		}
+
+		return true
+	})
 }
 
 // SetNoIcon toggles no icon mode.
@@ -423,6 +547,7 @@ func (t *Table) SetSortCol(name string, asc bool) {
 
 // Update table content.
 func (t *Table) Update(data *model1.TableData, hasMetrics bool) *model1.TableData {
+	t.applyClusterAliases(data)
 	if t.decorateFn != nil {
 		t.decorateFn(data)
 	}
@@ -470,6 +595,11 @@ func (t *Table) shouldExcludeColumn(h model1.HeaderColumn) bool {
 }
 
 func (t *Table) UpdateUI(cdata, data *model1.TableData) {
+	// Marks are for rows of the data: the rows a filter hides still are.
+	t.PruneMarks(func(id string) bool {
+		_, ok := data.FindRow(id)
+		return ok
+	})
 	t.Clear()
 	t.refreshHeaders(cdata)
 	cdata.Sort(t.getSortCol())
@@ -536,6 +666,10 @@ func (t *Table) buildRow(r int, re, ore *model1.RowEvent, h model1.Header, pads 
 		cell.SetAlign(h[c].Align)
 		fgColor := color(ns, h, re)
 		cell.SetTextColor(fgColor)
+		if cc, ok := t.clusterColor(re.Row.Cluster); ok && h[c].Name == model1.ClusterColName {
+			// The cluster is told by its color. Rows keep the color of their status elsewhere.
+			cell.SetTextColor(cc)
+		}
 		if marked {
 			cell.SetTextColor(t.styles.Table().MarkColor.Color())
 		}
@@ -707,10 +841,13 @@ func (t *Table) styleTitle() string {
 		styles = t.styles.Frame()
 	)
 	if ns == client.ClusterScope {
-		title = SkinTitle(fmt.Sprintf(TitleFmt, resource, render.AsThousands(rc)), &styles)
+		title = SkinTitle(fmt.Sprintf(TitleFmt, resource, t.countText(rc)), &styles)
 	} else {
-		title = SkinTitle(fmt.Sprintf(NSTitleFmt, resource, ns, render.AsThousands(rc)), &styles)
+		title = SkinTitle(fmt.Sprintf(NSTitleFmt, resource, ns, t.countText(rc)), &styles)
 	}
+
+	title += t.tallyTitle(&styles)
+	title += t.clusterTag(&styles)
 
 	buff := t.cmdBuff.GetText()
 	if internal.IsLabelSelector(buff) {
@@ -727,6 +864,29 @@ func (t *Table) styleTitle() string {
 	}
 
 	return title + SkinTitle(fmt.Sprintf(SearchFmt, buff), &styles)
+}
+
+// tallyTitle renders how many of the merged clusters are healthy, in the
+// warning color if some are not. It is blank for a table that is not merged.
+func (t *Table) tallyTitle(styles *config.Frame) string {
+	ok, total := t.FleetTally()
+	na := t.FleetNA()
+	if total == 0 && na == 0 {
+		return ""
+	}
+
+	// The clusters that lack the resource don't count for or against the fleet.
+	var title string
+	if ok >= total {
+		title = SkinTitle(fmt.Sprintf(TallyFmt, "count", ok, total), styles)
+	} else {
+		title = fmt.Sprintf(TallyWarnFmt, t.styles.Body().LogoColorWarn.String(), ok, total)
+	}
+	if na > 0 {
+		title += SkinTitle(fmt.Sprintf(TallyNAFmt, na), styles)
+	}
+
+	return title
 }
 
 // ROIndicator returns an icon showing whether the session is in readonly mode or not.

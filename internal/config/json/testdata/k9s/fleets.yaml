@@ -1,0 +1,10 @@
+k9s:
+  fleets:
+    prod:
+      contexts: [prod-use1, prod-euw1, prod-apse2]
+      aliases:
+        prod-use1: use1
+      colors:
+        prod-use1: orange
+    dev:
+      contexts: [dev]

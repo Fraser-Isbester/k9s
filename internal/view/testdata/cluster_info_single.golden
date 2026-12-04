@@ -1,0 +1,7 @@
+"Context:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "alpha [RW]" color=12901679103 bg=12884901888 attrs=1 exp=2 | 
+"Cluster:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "alpha-cluster" color=12901679103 bg=12884901888 attrs=1 exp=2 | 
+"User:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "fred" color=12901679103 bg=12884901888 attrs=1 exp=2 | 
+"K9s Rev:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "v0.50.0 ⚡️[cadetblue::b]v0.51.0" color=12901679103 bg=12884901888 attrs=1 exp=2 | 
+"K8s Rev:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "v1.30.1" color=12901679103 bg=12884901888 attrs=1 exp=2 | 
+"CPU:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "[orangered::b]n/a" color=12901679103 bg=12884901888 attrs=1 exp=2 | 
+"MEM:" color=12901655808 bg=12884901888 attrs=0 exp=0 | "[orangered::b]n/a" color=12901679103 bg=12884901888 attrs=1 exp=2 | 

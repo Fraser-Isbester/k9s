@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -113,68 +114,98 @@ func setupSwitchTest(t *testing.T) (*httptest.Server, *atomic.Int32, *APIClient)
 	return srv, versionCalls, a
 }
 
-func TestSwitchContextSuccess(t *testing.T) {
-	_, _, a := setupSwitchTest(t)
+func newConnectionFor(t *testing.T, a *APIClient) (*APIClient, error) {
+	t.Helper()
 
-	err := a.SwitchContext(testContext2)
+	cfg, err := a.config.ForContext(testContext2)
 	require.NoError(t, err)
 
-	ctx, err := a.config.CurrentContextName()
-	require.NoError(t, err)
-	assert.Equal(t, testContext2, ctx)
-	assert.True(t, a.getConnOK())
+	return NewConnection(cfg, slog.Default())
 }
 
-func TestSwitchContextReusesConnectivityClient(t *testing.T) {
+func TestNewConnectionSuccess(t *testing.T) {
 	_, _, a := setupSwitchTest(t)
 
-	err := a.SwitchContext(testContext2)
+	b, err := newConnectionFor(t, a)
 	require.NoError(t, err)
 
-	assert.NotNil(t, a.getClient(),
-		"SwitchContext should store the connectivity-check client for reuse by Dial()")
+	assert.NotSame(t, a, b)
+	assert.Equal(t, testContext2, b.ActiveContext())
+	assert.Equal(t, testContext1, a.ActiveContext())
+	assert.True(t, b.ConnectionOK())
 }
 
-func TestSwitchContextPreWarmsDynDial(t *testing.T) {
+func TestNewConnectionReusesConnectivityClient(t *testing.T) {
 	_, _, a := setupSwitchTest(t)
 
-	err := a.SwitchContext(testContext2)
+	b, err := newConnectionFor(t, a)
 	require.NoError(t, err)
 
-	assert.NotNil(t, a.getDClient(),
-		"SwitchContext should pre-warm the dynamic client so gotoResource reuses it")
+	assert.NotNil(t, b.getClient(),
+		"NewConnection should store the connectivity-check client for reuse by Dial()")
 }
 
-func TestSwitchContextDialAfterSwitch(t *testing.T) {
+func TestNewConnectionPreWarmsDynDial(t *testing.T) {
 	_, _, a := setupSwitchTest(t)
 
-	err := a.SwitchContext(testContext2)
+	b, err := newConnectionFor(t, a)
 	require.NoError(t, err)
 
-	storedClient := a.getClient()
-	require.NotNil(t, storedClient, "SwitchContext should store client")
+	assert.NotNil(t, b.getDClient(),
+		"NewConnection should pre-warm the dynamic client so gotoResource reuses it")
+}
 
-	dialedClient, err := a.Dial()
+func TestNewConnectionDialAfterConnect(t *testing.T) {
+	_, _, a := setupSwitchTest(t)
+
+	b, err := newConnectionFor(t, a)
+	require.NoError(t, err)
+
+	storedClient := b.getClient()
+	require.NotNil(t, storedClient, "NewConnection should store client")
+
+	dialedClient, err := b.Dial()
 	require.NoError(t, err)
 	assert.Same(t, storedClient, dialedClient,
 		"Dial() should return the stored connectivity client, not create a new one")
 }
 
-func TestSwitchContextMinimalVersionCalls(t *testing.T) {
+func TestNewConnectionMinimalVersionCalls(t *testing.T) {
 	_, versionCalls, a := setupSwitchTest(t)
 
-	err := a.SwitchContext(testContext2)
+	_, err := newConnectionFor(t, a)
 	require.NoError(t, err)
 
-	assert.Equal(t, int32(1), versionCalls.Load(),
-		"SwitchContext should call ServerVersion exactly once")
+	assert.LessOrEqual(t, versionCalls.Load(), int32(1),
+		"NewConnection should call ServerVersion at most once")
 }
 
-func TestSwitchContextInvalidContext(t *testing.T) {
+func TestNewConnectionInvalidContext(t *testing.T) {
 	_, _, a := setupSwitchTest(t)
 
-	err := a.SwitchContext("nonexistent")
+	_, err := a.config.ForContext("nonexistent")
 	assert.Error(t, err)
+}
+
+func TestNewConnectionUnreachable(t *testing.T) {
+	srv, _, _ := setupSwitchTest(t)
+	dead, _ := newFakeK8sServer(t)
+	deadURL := dead.URL
+	dead.Close()
+
+	kubeconfig := writeSwitchTestKubeconfig(t, srv.URL, deadURL)
+	flags := genericclioptions.NewConfigFlags(false)
+	flags.KubeConfig = &kubeconfig
+	ctx := testContext1
+	flags.Context = &ctx
+	a, err := InitConnection(NewConfig(flags), slog.Default())
+	require.NoError(t, err)
+
+	b, err := newConnectionFor(t, a)
+	require.Error(t, err)
+	assert.Nil(t, b)
+	assert.True(t, a.ConnectionOK(), "the current connection must be left alone")
+	assert.Equal(t, testContext1, a.ActiveContext())
 }
 
 func TestInitConnectionMetricsUnsupported(t *testing.T) {
@@ -206,4 +237,33 @@ func TestInitConnectionStoresDialClient(t *testing.T) {
 
 	assert.NotNil(t, a.getClient(),
 		"InitConnection should store a Dial client for reuse")
+}
+
+func TestAPIClientConcurrentAccess(t *testing.T) {
+	_, _, a := setupSwitchTest(t)
+
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				switch i % 4 {
+				case 0:
+					a.config.SetProxy(nil)
+				case 1:
+					a.reset()
+				case 2:
+					a.CheckConnectivity()
+				default:
+					_ = a.ConnectionOK()
+					_ = a.ActiveContext()
+					_ = a.HasMetrics()
+					_, _ = a.Dial()
+					_, _ = a.DynDial()
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

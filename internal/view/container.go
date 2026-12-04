@@ -46,8 +46,10 @@ func (c *Container) portForwardIndicator(data *model1.TableData) {
 	if !ok {
 		return
 	}
+	// Port-forwards are those of the primary cluster.
+	onPrimary := c.App().isPrimaryPath(c.GetTable().QualifiedPath())
 	data.RowsRange(func(_ int, re model1.RowEvent) bool {
-		if ff.IsContainerForwarded(c.GetTable().Path, re.Row.ID) {
+		if onPrimary && ff.IsContainerForwarded(c.GetTable().Path, re.Row.ID) {
 			re.Row.Fields[col] = "[orange::b]Ⓕ"
 		}
 		return true
@@ -93,16 +95,22 @@ func (c *Container) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (c *Container) k9sEnv() Env {
-	path := c.GetTable().GetSelectedItem()
-	row := c.GetTable().GetSelectedRow(path)
-	env := defaultEnv(c.App().Conn().Config(), path, c.GetTable().GetModel().Peek().Header(), row)
-	env["NAMESPACE"], env["POD"] = client.Namespaced(c.GetTable().Path)
+func (c *Container) k9sEnv() (Env, error) {
+	tbl := c.GetTable()
+	path := tbl.GetSelectedItem()
+	row := tbl.GetSelectedRow(path)
+	// The container belongs to the cluster of its pod, which is the pin of the view.
+	cfg, err := tbl.rowConfig(tbl.QualifiedPath())
+	if err != nil {
+		return nil, err
+	}
+	env := defaultEnv(cfg, path, tbl.GetModel().Peek().Header(), row)
+	env["NAMESPACE"], env["POD"] = client.Namespaced(tbl.Path)
 
-	return env
+	return env, nil
 }
 
-func (c *Container) logOptions(prev bool) (*dao.LogOptions, error) {
+func (c *Container) logOptions(_ string, prev bool) (*dao.LogOptions, error) {
 	path := c.GetTable().GetSelectedItem()
 	if path == "" {
 		return nil, errors.New("nothing selected")
@@ -123,7 +131,7 @@ func (c *Container) logOptions(prev bool) (*dao.LogOptions, error) {
 }
 
 func (c *Container) viewLogs(*App, ui.Tabular, *client.GVR, string) {
-	c.ResourceViewer.(*LogsExtender).showLogs(c.GetTable().Path, false)
+	c.ResourceViewer.(*LogsExtender).showLogs(c.GetTable().QualifiedPath(), false)
 }
 
 // Handlers...
@@ -132,6 +140,9 @@ func (c *Container) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
 	path := c.GetTable().GetSelectedItem()
 	if path == "" {
 		return evt
+	}
+	if !c.App().primaryOnly("port-forward", c.GetTable().QualifiedPath()) {
+		return nil
 	}
 
 	if !c.App().factory.Forwarders().IsContainerForwarded(c.GetTable().Path, path) {
@@ -175,7 +186,7 @@ func (c *Container) shellCmd(evt *tcell.EventKey) *tcell.EventKey {
 			c.App().Flash().Err(err)
 		}
 	}()
-	err = shellIn(c.App(), c.GetTable().Path, path)
+	err = shellIn(c.App(), c.GetTable().QualifiedPath(), path)
 
 	return nil
 }
@@ -188,7 +199,7 @@ func (c *Container) attachCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 	c.Stop()
 	defer c.Start()
-	attachIn(c.App(), c.GetTable().Path, sel)
+	attachIn(c.App(), c.GetTable().QualifiedPath(), sel)
 
 	return nil
 }
@@ -197,6 +208,9 @@ func (c *Container) portFwdCmd(evt *tcell.EventKey) *tcell.EventKey {
 	path := c.GetTable().GetSelectedItem()
 	if path == "" {
 		return evt
+	}
+	if !c.App().primaryOnly("port-forward", c.GetTable().QualifiedPath()) {
+		return nil
 	}
 
 	if _, ok := c.App().factory.ForwarderFor(fwFQN(c.GetTable().Path, path)); ok {

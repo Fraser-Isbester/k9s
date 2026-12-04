@@ -102,9 +102,6 @@ type Connection interface {
 	// DialLogs connects to api server for logs.
 	DialLogs() (kubernetes.Interface, error)
 
-	// SwitchContext switches cluster based on context.
-	SwitchContext(ctx string) error
-
 	// CachedDiscovery connects to discovery client.
 	CachedDiscovery() (*disk.CachedDiscoveryClient, error)
 
@@ -162,6 +159,9 @@ type NodeMetrics struct {
 // ClusterMetrics summarizes total node metrics as percentages.
 type ClusterMetrics struct {
 	PercCPU, PercMEM, PercEphemeral int
+	// Usage and allocatable totals behind the percentages: CPU in millicores,
+	// memory in bytes. Summing them is how several clusters are averaged.
+	UsedCPU, AllocCPU, UsedMEM, AllocMEM int64
 }
 
 // NodesMetrics tracks usage metrics per nodes.

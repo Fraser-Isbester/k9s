@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/slogs"
 )
 
@@ -124,6 +125,8 @@ func (f *Flash) Clear() {
 
 // SetMessage sets the flash level message.
 func (f *Flash) SetMessage(level FlashLevel, msg string) {
+	// A cluster qualified path is for the app, not for the screen.
+	msg = client.ScrubClusterSep(msg)
 	if f.cancel != nil {
 		f.cancel()
 		f.cancel = nil

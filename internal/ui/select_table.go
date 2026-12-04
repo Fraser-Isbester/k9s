@@ -4,6 +4,9 @@
 package ui
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -132,6 +135,16 @@ func (s *SelectTable) ClearMarks() {
 	s.marks.Clear()
 }
 
+// PruneMarks drops the marks of rows that no longer exist, as told by exists. A
+// row that is merely filtered out of view still exists: its mark stays.
+func (s *SelectTable) PruneMarks(exists func(id string) bool) {
+	for id := range s.marks {
+		if !exists(id) {
+			s.marks.Delete(id)
+		}
+	}
+}
+
 // DeleteMark delete a marked item.
 func (s *SelectTable) DeleteMark(k string) {
 	s.marks.Delete(k)
@@ -209,6 +222,12 @@ func (s *SelectTable) markRange(prev, curr int) {
 		}
 		s.SetSelectedStyle(tcell.StyleDefault.Foreground(cell.BackgroundColor).Background(cell.Color).Attributes(tcell.AttrBold))
 	}
+}
+
+// MarkedItems returns the marked items, sorted. Unlike GetSelectedItems it
+// ignores the selection.
+func (s *SelectTable) MarkedItems() []string {
+	return slices.Sorted(maps.Keys(s.marks))
 }
 
 // IsMarked returns true if this item was marked.

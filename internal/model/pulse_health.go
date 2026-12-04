@@ -110,7 +110,7 @@ func (h *PulseHealth) checkPulse(ctx context.Context, ns string, c HealthChan) e
 }
 
 func (h *PulseHealth) check(ctx context.Context, ns string, gvr *client.GVR) (HealthPoint, error) {
-	meta, ok := Registry[gvr]
+	meta, ok := lookupMeta(gvr)
 	if !ok {
 		meta = ResourceMeta{
 			DAO:      new(dao.Table),

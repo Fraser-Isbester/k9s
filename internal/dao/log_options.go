@@ -14,8 +14,14 @@ import (
 
 // LogOptions represents logger options.
 type LogOptions struct {
-	CreateDuration   time.Duration
-	Path             string
+	CreateDuration time.Duration
+	Path           string
+	// Cluster is the display name of the cluster the path lives in. It is
+	// blank unless logs of several clusters are tailed together.
+	Cluster string
+	// ClusterColor is the color the cluster is shown in, a tview color. It is
+	// blank if the cluster has none.
+	ClusterColor     string
 	Container        string
 	DefaultContainer string
 	SinceTime        string
@@ -28,6 +34,8 @@ type LogOptions struct {
 	ShowTimestamp    bool
 	AllContainers    bool
 	LogBufferSize    int
+	// Resume tells where each stream left off. It is shared by clones.
+	Resume *Resume
 }
 
 // Info returns the option pod and container info.
@@ -43,6 +51,9 @@ func (o *LogOptions) Info() string {
 func (o *LogOptions) Clone() *LogOptions {
 	return &LogOptions{
 		Path:             o.Path,
+		Cluster:          o.Cluster,
+		ClusterColor:     o.ClusterColor,
+		Resume:           o.Resume,
 		Container:        o.Container,
 		DefaultContainer: o.DefaultContainer,
 		Lines:            o.Lines,
@@ -104,10 +115,16 @@ func (o *LogOptions) ToPodLogOptions() *v1.PodLogOptions {
 		return &opts
 	}
 
-	if o.SinceTime == "" {
+	since := o.SinceTime
+	if o.Resume != nil {
+		if ts := o.Resume.Get(o.StreamID()); ts != "" {
+			since = ts
+		}
+	}
+	if since == "" {
 		return &opts
 	}
-	if t, err := time.Parse(time.RFC3339, o.SinceTime); err == nil {
+	if t, err := time.Parse(time.RFC3339, since); err == nil {
 		opts.SinceTime = &metav1.Time{Time: t.Add(time.Second)}
 	}
 
@@ -120,6 +137,7 @@ func (o *LogOptions) ToLogItem(bytes []byte) *LogItem {
 	if len(bytes) == 0 {
 		return item
 	}
+	item.Cluster, item.ClusterColor = o.Cluster, o.ClusterColor
 	item.SingleContainer = o.SingleContainer
 	if item.SingleContainer {
 		item.Container = o.Container
@@ -134,9 +152,36 @@ func (o *LogOptions) ToLogItem(bytes []byte) *LogItem {
 	return item
 }
 
-func (*LogOptions) ToErrLogItem(err error) *LogItem {
+// StreamID returns the identity of the stream the options read.
+func (o *LogOptions) StreamID() StreamID {
+	id := StreamID{Cluster: o.Cluster, Container: o.Container}
+	if o.MultiPods {
+		_, id.Pod = client.Namespaced(o.Path)
+	}
+
+	return id
+}
+
+// ToErrLogItem returns an error line of the stream.
+func (o *LogOptions) ToErrLogItem(err error) *LogItem {
+	item := NewErrLogItem(err)
+	item.Cluster, item.ClusterColor = o.Cluster, o.ClusterColor
+
+	return item
+}
+
+// NewInfoLogItem returns an informational line.
+func NewInfoLogItem(msg string) *LogItem {
+	t := time.Now().UTC().Format(time.RFC3339Nano)
+
+	return NewLogItem([]byte(fmt.Sprintf("%s [gray::i]%s[-::-]\n", t, msg)))
+}
+
+// NewErrLogItem returns an error line.
+func NewErrLogItem(err error) *LogItem {
 	t := time.Now().UTC().Format(time.RFC3339Nano)
 	item := NewLogItem([]byte(fmt.Sprintf("%s [orange::b]%s[::-]\n", t, err)))
 	item.IsError = true
+
 	return item
 }

@@ -39,6 +39,10 @@ type Node struct {
 
 // ToggleCordon toggles cordon/uncordon a node.
 func (n *Node) ToggleCordon(fqn string, cordon bool) error {
+	fqn, err := n.local(fqn)
+	if err != nil {
+		return err
+	}
 	slog.Debug("Toggle cordon on node",
 		slogs.GVR, n.GVR(),
 		slogs.FQN, fqn,
@@ -96,6 +100,10 @@ func (o DrainOptions) toDrainHelper(k kubernetes.Interface, w io.Writer) drain.H
 
 // Drain drains a node.
 func (n *Node) Drain(path string, opts DrainOptions, w io.Writer) error {
+	path, err := n.local(path)
+	if err != nil {
+		return err
+	}
 	cordoned, err := n.ensureCordoned(path)
 	if err != nil {
 		return err
@@ -132,7 +140,13 @@ func (n *Node) Drain(path string, opts DrainOptions, w io.Writer) error {
 
 // Get returns a node resource.
 func (n *Node) Get(ctx context.Context, path string) (runtime.Object, error) {
-	oo, err := n.Resource.List(ctx, "")
+	path, err := n.local(path)
+	if err != nil {
+		return nil, err
+	}
+	// Wait for the informer: a node asked for right away, as on a cluster that
+	// was not looked at yet, is there, only not cached yet.
+	oo, err := n.getFactory().List(n.gvr, client.BlankNamespace, true, labels.Everything())
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +259,10 @@ func (n *Node) ensureCordoned(path string) (bool, error) {
 
 // FetchNode retrieves a node.
 func FetchNode(_ context.Context, f Factory, path string) (*v1.Node, error) {
+	path, err := LocalPath(f, path)
+	if err != nil {
+		return nil, err
+	}
 	_, n := client.Namespaced(path)
 	auth, err := f.Client().CanI(client.ClusterScope, client.NodeGVR, n, client.GetAccess)
 	if err != nil {

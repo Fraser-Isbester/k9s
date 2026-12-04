@@ -76,13 +76,29 @@ func (n *Namespace) decorate(td *model1.TableData) {
 	if n.App().Conn() == nil || td.RowCount() == 0 {
 		return
 	}
+	// Cells are found by header name: a merged table has a CLUSTER column too.
+	var (
+		hh          = td.Header()
+		nameIdx, ok = hh.IndexOf("NAME", true)
+	)
+	if !ok {
+		nameIdx = 0
+	}
 	// checks if all ns is in the list if not add it.
 	if _, ok := td.FindRow(client.NamespaceAll); !ok {
+		ff := make(model1.Fields, len(hh))
+		if len(ff) == 0 {
+			ff = make(model1.Fields, 1)
+		}
+		ff[nameIdx] = client.NamespaceAll
+		if i, ok := hh.IndexOf("STATUS", true); ok {
+			ff[i] = "Active"
+		}
 		re := model1.RowEvent{
 			Kind: model1.EventUnchanged,
 			Row: model1.Row{
 				ID:     client.NamespaceAll,
-				Fields: model1.Fields{client.NamespaceAll, "Active", "", "", ""},
+				Fields: ff,
 				// A zero Age would disable timestamp sorting for the whole table.
 				Age: time.Now(),
 			},
@@ -96,11 +112,14 @@ func (n *Namespace) decorate(td *model1.TableData) {
 	)
 	td.RowsRange(func(i int, re model1.RowEvent) bool {
 		_, n := client.Namespaced(re.Row.ID)
+		if nameIdx >= len(re.Row.Fields) {
+			return true
+		}
 		if favs.Has(n) {
-			re.Row.Fields[0] += favNSIndicator
+			re.Row.Fields[nameIdx] += favNSIndicator
 		}
 		if n == activeNS {
-			re.Row.Fields[0] += defaultNSIndicator
+			re.Row.Fields[nameIdx] += defaultNSIndicator
 		}
 		re.Kind = model1.EventUnchanged
 		td.SetRow(i, &re)

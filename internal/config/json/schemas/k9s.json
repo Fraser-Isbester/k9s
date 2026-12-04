@@ -28,6 +28,38 @@
         "skipLatestRevCheck": { "type": "boolean" },
         "disablePodCounting": { "type": "boolean" },
         "defaultView": { "type": "string" },
+        "fleets": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "contexts": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "aliases": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              },
+              "colors": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              }
+            },
+            "required": ["contexts"]
+          }
+        },
+        "istio": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rootNamespace": { "type": "string", "minLength": 1 }
+          }
+        },
         "portForwardAddress": { "type": "string" },
         "ui": {
           "type": "object",

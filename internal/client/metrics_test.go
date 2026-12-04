@@ -256,6 +256,8 @@ func TestClusterLoad(t *testing.T) {
 			e: client.ClusterMetrics{
 				PercCPU: 100.0,
 				PercMEM: 50.0,
+				UsedCPU: 100, AllocCPU: 100,
+				UsedMEM: 2 << 20, AllocMEM: 4 << 20,
 			},
 		},
 	}

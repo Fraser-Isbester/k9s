@@ -44,7 +44,12 @@ func (s *Secret) decodeCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	o, err := s.App().factory.Get(s.GVR(), path, true, labels.Everything())
+	f, plain, err := s.App().factoryFor(path)
+	if err != nil {
+		s.App().Flash().Err(err)
+		return nil
+	}
+	o, err := f.Get(s.GVR(), plain, true, labels.Everything())
 	if err != nil {
 		s.App().Flash().Err(err)
 		return nil
@@ -62,7 +67,7 @@ func (s *Secret) decodeCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	details := NewDetails(s.App(), "Secret Decoder", path, contentYAML, true).Update(string(raw))
+	details := NewDetails(s.App(), "Secret Decoder", s.App().displayPath(path), contentYAML, true).Update(string(raw))
 	if err := s.App().inject(details, false); err != nil {
 		s.App().Flash().Err(err)
 	}

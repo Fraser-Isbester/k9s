@@ -67,6 +67,14 @@ func (c *Command) Init(path string) error {
 	return nil
 }
 
+// rebind points the command aliases to a new factory.
+func (c *Command) rebind(f dao.Factory) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	c.alias = dao.NewAlias(f)
+}
+
 // Reset resets Command and reload aliases.
 func (c *Command) Reset(path string, nuke bool) error {
 	c.mx.Lock()
@@ -185,28 +193,11 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 		p.Merge(comd)
 	}
 
-	if context, ok := p.HasContext(); ok {
-		if context != c.app.Config.ActiveContextName() {
-			if err := c.app.Config.Save(true); err != nil {
-				slog.Error("Config save failed during command exec", slogs.Error, err)
-			} else {
-				slog.Debug("Successfully saved config", slogs.Context, context)
-			}
-		}
-		res, err := dao.AccessorFor(c.app.factory, client.CtGVR)
-		if err != nil {
-			return err
-		}
-		switcher, ok := res.(dao.Switchable)
-		if !ok {
-			return errors.New("expecting a switchable resource")
-		}
-		if err := switcher.Switch(context); err != nil {
-			slog.Error("Unable to switch context", slogs.Error, err)
-			return err
-		}
-		if err := c.app.switchContext(p, false); err != nil {
-			return err
+	if _, ok := p.HasContext(); ok {
+		if err := c.app.useContextArg(p); err != nil {
+			// Nothing changed: tell about it and leave the current view be.
+			c.app.Flash().Err(err)
+			return nil
 		}
 	}
 
@@ -214,7 +205,7 @@ func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) 
 	if cns, ok := p.NSArg(); ok {
 		ns = cns
 	}
-	if ok, err := dao.MetaAccess.IsNamespaced(gvr); ok && err == nil {
+	if ok, err := c.app.isNamespaced(gvr); ok && err == nil {
 		if err := c.app.switchNS(ns); err != nil {
 			return err
 		}
@@ -318,6 +309,9 @@ func (c *Command) viewMetaFor(p *cmd.Interpreter) (*client.GVR, *MetaViewer, *cm
 	}
 	gvr, ok := c.alias.Resolve(p)
 	if !ok {
+		gvr, ok = c.resolveOnFleet(p)
+	}
+	if !ok {
 		return client.NoGVR, nil, nil, fmt.Errorf("`%s` command not found", p.Cmd())
 	}
 
@@ -331,6 +325,33 @@ func (c *Command) viewMetaFor(p *cmd.Interpreter) (*client.GVR, *MetaViewer, *cm
 	}
 
 	return gvr, &v, p, nil
+}
+
+// resolveOnFleet resolves a command the primary does not know against the
+// other clusters that are ready: a custom resource may live on some of them only.
+func (c *Command) resolveOnFleet(p *cmd.Interpreter) (*client.GVR, bool) {
+	if c.app == nil || !c.app.isFleet() {
+		return nil, false
+	}
+	primary := c.app.fleet.Primary()
+	for _, s := range c.app.fleet.Ready() {
+		if s == primary || s.Factory() == nil {
+			continue
+		}
+		a := dao.NewAlias(s.Factory())
+		if err := a.Rebuild(c.app.Config.ContextAliasesPath()); err != nil {
+			slog.Warn("Unable to build the aliases of a cluster",
+				slogs.Context, s.Context(),
+				slogs.Error, err,
+			)
+			continue
+		}
+		if gvr, ok := a.Resolve(p); ok {
+			return gvr, true
+		}
+	}
+
+	return nil, false
 }
 
 func (*Command) componentFor(gvr *client.GVR, fqn string, v *MetaViewer) ResourceViewer {

@@ -23,6 +23,7 @@ import (
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/view/cmd"
+	"github.com/derailed/k9s/internal/watch"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	"k8s.io/apimachinery/pkg/labels"
@@ -51,6 +52,12 @@ type Log struct {
 	follow            bool
 	columnLock        bool
 	requestOneRefresh bool
+	// cluster is the cluster the logs are read from. It is blank for the
+	// cluster the app works with.
+	cluster string
+	// titlePath and tally replace the path in the title of a log that spans
+	// several clusters.
+	titlePath, tally string
 }
 
 var _ model.Component = (*Log)(nil)
@@ -63,6 +70,24 @@ func NewLog(gvr *client.GVR, opts *dao.LogOptions) *Log {
 	}
 }
 
+// NewLogSources returns a viewer that tails several sources at once. At least
+// one of them must be tailed, rather than be a note.
+func NewLogSources(gvr *client.GVR, ss []model.LogSource) *Log {
+	var opts *dao.LogOptions
+	for _, s := range ss {
+		if opts == nil || s.Note == nil {
+			opts = s.Opts
+		}
+		if s.Note == nil {
+			break
+		}
+	}
+	lv := NewLog(gvr, opts)
+	lv.model.SetSources(ss)
+
+	return lv
+}
+
 func (*Log) SetCommand(*cmd.Interpreter)            {}
 func (*Log) SetFilter(string, bool)                 {}
 func (*Log) SetLabelSelector(labels.Selector, bool) {}
@@ -70,6 +95,11 @@ func (*Log) SetLabelSelector(labels.Selector, bool) {}
 // Init initializes the viewer.
 func (l *Log) Init(ctx context.Context) (err error) {
 	if l.app, err = extractApp(ctx); err != nil {
+		return err
+	}
+	// Logs of a cluster that is gone are not read from another one.
+	f, err := l.factory()
+	if err != nil {
 		return err
 	}
 	l.model.Configure(l.app.Config.K9s.Logger)
@@ -100,7 +130,7 @@ func (l *Log) Init(ctx context.Context) (err error) {
 	l.StylesChanged(l.app.Styles)
 	l.toggleFullScreen()
 
-	l.model.Init(l.app.factory)
+	l.model.Init(f)
 	l.updateTitle()
 
 	l.follow = !l.app.Config.K9s.Logger.DisableAutoscroll
@@ -109,6 +139,11 @@ func (l *Log) Init(ctx context.Context) (err error) {
 	l.model.ToggleShowTimestamp(l.app.Config.K9s.Logger.ShowTime)
 
 	return nil
+}
+
+// factory returns the factory of the cluster the logs come from.
+func (l *Log) factory() (*watch.Factory, error) {
+	return l.app.sessionFactory(l.cluster)
 }
 
 // InCmdMode checks if prompt is active.
@@ -304,6 +339,15 @@ func (l *Log) Indicator() *LogIndicator {
 	return l.indicator
 }
 
+// logName names what the log is of, for humans.
+func (l *Log) logName() string {
+	if l.titlePath != "" {
+		return l.titlePath
+	}
+
+	return l.app.displayPath(client.ClusterFQN(l.cluster, l.model.GetPath()))
+}
+
 func (l *Log) updateTitle() {
 	sinceSeconds, since := l.model.SinceSeconds(), "tail"
 	if sinceSeconds > 0 && sinceSeconds < 60*60 {
@@ -321,9 +365,12 @@ func (l *Log) updateTitle() {
 		title = " Previous Logs"
 	}
 	var (
-		path, co = l.model.GetPath(), l.model.GetContainer()
+		path, co = l.logName(), l.model.GetContainer()
 		styles   = l.app.Styles.Frame()
 	)
+	if l.tally != "" {
+		path += " " + l.tally
+	}
 	if co == "" {
 		title += ui.SkinTitle(fmt.Sprintf(logFmt, path, since), &styles)
 	} else {
@@ -420,7 +467,7 @@ func (l *Log) filterCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 // SaveCmd dumps the logs to file.
 func (l *Log) SaveCmd(*tcell.EventKey) *tcell.EventKey {
-	path, err := saveData(l.app.Config.K9s.ContextScreenDumpDir(), l.model.GetPath(), l.logs.GetText(true))
+	path, err := saveData(l.app.Config.K9s.ContextScreenDumpDir(), l.logName(), l.logs.GetText(true))
 	if err != nil {
 		l.app.Flash().Err(err)
 		return nil

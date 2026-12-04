@@ -9,6 +9,31 @@ for changes and offers subsequent commands to interact with your observed resour
 
 ---
 
+## Multi-cluster
+
+This build connects to several clusters in one session. Tables merge the rows of every cluster behind a `CLUSTER` column, and every action (describe, logs, edit, delete, scale, shell...) goes to the cluster of the row it is run on.
+
+```shell
+k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @* / @istio from inside
+```
+
+- A set of clusters is a [fleet](#fleets): named in the config, given on the command line, or picked from the Contexts view.
+- The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
+- A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
+- A row whose cluster can't be resolved is never acted on through another cluster: the action is refused.
+- Read-only is per context. Port-forwards, node shell, benchmarks, image scans and the Helm, Pulse and XRay views work on the primary cluster and say so.
+- With Istio, `@istio` finds the clusters of the mesh, `:mesh` shows what each is to it and `:drift` what differs between them: see [Istio multi-cluster](#istio-multi-cluster).
+
+Install from this repository's [releases](https://github.com/Fraser-Isbester/k9s/releases), or run the image:
+
+```shell
+docker run --rm -it -v ~/.kube/config:/root/.kube/config ghcr.io/fraser-isbester/k9s --contexts a,b
+```
+
+To try it on a laptop, `hack/fleet-kind.sh up 3` creates three [kind](https://kind.sigs.k8s.io) clusters with a workload that differs between them and prints the command to run.
+
+---
+
 ## Note...
 
 K9s is not pimped out by a big corporation with deep pockets.
@@ -463,6 +488,62 @@ K9s uses aliases to navigate most K8s resources.
   > NOTE: This is still in flux and will change while in pre-release stage!
 
 You can now override the context portForward default address configuration by setting an env variable that can override all clusters portForward local address using `K9S_DEFAULT_PF_ADDRESS=a.b.c.d`
+
+### Fleets
+
+A fleet is a named set of kube contexts that K9s connects to in a single session. Define fleets in your K9s `config.yaml`:
+
+```yaml
+k9s:
+  fleets:
+    prod:
+      contexts: [prod-use1, prod-euw1, prod-apse2]
+      aliases:            # optional short display names
+        prod-use1: use1
+      colors:             # optional per-cluster colors
+        prod-use1: orange
+```
+
+Then pick one at launch:
+
+```shell
+k9s --fleet prod                     # a fleet from config
+k9s --contexts prod-use1,prod-euw1   # ad-hoc fleet, comma separated and/or repeated
+k9s --fleet prod --context prod-euw1 # --context selects the primary cluster, which must be a member
+```
+
+Without `--context`, the primary is the kubeconfig current-context if it is a member, else the first listed context. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
+
+The fleet can be changed from inside K9s. The `@` argument of a command, and the `:ctx` command, take:
+
+```text
+:pods @prod-use1                  # one context: switch to it (leaves the fleet)
+:pods @prod-use1,prod-euw1        # ad-hoc fleet; the current primary stays primary if it is a member, else the first one is
+:ctx prod-use1,prod-euw1          # same, with the context command
+:ctx *                            # every context of the kubeconfig, the current one stays primary
+:pods @fleet:prod  /  :ctx fleet:prod   # a fleet from config
+```
+
+In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
+
+In a fleet:
+
+| Action                                   | Command         | Comment                                             |
+|------------------------------------------|-----------------|-----------------------------------------------------|
+| Use the marked contexts as the fleet     | `u`             | Contexts view                                       |
+| Logs of a workload from every cluster    | `Shift-L`       | Pods and workloads                                  |
+| What differs between clusters            | `Shift-D`       | Deployments/StatefulSets/DaemonSets, or `:drift`    |
+| Back to one cluster                      | `:ctx <name>`   |                                                     |
+
+Table titles count the clusters that answered (`⎈2/3`), and a plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
+
+### Istio multi-cluster
+
+- `:ctx istio` / `:pods @istio` make the fleet out of the current primary plus every cluster its Istio holds a remote secret for (`istio/multiCluster=true` in the Istio root namespace) that has a context in your kubeconfig, matched by API server URL. The primary stays primary. The summary names the peers without a context.
+- `:mesh` (alias `:istio`) shows one row per cluster: health, Istio cluster ID, network, region, version/revisions and how many remote clusters it holds secrets for. A `!` flags a cluster that disagrees with the others on that number. `enter` shows the root namespace pods.
+- `:drift [ns]`, or `Shift-D` on deployments, statefulsets and daemonsets of a fleet, lists the workloads present in several clusters and what differs: `missing`, `image`, `replicas` (not flagged when an HPA targets it, shown as `~3|3|5`), `rev` (Istio revision) and `spec` (the rest of the pod template, ignoring what legitimately differs per cluster). `enter` shows the workload of every cluster, `d` diffs the pod templates, `t` shows the drifted ones only. The title reads `drift(ns)[drifted/total]`.
+- The Istio root namespace defaults to `istio-system`: `k9s.istio.rootNamespace` changes it.
+- K9s never uses the credentials of a remote secret: they are istiod's. Only the API server URL is read from them, and a peer is only used if one of your own contexts reaches the same server.
 
 
 Clipboard behavior can also be controlled via environment variables:

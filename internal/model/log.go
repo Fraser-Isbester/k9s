@@ -7,15 +7,18 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/cenkalti/backoff/v4"
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/color"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/slogs"
+	"github.com/derailed/tview"
 )
 
 // LogsListener represents a log model listener.
@@ -39,9 +42,24 @@ type LogsListener interface {
 	LogCanceled()
 }
 
-// Log represents a resource logger.
+// LogSource is one place logs are read from. The path of its options is the
+// plain path of the resource in the cluster the factory is for. Its options
+// name the cluster, for a log that spans several.
+type LogSource struct {
+	Factory dao.Factory
+	Opts    *dao.LogOptions
+	// Note is a line to show in place of the logs of a source the view could
+	// not set up, or has no use for. Nothing is tailed for it.
+	Note *dao.LogItem
+}
+
+// Log represents a resource logger. It tails one source, or several at once
+// into a single buffer.
 type Log struct {
 	factory      dao.Factory
+	sources      []LogSource
+	resume       *dao.Resume
+	wg           sync.WaitGroup
 	lines        *dao.LogItems
 	listeners    []LogsListener
 	gvr          *client.GVR
@@ -58,6 +76,7 @@ func NewLog(gvr *client.GVR, opts *dao.LogOptions, flushTimeout time.Duration) *
 	return &Log{
 		gvr:          gvr,
 		logOptions:   opts,
+		resume:       dao.NewResume(),
 		lines:        dao.NewLogItems(),
 		flushTimeout: flushTimeout,
 	}
@@ -87,30 +106,81 @@ func (l *Log) IsHead() bool {
 	return l.logOptions.Head
 }
 
+// SetSources makes the model tail several sources at once, instead of the one
+// it was made for. The options of the first one speak for the model. Call it
+// before the model starts.
+func (l *Log) SetSources(ss []LogSource) {
+	l.mx.Lock()
+	defer l.mx.Unlock()
+
+	l.sources = slices.Clone(ss)
+	for _, s := range ss {
+		if s.Note == nil {
+			l.logOptions = s.Opts
+			return
+		}
+	}
+	if len(ss) > 0 {
+		l.logOptions = ss[0].Opts
+	}
+}
+
+// Sources returns the sources the model tails.
+func (l *Log) Sources() []LogSource {
+	ss, _ := l.sourceList()
+
+	return ss
+}
+
+// sourceList returns the sources to tail, and if they were set as sources.
+func (l *Log) sourceList() (ss []LogSource, multi bool) {
+	l.mx.RLock()
+	defer l.mx.RUnlock()
+
+	if len(l.sources) > 0 {
+		return slices.Clone(l.sources), true
+	}
+
+	return []LogSource{{Factory: l.factory, Opts: l.logOptions}}, false
+}
+
+// eachOpts applies a change to the options of every source.
+func (l *Log) eachOpts(f func(*dao.LogOptions)) {
+	ss, _ := l.sourceList()
+	l.mx.Lock()
+	defer l.mx.Unlock()
+
+	for i := range ss {
+		if ss[i].Opts != nil {
+			f(ss[i].Opts)
+		}
+	}
+}
+
 // ToggleShowTimestamp toggles to logs timestamps.
 func (l *Log) ToggleShowTimestamp(b bool) {
-	l.logOptions.ShowTimestamp = b
+	l.eachOpts(func(o *dao.LogOptions) { o.ShowTimestamp = b })
 	l.Refresh()
 }
 
 func (l *Log) Head(ctx context.Context) {
-	l.mx.Lock()
-	l.logOptions.Head = true
-	l.mx.Unlock()
+	l.eachOpts(func(o *dao.LogOptions) { o.Head = true })
 	l.Restart(ctx)
 }
 
 // SetSinceSeconds sets the logs retrieval time.
 func (l *Log) SetSinceSeconds(ctx context.Context, i int64) {
-	l.logOptions.SinceSeconds, l.logOptions.Head = i, false
+	l.eachOpts(func(o *dao.LogOptions) { o.SinceSeconds, o.Head = i, false })
 	l.Restart(ctx)
 }
 
 // Configure sets logger configuration.
 func (l *Log) Configure(opts config.Logger) {
-	l.logOptions.Lines = opts.TailCount
-	l.logOptions.SinceSeconds = opts.SinceSeconds
-	l.logOptions.LogBufferSize = opts.LogBufferSize
+	l.eachOpts(func(o *dao.LogOptions) {
+		o.Lines = opts.TailCount
+		o.SinceSeconds = opts.SinceSeconds
+		o.LogBufferSize = opts.LogBufferSize
+	})
 }
 
 // GetPath returns resource path.
@@ -130,6 +200,9 @@ func (l *Log) HasDefaultContainer() bool {
 
 // Init initializes the model.
 func (l *Log) Init(f dao.Factory) {
+	l.mx.Lock()
+	defer l.mx.Unlock()
+
 	l.factory = f
 }
 
@@ -167,9 +240,10 @@ func (l *Log) Start(ctx context.Context) {
 	}
 }
 
-// Stop terminates logging.
+// Stop terminates logging. It returns once every stream is done.
 func (l *Log) Stop() {
 	l.cancel()
+	l.wg.Wait()
 }
 
 // Set sets the log lines (for testing only!)
@@ -216,30 +290,125 @@ func (l *Log) cancel() {
 }
 
 func (l *Log) load(ctx context.Context) error {
-	accessor, err := dao.AccessorFor(l.factory, l.gvr)
+	ss, multi := l.sourceList()
+	if !multi {
+		return l.loadOne(ctx, ss[0])
+	}
+
+	l.cancel()
+	ctx = l.newRun(ctx)
+	for _, src := range ss {
+		if src.Note != nil {
+			l.Append(src.Note)
+			l.Notify()
+			continue
+		}
+		l.wg.Add(1)
+		go func() {
+			defer l.wg.Done()
+			l.tailSource(ctx, src)
+		}()
+	}
+
+	return nil
+}
+
+// newRun returns the context of a run of the streams, which Stop ends.
+func (l *Log) newRun(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	l.mx.Lock()
+	l.cancelFn = cancel
+	l.mx.Unlock()
+
+	return ctx
+}
+
+// open starts the streams of a source.
+func (l *Log) open(ctx context.Context, src LogSource) ([]dao.LogChan, error) {
+	accessor, err := dao.AccessorFor(src.Factory, l.gvr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	loggable, ok := accessor.(dao.Loggable)
 	if !ok {
+		return nil, fmt.Errorf("resource %s is not Loggable", l.gvr)
+	}
+	src.Opts.Resume = l.resume
+
+	return loggable.TailLogs(context.WithValue(ctx, internal.KeyFactory, src.Factory), src.Opts)
+}
+
+func (l *Log) drain(ctx context.Context, cc []dao.LogChan) {
+	for _, c := range cc {
+		l.wg.Add(1)
+		go func() {
+			defer l.wg.Done()
+			l.updateLogs(ctx, c)
+		}()
+	}
+}
+
+// loadOne tails the only source of the model.
+func (l *Log) loadOne(ctx context.Context, src LogSource) error {
+	accessor, err := dao.AccessorFor(src.Factory, l.gvr)
+	if err != nil {
+		return err
+	}
+	if _, ok := accessor.(dao.Loggable); !ok {
 		return fmt.Errorf("resource %s is not Loggable", l.gvr)
 	}
 
 	l.cancel()
-	ctx = context.WithValue(ctx, internal.KeyFactory, l.factory)
-	ctx, l.cancelFn = context.WithCancel(ctx)
-
-	cc, err := loggable.TailLogs(ctx, l.logOptions)
+	ctx = l.newRun(ctx)
+	cc, err := l.open(ctx, src)
 	if err != nil {
 		slog.Error("Tail logs failed", slogs.Error, err)
 		l.cancel()
 		l.fireLogError(err)
 	}
-	for _, c := range cc {
-		go l.updateLogs(ctx, c)
-	}
+	l.drain(ctx, cc)
 
 	return nil
+}
+
+// tailSource tails one of several sources. A source that can't be opened is
+// reported once, then opened again on the schedule streams are picked up on,
+// which gives up in the end. It never holds up the other sources.
+func (l *Log) tailSource(ctx context.Context, src LogSource) {
+	name := src.Opts.Cluster
+	if name == "" {
+		name = src.Opts.Path
+	}
+	bf := backoff.WithContext(dao.NewLogBackoff(), ctx)
+	var reported bool
+	for range dao.LogRetries {
+		cc, err := l.open(ctx, src)
+		if err == nil {
+			l.drain(ctx, cc)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Warn("Tail logs failed",
+			slogs.Cluster, name,
+			slogs.Error, err,
+		)
+		if !reported {
+			reported = true
+			l.Append(dao.NewErrLogItem(fmt.Errorf("%s: %s", name, tview.Escape(err.Error()))))
+			l.Notify()
+		}
+		delay := bf.NextBackOff()
+		if delay == backoff.Stop {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
 }
 
 // Append adds a log line.
@@ -249,8 +418,10 @@ func (l *Log) Append(line *dao.LogItem) {
 	}
 	l.mx.Lock()
 	defer l.mx.Unlock()
-	l.logOptions.SinceTime = line.GetTimestamp()
-	if l.lines.Len() < int(l.logOptions.Lines) {
+	if ts := line.GetTimestamp(); ts != "" && !line.IsError {
+		l.resume.Set(line.Stream(), ts)
+	}
+	if l.lines.Len() < l.capacity() {
 		l.lines.Add(line)
 		return
 	}
@@ -274,7 +445,7 @@ func (l *Log) Notify() {
 
 // ToggleAllContainers toggles to show all containers logs.
 func (l *Log) ToggleAllContainers(ctx context.Context) {
-	l.logOptions.ToggleAllContainers()
+	l.eachOpts((*dao.LogOptions).ToggleAllContainers)
 	l.Restart(ctx)
 }
 
@@ -294,7 +465,7 @@ func (l *Log) updateLogs(ctx context.Context, c dao.LogChan) {
 			l.Append(item)
 			var overflow bool
 			l.mx.RLock()
-			overflow = int64(l.lines.Len()-l.lastSent) > l.logOptions.Lines
+			overflow = l.lines.Len()-l.lastSent > l.capacity()
 			l.mx.RUnlock()
 			if overflow {
 				l.Notify()
@@ -302,9 +473,33 @@ func (l *Log) updateLogs(ctx context.Context, c dao.LogChan) {
 		case <-time.After(l.flushTimeout):
 			l.Notify()
 		case <-ctx.Done():
+			// The stream ends once it sees the context is done: wait for it.
+			discard(c)
 			return
 		}
 	}
+}
+
+// discard reads a stream until it is closed.
+func discard(c dao.LogChan) {
+	for {
+		if _, ok := <-c; !ok {
+			return
+		}
+	}
+}
+
+// capacity returns how many lines the buffer holds: the tail of each source.
+// The caller holds the lock.
+func (l *Log) capacity() int {
+	var n int
+	for _, s := range l.sources {
+		if s.Note == nil {
+			n++
+		}
+	}
+
+	return int(l.logOptions.Lines) * max(n, 1)
 }
 
 // AddListener adds a new model listener.

@@ -40,8 +40,13 @@ func (r *ReplicaSet) bindKeys(aa *ui.KeyActions) {
 }
 
 func (*ReplicaSet) showPods(app *App, _ ui.Tabular, _ *client.GVR, path string) {
+	f, plain, err := app.factoryFor(path)
+	if err != nil {
+		app.Flash().Err(err)
+		return
+	}
 	var drs dao.ReplicaSet
-	rs, err := drs.Load(app.factory, path)
+	rs, err := drs.Load(f, plain)
 	if err != nil {
 		app.Flash().Err(err)
 		return
@@ -56,17 +61,22 @@ func (r *ReplicaSet) rollbackCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	msg := fmt.Sprintf("Rollback %s %s?", r.GVR(), path)
+	msg := fmt.Sprintf("Rollback %s %s?", r.GVR(), r.App().displayPath(path))
 
 	d := r.App().Styles.Dialog()
 	dialog.ShowConfirm(&d, r.App().Content.Pages, "Rollback", msg, func() {
-		r.App().Flash().Infof("Rolling back %s %s", r.GVR(), path)
+		ref, err := r.App().mutate("rollback", path)
+		if err != nil {
+			r.App().Flash().Err(err)
+			return
+		}
+		r.App().Flash().Infof("Rolling back %s %s", r.GVR(), r.App().displayPath(path))
 		var drs dao.ReplicaSet
-		drs.Init(r.App().factory, r.GVR())
-		if err := drs.Rollback(path); err != nil {
+		drs.Init(ref.Factory, r.GVR())
+		if err := drs.Rollback(ref.Path); err != nil {
 			r.App().Flash().Err(err)
 		} else {
-			r.App().Flash().Infof("%s successfully rolled back", path)
+			r.App().Flash().Infof("%s successfully rolled back", r.App().displayPath(path))
 		}
 		r.Refresh()
 	}, func() {})

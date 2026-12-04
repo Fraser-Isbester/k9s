@@ -87,6 +87,12 @@ func miscViewers(vv MetaViewers) {
 	vv[client.RefGVR] = MetaViewer{
 		viewerFn: NewReference,
 	}
+	vv[client.MeshGVR] = MetaViewer{
+		viewerFn: NewMesh,
+	}
+	vv[client.DriftGVR] = MetaViewer{
+		viewerFn: NewDrift,
+	}
 	vv[client.PuGVR] = MetaViewer{
 		viewerFn: NewPulse,
 	}

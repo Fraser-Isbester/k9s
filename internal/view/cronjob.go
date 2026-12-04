@@ -46,8 +46,13 @@ func NewCronJob(gvr *client.GVR) ResourceViewer {
 }
 
 func (*CronJob) showJobs(app *App, _ ui.Tabular, gvr *client.GVR, fqn string) {
-	slog.Debug("Showing Jobs", slogs.GVR, gvr, slogs.FQN, fqn)
-	o, err := app.factory.Get(gvr, fqn, true, labels.Everything())
+	slog.Debug("Showing Jobs", slogs.GVR, gvr, slogs.FQN, app.displayPath(fqn))
+	f, plain, err := app.factoryFor(fqn)
+	if err != nil {
+		app.Flash().Err(err)
+		return
+	}
+	o, err := f.Get(gvr, plain, true, labels.Everything())
 	if err != nil {
 		app.Flash().Err(err)
 		return
@@ -60,12 +65,10 @@ func (*CronJob) showJobs(app *App, _ ui.Tabular, gvr *client.GVR, fqn string) {
 		return
 	}
 
-	ns, _ := client.Namespaced(fqn)
-	if err := app.Config.SetActiveNamespace(ns); err != nil {
-		slog.Error("Unable to set active namespace during show pods", slogs.Error, err)
-	}
 	v := NewJob(client.JobGVR)
-	v.SetContextFn(jobCtx(fqn, string(cj.UID)))
+	ownNamespaceOf(v, fqn)
+	cluster, _ := clusterOf(fqn)
+	v.SetContextFn(pinned(cluster, jobCtx(plain, string(cj.UID))))
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}
@@ -93,29 +96,30 @@ func (c *CronJob) triggerCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(fqns) == 0 {
 		return evt
 	}
-	msg := fmt.Sprintf("Trigger CronJob: %s?", fqns[0])
+	msg := fmt.Sprintf("Trigger CronJob: %s?", c.App().displayPath(fqns[0]))
 	if len(fqns) > 1 {
 		msg = fmt.Sprintf("Trigger %d CronJobs?", len(fqns))
 	}
 	d := c.App().Styles.Dialog()
 	dialog.ShowConfirm(&d, c.App().Content.Pages, "Confirm Job Trigger", msg, func() {
-		res, err := dao.AccessorFor(c.App().factory, c.GVR())
-		if err != nil {
-			c.App().Flash().Err(fmt.Errorf("no accessor for %q", c.GVR()))
-			return
-		}
-		runner, ok := res.(dao.Runnable)
-		if !ok {
-			c.App().Flash().Err(fmt.Errorf("expecting a job runner resource for %q", c.GVR()))
-			return
-		}
-
-		for _, fqn := range fqns {
-			if err := runner.Run(fqn); err != nil {
-				c.App().Flash().Errf("CronJob trigger failed for %s: %v", fqn, err)
-			} else {
-				c.App().Flash().Infof("Triggered Job %s %s", c.GVR(), fqn)
+		_, errs := c.App().perRow("trigger", fqns, func(r rowRef, fqn string) error {
+			res, err := dao.AccessorFor(r.Factory, c.GVR())
+			if err != nil {
+				return fmt.Errorf("no accessor for %q", c.GVR())
 			}
+			runner, ok := res.(dao.Runnable)
+			if !ok {
+				return fmt.Errorf("expecting a job runner resource for %q", c.GVR())
+			}
+			if err := runner.Run(r.Path); err != nil {
+				return err
+			}
+			c.App().Flash().Infof("Triggered Job %s %s", c.GVR(), c.App().displayPath(fqn))
+
+			return nil
+		})
+		if len(errs) > 0 {
+			c.App().Flash().Errf("CronJob trigger failed for %s", joinErrs(errs))
 		}
 	}, func() {})
 
@@ -130,7 +134,13 @@ func (c *CronJob) toggleSuspendCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	cell := table.GetCell(c.GetTable().GetSelectedRowIndex(), c.GetTable().NameColIndex()+2)
+	// The column follows its header: a merged table has other columns in front.
+	suspendCol, ok := c.GetTable().HeaderIndex("SUSPEND")
+	if !ok {
+		c.App().Flash().Errf("Unable to assert current status")
+		return nil
+	}
+	cell := table.GetCell(c.GetTable().GetSelectedRowIndex(), suspendCol)
 
 	if cell == nil {
 		c.App().Flash().Errf("Unable to assert current status")
@@ -153,11 +163,16 @@ func (c *CronJob) showSuspendDialog(cell *tview.TableCell, sel string) {
 	}
 
 	d := c.App().Styles.Dialog()
-	dialog.ShowConfirm(&d, c.App().Content.Pages, title, sel, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), c.App().Conn().Config().CallTimeout())
+	dialog.ShowConfirm(&d, c.App().Content.Pages, title, c.App().displayPath(sel), func() {
+		ref, err := c.App().mutate(strings.ToLower(title), sel)
+		if err != nil {
+			c.App().Flash().Err(err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), ref.Conn.Config().CallTimeout())
 		defer cancel()
 
-		res, err := dao.AccessorFor(c.App().factory, c.GVR())
+		res, err := dao.AccessorFor(ref.Factory, c.GVR())
 		if err != nil {
 			c.App().Flash().Err(fmt.Errorf("no accessor for %q", c.GVR()))
 			return
@@ -169,7 +184,7 @@ func (c *CronJob) showSuspendDialog(cell *tview.TableCell, sel string) {
 			return
 		}
 
-		if err := cronJob.ToggleSuspend(ctx, sel); err != nil {
+		if err := cronJob.ToggleSuspend(ctx, ref.Path); err != nil {
 			c.App().Flash().Errf("Cronjob %s failed for %v", strings.ToLower(title), err)
 			return
 		}

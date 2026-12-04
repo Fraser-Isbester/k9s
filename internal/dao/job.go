@@ -43,11 +43,14 @@ func (j *Job) ListImages(_ context.Context, fqn string) ([]string, error) {
 
 // List returns a collection of resources.
 func (j *Job) List(ctx context.Context, ns string) ([]runtime.Object, error) {
+	ctrl, _ := ctx.Value(internal.KeyPath).(string)
+	if _, err := j.local(ctrl); err != nil {
+		return nil, err
+	}
 	oo, err := j.Resource.List(ctx, ns)
 	if err != nil {
 		return nil, err
 	}
-	ctrl, _ := ctx.Value(internal.KeyPath).(string)
 	_, n := client.Namespaced(ctrl)
 
 	ll := make([]runtime.Object, 0, 10)
@@ -74,6 +77,9 @@ func (j *Job) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 
 // TailLogs tail logs for all pods represented by this Job.
 func (j *Job) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error) {
+	if _, err := j.local(opts.Path); err != nil {
+		return nil, err
+	}
 	o, err := j.getFactory().Get(j.gvr, opts.Path, true, labels.Everything())
 	if err != nil {
 		return nil, err
@@ -109,6 +115,10 @@ func (j *Job) GetInstance(fqn string) (*batchv1.Job, error) {
 
 // ScanSA scans for serviceaccount refs.
 func (j *Job) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := j.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := j.getFactory().List(j.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -135,6 +145,10 @@ func (j *Job) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
 
 // Scan scans for resource references.
 func (j *Job) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := j.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := j.getFactory().List(j.gvr, ns, wait, labels.Everything())
 	if err != nil {

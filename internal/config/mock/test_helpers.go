@@ -11,11 +11,11 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
-	"github.com/stretchr/testify/require"
 	version "k8s.io/apimachinery/pkg/version"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	disk "k8s.io/client-go/discovery/cached/disk"
@@ -25,6 +25,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 	versioned "k8s.io/metrics/pkg/client/clientset/versioned"
 )
+
+var contextsDir sync.Once
 
 func EnsureDir(d string) error {
 	if _, err := os.Stat(d); errors.Is(err, fs.ErrNotExist) {
@@ -38,12 +40,19 @@ func EnsureDir(d string) error {
 }
 
 func NewMockConfig(t testing.TB) *config.Config {
-	if _, err := os.Stat("/tmp/test"); err == nil {
-		if e := os.RemoveAll("/tmp/test"); e != nil {
-			require.NoError(t, e)
+	// One contexts dir per test binary, emptied for each test. Packages run in
+	// parallel and must not share it; the global is written once because
+	// goroutines left behind by earlier tests may still read it.
+	contextsDir.Do(func() {
+		d, err := os.MkdirTemp("", "k9s-test-contexts-")
+		if err != nil {
+			t.Fatalf("contexts dir: %s", err)
 		}
+		config.AppContextsDir = d
+	})
+	if err := EnsureDir(config.AppContextsDir); err != nil {
+		t.Fatalf("contexts dir: %s", err)
 	}
-	config.AppContextsDir = "/tmp/test"
 	cl, ct := "cl-1", "ct-1-1"
 	flags := genericclioptions.ConfigFlags{
 		ClusterName: &cl,
@@ -142,9 +151,6 @@ func (mockConnection) Dial() (kubernetes.Interface, error) {
 }
 func (mockConnection) DialLogs() (kubernetes.Interface, error) {
 	return nil, nil
-}
-func (mockConnection) SwitchContext(string) error {
-	return nil
 }
 func (mockConnection) CachedDiscovery() (*disk.CachedDiscoveryClient, error) {
 	return nil, nil

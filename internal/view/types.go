@@ -25,8 +25,10 @@ const (
 )
 
 type (
-	// EnvFunc represent the current view exposed environment.
-	EnvFunc func() Env
+	// EnvFunc represent the current view exposed environment. It fails if the
+	// cluster the selected row belongs to can't be resolved: an environment
+	// never mixes the identity of one cluster with the row of another.
+	EnvFunc func() (Env, error)
 
 	// BoostActionsFunc extends viewer keyboard actions.
 	BoostActionsFunc func(ui.KeyActions)
@@ -34,8 +36,8 @@ type (
 	// EnterFunc represents an enter key action.
 	EnterFunc func(app *App, model ui.Tabular, gvr *client.GVR, path string)
 
-	// LogOptionsFunc returns the active log options.
-	LogOptionsFunc func(bool) (*dao.LogOptions, error)
+	// LogOptionsFunc returns the log options of a row path.
+	LogOptionsFunc func(path string, prev bool) (*dao.LogOptions, error)
 
 	// ContextFunc enhances a given context.
 	ContextFunc func(context.Context) context.Context
@@ -99,6 +101,10 @@ type ResourceViewer interface {
 
 	// SetInstance sets a parent FQN
 	SetInstance(string)
+
+	// SetOwnNamespace has the view list in a namespace of its own, leaving the
+	// active namespace, which the user alone switches, as it is.
+	SetOwnNamespace(string)
 
 	// SetCommand sets the current command.
 	SetCommand(*cmd.Interpreter)

@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,6 +19,8 @@ import (
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -37,6 +38,7 @@ var ExitStatus = ""
 const (
 	splashDelay      = 1 * time.Second
 	clusterRefresh   = 15 * time.Second
+	clusterRetryMax  = 2 * time.Minute
 	clusterInfoWidth = 50
 	clusterInfoPad   = 15
 )
@@ -52,10 +54,10 @@ type App struct {
 	clusterModel  *model.ClusterInfo
 	cmdHistory    *model.History
 	filterHistory *model.History
-	conRetry      int32
 	showHeader    bool
 	showLogo      bool
 	showCrumbs    bool
+	fleetState
 }
 
 // NewApp returns a K9s app instance.
@@ -88,7 +90,13 @@ func (a *App) UpdateClusterInfo() {
 
 // ConOK checks the connection is cool, returns false otherwise.
 func (a *App) ConOK() bool {
-	return atomic.LoadInt32(&a.conRetry) == 0
+	s := a.primarySession()
+	if s == nil {
+		return true
+	}
+	st := s.Health()
+
+	return st == fleet.Connecting || st == fleet.Ready
 }
 
 // Init initializes the application.
@@ -111,9 +119,11 @@ func (a *App) Init(version string, _ int) error {
 	if a.Conn() != nil {
 		ns := a.Config.ActiveNamespace()
 		a.factory = watch.NewFactory(a.Conn())
+		a.initFleet()
 		a.initFactory(ns)
 
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
+		a.clusterModel.SetFleetSource(a.fleetView)
 		a.clusterModel.AddListener(a.clusterInfo())
 		a.clusterModel.AddListener(a.statusIndicator())
 		if a.Conn().ConnectionOK() {
@@ -196,6 +206,10 @@ func (a *App) suggestCommand() model.SuggestionFunc {
 	contextNames, err := a.contextNames()
 	if err != nil {
 		slog.Error("Failed to list contexts", slogs.Error, err)
+	}
+	// Named fleets are selected like contexts: `ctx fleet:prod`.
+	for _, n := range a.fleetNames() {
+		contextNames = append(contextNames, "fleet:"+n)
 	}
 
 	return func(s string) (entries sort.StringSlice) {
@@ -341,7 +355,12 @@ func (a *App) Resume() {
 	var ctx context.Context
 	ctx, a.cancelFn = context.WithCancel(context.Background())
 
-	go a.clusterUpdater(ctx)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.clusterUpdater(ctx)
+	}()
+	a.startFleet(ctx)
 
 	if a.Config.K9s.UI.Reactive {
 		if err := a.ConfigWatcher(ctx, a); err != nil {
@@ -360,18 +379,19 @@ func (a *App) Resume() {
 }
 
 func (a *App) clusterUpdater(ctx context.Context) {
-	if a.Conn() == nil || !a.Conn().ConnectionOK() || a.factory == nil || a.clusterModel == nil {
+	if a.Conn() == nil || (!a.Conn().ConnectionOK() && !a.fleetMode()) || a.factory == nil || a.clusterModel == nil {
 		slog.Debug("Skipping cluster updater - no valid connection")
 		return
 	}
 
-	if err := a.refreshCluster(ctx); err != nil {
-		slog.Error("Cluster updater failed!", slogs.Error, err)
-		return
-	}
-
-	bf := model.NewExpBackOff(ctx, clusterRefresh, 2*time.Minute)
+	bf := model.NewExpBackOff(ctx, clusterRefresh, clusterRetryMax)
 	delay := clusterRefresh
+	if err := a.refreshCluster(ctx); err != nil {
+		slog.Warn("Cluster check failed. Will keep retrying", slogs.Error, err)
+		if delay = bf.NextBackOff(); delay == backoff.Stop {
+			delay = clusterRetryMax
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -379,10 +399,9 @@ func (a *App) clusterUpdater(ctx context.Context) {
 			return
 		case <-time.After(delay):
 			if err := a.refreshCluster(ctx); err != nil {
-				slog.Error("Cluster updates failed. Giving up ;(", slogs.Error, err)
+				slog.Warn("Cluster check failed. Will keep retrying", slogs.Error, err)
 				if delay = bf.NextBackOff(); delay == backoff.Stop {
-					a.BailOut(1)
-					return
+					delay = clusterRetryMax
 				}
 			} else {
 				bf.Reset()
@@ -392,16 +411,27 @@ func (a *App) clusterUpdater(ctx context.Context) {
 	}
 }
 
-func (a *App) refreshCluster(context.Context) error {
-	if a.Conn() == nil || a.factory == nil || a.clusterModel == nil {
+func (a *App) refreshCluster(ctx context.Context) error {
+	sess := a.primarySession()
+	if sess == nil || a.factory == nil || a.clusterModel == nil {
 		return nil
 	}
+	// Other clusters are checked on their own goroutines: a slow one must not
+	// hold up the primary.
+	a.goCheckFleet(ctx)
 
 	c := a.Content.Top()
-	if ok := a.Conn().CheckConnectivity(); ok {
-		if atomic.LoadInt32(&a.conRetry) > 0 {
-			atomic.StoreInt32(&a.conRetry, 0)
+	prev := sess.Health()
+	state := sess.Check()
+	maxConnRetry := a.Config.K9s.MaxConnRetry
+	count := sess.Failures()
+
+	switch state {
+	case fleet.Ready:
+		if prev == fleet.Degraded || prev == fleet.Failed {
+			slog.Info("K8s connectivity restored", slogs.State, prev.String())
 			a.Status(model.FlashInfo, "K8s connectivity OK")
+			a.Flash().Info("K8s connectivity restored")
 			if c != nil {
 				c.Start()
 			}
@@ -409,22 +439,30 @@ func (a *App) refreshCluster(context.Context) error {
 			a.ClearStatus(true)
 		}
 		a.factory.ValidatePortForwards()
-	} else if c != nil {
-		atomic.AddInt32(&a.conRetry, 1)
-		c.Stop()
-	}
+		if prev == fleet.Failed && a.fleetMode() {
+			// A primary that was down at startup has no informers yet.
+			a.wg.Add(1)
+			go func() {
+				defer a.wg.Done()
+				a.activateSession(sess)
+			}()
+		}
+	case fleet.Degraded, fleet.Failed:
+		if prev == fleet.Connecting || prev == fleet.Ready {
+			if c != nil {
+				c.Stop()
+			}
+		}
+		if state == fleet.Failed {
+			if prev != fleet.Failed {
+				slog.Error("K8s cluster unreachable", slogs.Retry, count, slogs.MaxRetries, maxConnRetry)
+				a.Flash().Errf("K8s cluster unreachable after %d attempts. k9s will keep retrying", count)
+			}
+			a.Status(model.FlashErr, "K8s unreachable, retrying")
+		} else {
+			a.Status(model.FlashWarn, fmt.Sprintf("Dial K8s Toast [%d/%d]", count, maxConnRetry))
+		}
 
-	count, maxConnRetry := atomic.LoadInt32(&a.conRetry), a.Config.K9s.MaxConnRetry
-	if count >= maxConnRetry {
-		slog.Error("Conn check failed. Bailing out!",
-			slogs.Retry, count,
-			slogs.MaxRetries, maxConnRetry,
-		)
-		ExitStatus = fmt.Sprintf("Lost K8s connection (%d). Bailing out!", count)
-		a.BailOut(1)
-	}
-	if count > 0 {
-		a.Status(model.FlashWarn, fmt.Sprintf("Dial K8s Toast [%d/%d]", count, maxConnRetry))
 		return fmt.Errorf("conn check failed (%d/%d)", count, maxConnRetry)
 	}
 
@@ -454,78 +492,28 @@ func (a *App) switchNS(ns string) error {
 		return err
 	}
 
-	return a.factory.SetActiveNS(ns)
+	return a.setActiveNS(ns)
 }
 
+// switchContext switches to the context, or fleet, asked for by the command.
 func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
-	contextName, ok := ci.HasContext()
-	if (!ok || a.Config.ActiveContextName() == contextName) && !force {
+	arg, ok := ci.HasContext()
+	if !ok {
 		return nil
 	}
-	a.Halt()
-	defer a.Resume()
-	{
-		a.Config.Reset()
-		ct, err := a.Config.ActivateContext(contextName)
-		if err != nil {
-			return err
-		}
-		if cns, ok := ci.NSArg(); ok {
-			ct.Namespace.Active = cns
-		}
-		p := cmd.NewInterpreter(a.Config.ActiveView())
-		p.ResetContextArg()
-		if p.IsContextCmd() {
-			a.Config.SetActiveView(client.PodGVR.String())
-		}
-		ns := a.Config.ActiveNamespace()
-		_, nsExplicit := ci.NSArg()
-		if !nsExplicit && !a.Conn().IsValidNamespace(ns) {
-			slog.Warn("Unable to validate namespace", slogs.Namespace, ns)
-			if err := a.Config.SetActiveNamespace(ns); err != nil {
-				return err
-			}
-		}
-		a.Flash().Infof("Using %q namespace", ns)
-
-		if err := a.Config.Save(true); err != nil {
-			slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
-		}
-
-		if a.factory == nil && a.Conn() != nil {
-			a.factory = watch.NewFactory(a.Conn())
-			a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)
-			a.clusterModel.AddListener(a.clusterInfo())
-			a.clusterModel.AddListener(a.statusIndicator())
-		}
-
-		if a.factory != nil {
-			a.initFactory(ns)
-		}
-
-		if err := a.command.Reset(a.Config.ContextAliasesPath(), true); err != nil {
-			return err
-		}
-
-		slog.Debug("Switching Context",
-			slogs.Context, contextName,
-			slogs.Namespace, ns,
-			slogs.View, a.Config.ActiveView(),
-		)
-		a.Flash().Infof("Switching context to %q::%q", contextName, ns)
-		a.ReloadStyles()
-		a.gotoResource(a.Config.ActiveView(), "", true, true)
-		if a.clusterModel != nil {
-			go a.clusterModel.Reset(a.factory)
-		}
+	sel, err := a.selectionFor(arg)
+	if err != nil {
+		return err
 	}
 
-	return nil
+	return a.applyFleet(sel, ci, force)
 }
 
 func (a *App) initFactory(ns string) {
-	a.factory.Terminate()
-	a.factory.Start(ns)
+	for _, f := range a.factories() {
+		f.Terminate()
+		f.Start(ns)
+	}
 }
 
 // BailOut exists the application.
@@ -541,6 +529,7 @@ func (a *App) BailOut(exitCode int) {
 	}
 
 	a.stopImgScanner()
+	a.closeFleet()
 	a.factory.Terminate()
 	a.App.BailOut(exitCode)
 }
@@ -818,4 +807,13 @@ func (a *App) clusterInfo() *ClusterInfo {
 
 func (a *App) statusIndicator() *ui.StatusIndicator {
 	return a.Views()["statusIndicator"].(*ui.StatusIndicator)
+}
+
+// resMeta returns the resource metadata bound to this app's factory.
+func (a *App) resMeta() *dao.Meta {
+	if a.factory == nil {
+		return dao.MetaFor(nil)
+	}
+
+	return dao.MetaFor(a.factory)
 }

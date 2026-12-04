@@ -164,7 +164,6 @@ func (*pfConn) Config() *client.Config                                { return n
 func (c *pfConn) Dial() (kubernetes.Interface, error)                 { return nil, c.dialErr }
 func (*pfConn) DialLogs() (kubernetes.Interface, error)               { return nil, nil }
 func (*pfConn) ConnectionOK() bool                                    { return true }
-func (*pfConn) SwitchContext(string) error                            { return nil }
 func (*pfConn) CachedDiscovery() (*disk.CachedDiscoveryClient, error) { return nil, nil }
 func (*pfConn) RestConfig() (*restclient.Config, error) {
 	return nil, fmt.Errorf("mock: no real cluster")

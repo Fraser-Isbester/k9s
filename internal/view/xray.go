@@ -70,12 +70,12 @@ func (x *Xray) Init(ctx context.Context) error {
 	x.SetKeyListenerFn(x.keyEntered)
 
 	var err error
-	x.meta, err = dao.MetaAccess.MetaFor(x.gvr)
-	if err != nil {
+	if x.app, err = extractApp(ctx); err != nil {
 		return err
 	}
 
-	if x.app, err = extractApp(ctx); err != nil {
+	x.meta, err = x.app.resMeta().MetaFor(x.gvr)
+	if err != nil {
 		return err
 	}
 
@@ -119,6 +119,9 @@ func (x *Xray) ExtraHints() map[string]string {
 
 // SetInstance sets specific resource instance.
 func (*Xray) SetInstance(string) {}
+
+// SetOwnNamespace is not supported.
+func (*Xray) SetOwnNamespace(string) {}
 
 func (x *Xray) bindDangerousKeys(aa *ui.KeyActions) {
 	if client.Can(x.meta.Verbs, "edit") {
@@ -176,7 +179,7 @@ func (x *Xray) refreshActions() {
 
 	gvr := spec.GVR()
 	var err error
-	x.meta, err = dao.MetaAccess.MetaFor(gvr)
+	x.meta, err = x.app.resMeta().MetaFor(gvr)
 	if err != nil {
 		slog.Warn("No meta found!",
 			slogs.GVR, gvr,
@@ -266,12 +269,12 @@ func (x *Xray) EnvFn() EnvFunc {
 	return x.envFn
 }
 
-func (x *Xray) k9sEnv() Env {
+func (x *Xray) k9sEnv() (Env, error) {
 	env := k8sEnv(x.app.Conn().Config())
 
 	spec := x.selectedSpec()
 	if spec == nil {
-		return env
+		return env, nil
 	}
 
 	env["FILTER"] = x.CmdBuff().GetText()
@@ -291,8 +294,11 @@ func (x *Xray) k9sEnv() Env {
 		env["NAMESPACE"], env["NAME"] = ns, n
 	}
 
-	return env
+	return env, nil
 }
+
+// RowPath returns the path of a row, which is the primary's.
+func (*Xray) RowPath(path string) string { return path }
 
 // Aliases returns all available aliases.
 func (x *Xray) Aliases() sets.Set[string] {
@@ -414,7 +420,7 @@ func (x *Xray) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	x.Stop()
 	defer x.Start()
 	{
-		meta, err := dao.MetaAccess.MetaFor(spec.GVR())
+		meta, err := x.app.resMeta().MetaFor(spec.GVR())
 		if err != nil {
 			slog.Warn("No meta found!",
 				slogs.GVR, spec.GVR(),
@@ -566,7 +572,7 @@ func (x *Xray) TreeLoadFailed(err error) {
 }
 
 func (x *Xray) update(node *xray.TreeNode) {
-	root := makeTreeNode(node, x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
+	root := makeTreeNode(node, x.app.resMeta(), x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
 	if node == nil {
 		x.app.QueueUpdateDraw(func() {
 			x.SetRoot(root)
@@ -616,7 +622,7 @@ func (x *Xray) TreeChanged(node *xray.TreeNode) {
 }
 
 func (x *Xray) hydrate(parent *tview.TreeNode, n *xray.TreeNode) {
-	node := makeTreeNode(n, x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
+	node := makeTreeNode(n, x.app.resMeta(), x.ExpandNodes(), x.app.Config.K9s.UI.NoIcons, x.app.Styles)
 	for _, c := range n.Children {
 		x.hydrate(node, c)
 	}
@@ -642,6 +648,8 @@ func (x *Xray) BufferActive(state bool, k model.BufferKind) {
 	x.app.BufferActive(state, k)
 }
 
+// defaultContext builds the model context. Xray reads the primary cluster
+// only, so its context carries no fleet.
 func (x *Xray) defaultContext() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFactory, x.app.factory)
 	ctx = context.WithValue(ctx, internal.KeyFields, "")
@@ -724,6 +732,9 @@ func (x *Xray) styleTitle() string {
 	} else {
 		title = ui.SkinTitle(fmt.Sprintf(ui.NSTitleFmt, base, ns, render.AsThousands(int64(x.Count))), &styles)
 	}
+	if tag := x.app.primaryTag(); tag != "" {
+		title += ui.ClusterTag(tag, &styles)
+	}
 
 	buff := x.CmdBuff().GetText()
 	if buff == "" {
@@ -805,10 +816,10 @@ func rxInverseFilter(q, path string) bool {
 	return true
 }
 
-func makeTreeNode(node *xray.TreeNode, expanded, showIcons bool, styles *config.Styles) *tview.TreeNode {
+func makeTreeNode(node *xray.TreeNode, meta *dao.Meta, expanded, showIcons bool, styles *config.Styles) *tview.TreeNode {
 	n := tview.NewTreeNode("No data...")
 	if node != nil {
-		n.SetText(node.Title(showIcons))
+		n.SetText(node.Title(showIcons, meta))
 		n.SetReference(node.Spec())
 	}
 	n.SetSelectable(true)

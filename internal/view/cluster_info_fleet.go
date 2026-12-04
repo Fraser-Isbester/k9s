@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"fmt"
+
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/render"
+	"github.com/derailed/k9s/internal/ui"
+)
+
+const (
+	degradedColor = "mediumvioletred"
+)
+
+// renderFleet shows the fleet in place of a cluster's identity. A fleet can
+// hold any number of clusters, so the header only tells how many are ready:
+// the contexts view lists them. CPU and MEM are the fleet's as a whole.
+func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
+	f := curr.Fleet
+	name := f.Label()
+	if ic := ui.ROIndicator(c.app.Config.IsReadOnly(), c.app.Config.K9s.UI.NoIcons); ic != "" {
+		name += " " + ic
+	}
+	ready, total := f.Ready(), len(f.Members)
+	name += " " + c.readyText(f, ready, total)
+
+	k9s := curr.K9sVer
+	if curr.K9sLatest != "" {
+		k9s = fmt.Sprintf("%s ⚡️[cadetblue::b]%s", curr.K9sVer, curr.K9sLatest)
+	}
+	cpu, mem := c.warnCell(render.NAValue), c.warnCell(render.NAValue)
+	if f.Measured > 0 {
+		cpu, mem = ui.AsPercDelta(prev.Cpu, curr.Cpu), ui.AsPercDelta(prev.Mem, curr.Mem)
+		if f.Measured < total {
+			// Not every cluster reports its usage: say how many this is about.
+			part := fmt.Sprintf(" (%d/%d)", f.Measured, total)
+			cpu, mem = cpu+part, mem+part
+		}
+		c.setDefCon(curr.Cpu, curr.Mem)
+	}
+
+	rows := []struct{ section, value string }{
+		{"Fleet", name},
+		{"Primary", curr.Context},
+		{"K9s Rev", k9s},
+		{"CPU", cpu},
+		{"MEM", mem},
+	}
+	for i, r := range rows {
+		c.SetCell(i, 0, c.sectionCell(r.section))
+		c.SetCell(i, 1, c.infoCell(r.value))
+	}
+	c.updateStyle()
+}
+
+// readyText reads `(3/3 ready)`, in the color of the worst member.
+func (c *ClusterInfo) readyText(f *model.FleetMeta, ready, total int) string {
+	text := fmt.Sprintf("(%d/%d ready)", ready, total)
+	if ready == total {
+		return text
+	}
+	for _, m := range f.Members {
+		if m.Health == fleet.Failed {
+			return c.warnCell(text) + "[-::-]"
+		}
+	}
+
+	return fmt.Sprintf("[%s::b]%s[-::-]", degradedColor, text)
+}

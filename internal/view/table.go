@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -29,6 +31,13 @@ type Table struct {
 	envFn      EnvFunc
 	bindKeysFn []BindKeysFunc
 	command    *cmd.Interpreter
+
+	pinMx sync.RWMutex
+	// pin is the cluster the table is pinned to, blank if it is not.
+	pin string
+	// pinPaths is true if the rows of a pinned table are resource paths that
+	// the table must qualify with the pin when it hands them out.
+	pinPaths bool
 }
 
 // NewTable returns a new viewer.
@@ -142,10 +151,135 @@ func (t *Table) EnvFn() EnvFunc {
 	return t.envFn
 }
 
-func (t *Table) defaultEnv() Env {
+// Pin returns the cluster the table is pinned to, blank if it is not.
+func (t *Table) Pin() string {
+	t.pinMx.RLock()
+	defer t.pinMx.RUnlock()
+
+	return t.pin
+}
+
+// setPin pins the table to a cluster. A table that lists resources and is not
+// fed qualified rows by the model has them qualified on the way out.
+func (t *Table) setPin(cluster string, qualify bool) {
+	t.pinMx.Lock()
+	defer t.pinMx.Unlock()
+
+	t.pin, t.pinPaths = cluster, qualify
+}
+
+// qualify qualifies a path with the cluster the table is pinned to, unless it
+// is qualified already.
+func (t *Table) qualify(p string) string {
+	t.pinMx.RLock()
+	pin, ok := t.pin, t.pinPaths
+	t.pinMx.RUnlock()
+	if pin == "" || !ok || p == "" {
+		return p
+	}
+	if c, _ := clusterOf(p); c != "" {
+		return p
+	}
+
+	return client.ClusterFQN(pin, p)
+}
+
+// QualifiedPath returns the path of the parent a child table hangs from,
+// qualified with the cluster it lives in.
+func (t *Table) QualifiedPath() string {
+	t.pinMx.RLock()
+	pin := t.pin
+	t.pinMx.RUnlock()
+	if c, _ := clusterOf(t.Path); c != "" || pin == "" || t.Path == "" {
+		return t.Path
+	}
+
+	return client.ClusterFQN(pin, t.Path)
+}
+
+// GetSelectedItem returns the selected row path. The path of a row of a table
+// that is merged across clusters, or pinned to one, names its cluster.
+func (t *Table) GetSelectedItem() string {
+	return t.qualify(t.Table.GetSelectedItem())
+}
+
+// GetSelectedItems returns the marked rows, or else the selected one.
+func (t *Table) GetSelectedItems() []string {
+	// What an action is about to act on, and its confirmation counts, must be
+	// rows that still exist.
+	if t.GetModel() != nil {
+		data := t.GetModel().Peek()
+		t.PruneMarks(func(id string) bool {
+			_, ok := data.FindRow(id)
+			return ok
+		})
+	}
+	items := t.Table.GetSelectedItems()
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = t.qualify(it)
+	}
+
+	return out
+}
+
+// GetSelectedRow returns the entire selected row or nil if nothing selected.
+func (t *Table) GetSelectedRow(path string) *model1.Row {
+	if r := t.Table.GetSelectedRow(path); r != nil {
+		return r
+	}
+	if c, p := clusterOf(path); c != "" {
+		return t.Table.GetSelectedRow(p)
+	}
+
+	return nil
+}
+
+// DeleteMark delete a marked item.
+func (t *Table) DeleteMark(k string) {
+	t.Table.DeleteMark(k)
+	if t.Pin() != "" {
+		t.Table.DeleteMark(plainOf(k))
+	}
+}
+
+// RowCluster returns the cluster a row belongs to: the one its path names, else
+// the one the view is pinned to, else blank for the primary. It is what every
+// consumer of a selected row, qualified or not, asks.
+func (t *Table) RowCluster(path string) string {
+	if c, _ := clusterOf(path); c != "" {
+		return c
+	}
+
+	return t.Pin()
+}
+
+// RowPath returns the path of a row qualified with the cluster the row belongs to.
+func (t *Table) RowPath(path string) string {
+	if path == "" {
+		return path
+	}
+	if c, _ := clusterOf(path); c != "" {
+		return path
+	}
+
+	return client.ClusterFQN(t.Pin(), path)
+}
+
+// rowConfig returns the configuration of the connection to the cluster the
+// row of a path belongs to.
+func (t *Table) rowConfig(path string) (*client.Config, error) {
+	return t.app.rowConfig(client.ClusterFQN(t.RowCluster(path), plainOf(path)))
+}
+
+func (t *Table) defaultEnv() (Env, error) {
 	path := t.GetSelectedItem()
 	row := t.GetSelectedRow(path)
-	env := defaultEnv(t.app.Conn().Config(), path, t.GetModel().Peek().Header(), row)
+	cfg, err := t.rowConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	env := defaultEnv(cfg, path, t.GetModel().Peek().Header(), row)
 	env["FILTER"] = t.CmdBuff().GetText()
 	if env["FILTER"] == "" {
 		env["NAMESPACE"], env["FILTER"] = client.Namespaced(path)
@@ -154,7 +288,7 @@ func (t *Table) defaultEnv() Env {
 	env["RESOURCE_VERSION"] = t.GVR().V()
 	env["RESOURCE_NAME"] = t.GVR().R()
 
-	return env
+	return env, nil
 }
 
 // App returns the current app handle.
@@ -213,7 +347,7 @@ func (t *Table) BufferActive(state bool, k model.BufferKind) {
 }
 
 func (t *Table) saveCmd(*tcell.EventKey) *tcell.EventKey {
-	if path, err := saveTable(t.app.Config.K9s.ContextScreenDumpDir(), t.GVR().R(), t.Path, t.GetFilteredData()); err != nil {
+	if path, err := saveTable(t.app.Config.K9s.ContextScreenDumpDir(), t.GVR().R(), t.app.displayPath(t.QualifiedPath()), t.GetFilteredData()); err != nil {
 		t.app.Flash().Err(err)
 	} else {
 		t.app.Flash().Infof("File saved successfully: %q", render.Truncate(filepath.Base(path), 50))

@@ -62,6 +62,9 @@ func (d *Deployment) Restart(ctx context.Context, path string, opts *metav1.Patc
 
 // TailLogs tail logs for all pods represented by this Deployment.
 func (d *Deployment) TailLogs(ctx context.Context, opts *LogOptions) ([]LogChan, error) {
+	if _, err := d.local(opts.Path); err != nil {
+		return nil, err
+	}
 	dp, err := d.GetInstance(opts.Path)
 	if err != nil {
 		return nil, err
@@ -101,6 +104,10 @@ func (d *Deployment) GetInstance(fqn string) (*appsv1.Deployment, error) {
 
 // ScanSA scans for serviceaccount refs.
 func (d *Deployment) ScanSA(_ context.Context, fqn string, wait bool) (Refs, error) {
+	fqn, err := d.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := d.getFactory().List(d.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -127,6 +134,10 @@ func (d *Deployment) ScanSA(_ context.Context, fqn string, wait bool) (Refs, err
 
 // Scan scans for resource references.
 func (d *Deployment) Scan(_ context.Context, gvr *client.GVR, fqn string, wait bool) (Refs, error) {
+	fqn, err := d.local(fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(fqn)
 	oo, err := d.getFactory().List(d.gvr, ns, wait, labels.Everything())
 	if err != nil {
@@ -199,6 +210,10 @@ func (d *Deployment) GetPodSpec(path string) (*v1.PodSpec, error) {
 
 // SetImages sets container images.
 func (d *Deployment) SetImages(ctx context.Context, path string, imageSpecs ImageSpecs) error {
+	path, err := d.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := d.Client().CanI(ns, d.gvr, n, client.PatchAccess)
 	if err != nil {
@@ -359,6 +374,10 @@ func containerHasConfigMap(envFrom []v1.EnvFromSource, env []v1.EnvVar, name str
 }
 
 func scaleRes(ctx context.Context, f Factory, gvr *client.GVR, path string, replicas int32) error {
+	path, err := LocalPath(f, path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := f.Client().CanI(ns, client.NewGVR(gvr.String()+":scale"), n, []string{client.GetVerb, client.UpdateVerb})
 	if err != nil {
@@ -396,6 +415,10 @@ func scaleRes(ctx context.Context, f Factory, gvr *client.GVR, path string, repl
 }
 
 func restartRes[T runtime.Object](ctx context.Context, f Factory, gvr *client.GVR, path string, opts *metav1.PatchOptions) error {
+	path, err := LocalPath(f, path)
+	if err != nil {
+		return err
+	}
 	o, err := f.Get(gvr, path, true, labels.Everything())
 	if err != nil {
 		return err

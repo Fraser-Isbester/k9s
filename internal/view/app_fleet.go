@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/slogs"
+	"github.com/derailed/k9s/internal/watch"
+)
+
+const (
+	// fleetCheckTimeout bounds how long a health check round waits on members.
+	fleetCheckTimeout = 15 * time.Second
+	maxErrLen         = 60
+)
+
+// fleetState holds the bookkeeping of the app's fleet.
+type fleetState struct {
+	fleet *fleet.Fleet
+
+	fleetMx    sync.Mutex
+	dialed     bool
+	dialCancel context.CancelFunc
+	dialDone   chan struct{}
+	seen       map[fleet.ClusterName]fleet.Health
+	checking   map[fleet.ClusterName]bool
+	// faults remembers the clusters a merged table reported bad, so each is flashed once.
+	faults map[string]model.ClusterState
+	wg     sync.WaitGroup
+
+	// flashFn shows a message through the UI event loop. Tests replace it.
+	flashFn func(model.FlashLevel, string)
+	// checkTimeout overrides fleetCheckTimeout.
+	checkTimeout time.Duration
+	// dialCtx is the context the background dials follow. It is the one
+	// given to startFleet.
+	dialCtx context.Context
+	// dialer overrides how the fleet connects to its members. Tests set it.
+	dialer fleet.Dialer
+	// restartFn, if set, is told each time the views are asked to restart.
+	restartFn func()
+	// mesh holds what the Istio features keep.
+	mesh meshState
+}
+
+// Fleet returns the clusters the app is connected to. The primary connection
+// is its first session.
+func (a *App) Fleet() *fleet.Fleet {
+	return a.fleet
+}
+
+// initFleet creates the fleet and adopts the primary connection and factory
+// as its first session. A connection that is not usable yet is not adopted: the
+// fleet stays empty, as k9s can run without a reachable cluster. In fleet mode
+// the configured primary is adopted all the same, as a failed member: it keeps
+// being the primary once it recovers, and actions on its rows fail clearly until then.
+func (a *App) initFleet() {
+	conn := a.Conn()
+	a.fleet = fleet.New(conn.Config(), fleet.Options{
+		Dialer:    a.dialer,
+		ProxyFor:  a.Config.K9s.ContextProxy,
+		FailAfter: int(a.Config.K9s.MaxConnRetry),
+		OnReady:   a.activateSession,
+	})
+	if !conn.ConnectionOK() && !a.fleetMode() {
+		slog.Warn("Primary connection is not ready. Starting with an empty fleet")
+		return
+	}
+	s, err := a.fleet.Adopt(conn, a.factory)
+	if err != nil {
+		slog.Error("Unable to adopt the primary connection", slogs.Error, err)
+		return
+	}
+	if err := a.fleet.SetPrimary(s.Name()); err != nil {
+		slog.Error("Unable to set the primary cluster", slogs.Error, err)
+	}
+	a.noteSeen(s.Name(), s.Health())
+}
+
+// fleetMode returns true if the app was asked to work with several clusters,
+// whether or not they are all connected yet.
+func (a *App) fleetMode() bool {
+	return a.Config.FleetSelection().IsFleet() || a.isFleet()
+}
+
+// isValidNS checks a namespace exists. With a fleet, a namespace need not
+// exist everywhere: one ready cluster knowing it is enough.
+func (a *App) isValidNS(ns string) bool {
+	if !a.isFleet() {
+		return a.Conn().IsValidNamespace(ns)
+	}
+	for _, s := range a.fleet.Ready() {
+		if c := s.Conn(); c != nil && c.IsValidNamespace(ns) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (a *App) primarySession() *fleet.Session {
+	if a.fleet == nil {
+		return nil
+	}
+
+	return a.fleet.Primary()
+}
+
+// factories returns the factory of every connected session, plus the app's own
+// if it is not part of the fleet.
+func (a *App) factories() []*watch.Factory {
+	var ff []*watch.Factory
+	if a.fleet != nil {
+		for _, s := range a.fleet.Sessions() {
+			if f := s.Factory(); f != nil {
+				ff = append(ff, f)
+			}
+		}
+	}
+	if a.factory != nil && !slices.Contains(ff, a.factory) {
+		ff = append(ff, a.factory)
+	}
+
+	return ff
+}
+
+// setActiveNS applies a namespace to every factory. Only a failure on the
+// app's own factory is reported: others merely get logged.
+func (a *App) setActiveNS(ns string) error {
+	var err error
+	for _, f := range a.factories() {
+		e := f.SetActiveNS(ns)
+		switch {
+		case e == nil:
+		case f == a.factory:
+			err = e
+		default:
+			slog.Warn("Unable to set namespace on cluster",
+				slogs.Context, f.Client().ActiveContext(), slogs.Namespace, ns, slogs.Error, e)
+		}
+	}
+
+	return err
+}
+
+// activateSession starts a connected session's factory for the active
+// namespace and loads its resource metadata.
+func (a *App) activateSession(s *fleet.Session) {
+	f := s.Factory()
+	if f == nil {
+		return
+	}
+	f.Terminate()
+	f.Start(a.Config.ActiveNamespace())
+	if err := s.Meta().LoadResources(f); err != nil {
+		slog.Warn("Unable to load resources", slogs.Context, s.Context(), slogs.Error, err)
+	}
+	a.noteSeen(s.Name(), fleet.Ready)
+}
+
+// startFleet dials the other members of a fleet in the background, once, until
+// ctx is done.
+func (a *App) startFleet(ctx context.Context) {
+	if a.fleet == nil {
+		return
+	}
+	a.fleetMx.Lock()
+	a.dialCtx = ctx
+	if !a.Config.FleetSelection().IsFleet() || a.dialed {
+		a.fleetMx.Unlock()
+		return
+	}
+	a.dialed = true
+	dctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	prev := a.dialCancel
+	a.dialCancel = func() {
+		if prev != nil {
+			prev()
+		}
+		cancel()
+	}
+	a.dialDone = done
+	a.wg.Add(1)
+	a.fleetMx.Unlock()
+
+	go func() {
+		defer a.wg.Done()
+		defer close(done)
+		defer cancel()
+		if err := a.dialFleet(dctx); err != nil && ctx.Err() != nil {
+			// Interrupted: let the next Resume try again.
+			a.fleetMx.Lock()
+			a.dialed = false
+			a.fleetMx.Unlock()
+		}
+	}()
+}
+
+// dialFleet connects the members that are not the primary and flashes a
+// summary. It returns an error only if ctx ended before dialing completed.
+func (a *App) dialFleet(ctx context.Context) error {
+	sel := a.Config.FleetSelection()
+	primary := a.Conn().ActiveContext()
+	others := slices.DeleteFunc(slices.Clone(sel.Contexts), func(c string) bool { return c == primary })
+
+	err := a.fleet.Dial(ctx, others...)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, s := range a.fleet.Sessions() {
+		a.noteSeen(s.Name(), s.Health())
+	}
+	if err != nil {
+		a.flash(model.FlashWarn, fmt.Sprintf("Fleet %s: %v", fleetLabel(sel), err))
+		return nil
+	}
+	// Restart first: the summary must be what stays on screen afterwards.
+	a.restartTop()
+	lvl, msg := a.fleetSummary(sel)
+	a.flash(lvl, msg)
+
+	return nil
+}
+
+// restartTop makes the view on top pick up the fleet that was just dialed: its
+// model context is built when it starts.
+func (a *App) restartTop() {
+	if !a.isFleet() {
+		return
+	}
+	a.refreshViews()
+}
+
+// refreshViews restarts the view on top, whose merged tables then add or drop
+// the clusters of the fleet.
+func (a *App) refreshViews() {
+	if a.restartFn != nil {
+		a.restartFn()
+	}
+	if a.flashFn != nil || !a.IsRunning() {
+		return
+	}
+	a.QueueUpdateDraw(a.restartTopView)
+}
+
+// restartTopView restarts the view on top, once its marks are forgotten: they
+// were made on the rows of a fleet that is not the one the view restarts with.
+func (a *App) restartTopView() {
+	top := a.Content.Top()
+	if top == nil {
+		return
+	}
+	if m, ok := top.(interface{ ClearMarks() }); ok {
+		m.ClearMarks()
+	}
+	// The summary of the fleet is already on its way to the flash: don't cover it.
+	if q, ok := top.(interface{ quietNextView() }); ok {
+		q.quietNextView()
+	}
+	top.Stop()
+	top.Start()
+}
+
+// flashLater shows a message without ever blocking the caller on the UI loop.
+func (a *App) flashLater(l model.FlashLevel, msg string) {
+	if a.flashFn != nil {
+		a.flashFn(l, msg)
+		return
+	}
+	go a.QueueUpdateDraw(func() {
+		a.Flash().SetMessage(l, msg)
+	})
+}
+
+func fleetLabel(sel config.FleetSelection) string {
+	if sel.Name == "" {
+		return "ad-hoc"
+	}
+
+	return sel.Name
+}
+
+func (a *App) plainFleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg string) {
+	total, ready := len(sel.Contexts), len(a.fleet.Ready())
+	msg = fmt.Sprintf("Fleet %s: %d/%d clusters ready", fleetLabel(sel), ready, total)
+	if ready >= total {
+		return model.FlashInfo, msg
+	}
+
+	var bad []string
+	for _, s := range a.fleet.Sessions() {
+		if s.Health() == fleet.Ready {
+			continue
+		}
+		reason := "unreachable"
+		if err := s.Err(); err != nil {
+			reason = shorten(err.Error())
+		}
+		bad = append(bad, fmt.Sprintf("%s (%s)", a.clusterLabel(string(s.Name())), reason))
+	}
+	skipped := a.fleet.Skipped()
+	for _, n := range slices.Sorted(maps.Keys(skipped)) {
+		if !slices.Contains(sel.Contexts, n) {
+			continue
+		}
+		bad = append(bad, fmt.Sprintf("%s (%s)", n, shorten(skipped[n])))
+	}
+
+	return model.FlashWarn, msg + ": " + strings.Join(bad, ", ")
+}
+
+func shorten(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	if len(s) > maxErrLen {
+		s = s[:maxErrLen] + "..."
+	}
+
+	return s
+}
+
+// flash shows a message through the UI event loop.
+func (a *App) flash(l model.FlashLevel, msg string) {
+	if a.flashFn != nil {
+		a.flashFn(l, msg)
+		return
+	}
+	a.QueueUpdateDraw(func() {
+		a.Flash().SetMessage(l, msg)
+	})
+}
+
+func (a *App) noteSeen(n fleet.ClusterName, h fleet.Health) fleet.Health {
+	a.fleetMx.Lock()
+	defer a.fleetMx.Unlock()
+
+	if a.seen == nil {
+		a.seen = make(map[fleet.ClusterName]fleet.Health)
+	}
+	prev := a.seen[n]
+	a.seen[n] = h
+
+	return prev
+}
+
+func (a *App) beginCheck(n fleet.ClusterName) bool {
+	a.fleetMx.Lock()
+	defer a.fleetMx.Unlock()
+
+	if a.checking[n] {
+		return false
+	}
+	if a.checking == nil {
+		a.checking = make(map[fleet.ClusterName]bool)
+	}
+	a.checking[n] = true
+
+	return true
+}
+
+func (a *App) endCheck(n fleet.ClusterName) {
+	a.fleetMx.Lock()
+	delete(a.checking, n)
+	a.fleetMx.Unlock()
+}
+
+// goCheckFleet checks the non-primary sessions in the background.
+func (a *App) goCheckFleet(ctx context.Context) {
+	if a.fleet == nil || len(a.fleet.Sessions()) < 2 {
+		return
+	}
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.checkFleet(ctx)
+	}()
+}
+
+// checkFleet health checks every session but the primary, concurrently, and
+// waits for them for a bounded time. A member that is slow keeps being checked
+// on its own, and is skipped by later rounds until it answers.
+func (a *App) checkFleet(ctx context.Context) {
+	if a.fleet == nil {
+		return
+	}
+	primary := a.fleet.Primary()
+	var round sync.WaitGroup
+	for _, s := range a.fleet.Sessions() {
+		if s == primary || !a.beginCheck(s.Name()) {
+			continue
+		}
+		round.Add(1)
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			defer round.Done()
+			defer a.endCheck(s.Name())
+			a.checkSession(ctx, s)
+		}()
+	}
+
+	done := make(chan struct{})
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		round.Wait()
+		close(done)
+	}()
+	timeout := cmpDuration(a.checkTimeout, fleetCheckTimeout)
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-time.After(timeout):
+		slog.Warn("Fleet health check timed out", slogs.Duration, timeout)
+	}
+}
+
+func cmpDuration(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+
+	return def
+}
+
+func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
+	if s.Conn() == nil {
+		// Never reached, or lost: dial again, on the check cadence.
+		if s.Health() != fleet.Failed {
+			return
+		}
+		if err := a.fleet.Redial(ctx, s.Name()); err != nil {
+			slog.Debug("Redial failed", slogs.Context, s.Context(), slogs.Error, err)
+			return
+		}
+		a.noteSeen(s.Name(), fleet.Ready)
+		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", a.clusterLabel(string(s.Name()))))
+		return
+	}
+
+	st := s.Check()
+	prev := a.noteSeen(s.Name(), st)
+	switch {
+	case prev == fleet.Ready && (st == fleet.Degraded || st == fleet.Failed):
+		a.flash(model.FlashWarn, fmt.Sprintf("Cluster %s is unreachable", a.clusterLabel(string(s.Name()))))
+	case (prev == fleet.Degraded || prev == fleet.Failed) && st == fleet.Ready:
+		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", a.clusterLabel(string(s.Name()))))
+	}
+}
+
+func keepKey(m map[string]string, k string) map[string]string {
+	if v, ok := m[k]; ok {
+		return map[string]string{k: v}
+	}
+
+	return nil
+}
+
+// closeFleet stops dialing and closes every session.
+func (a *App) closeFleet() {
+	a.fleetMx.Lock()
+	if a.dialCancel != nil {
+		a.dialCancel()
+	}
+	a.fleetMx.Unlock()
+	if a.fleet != nil {
+		a.fleet.Close()
+	}
+}

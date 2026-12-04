@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
@@ -25,6 +26,8 @@ type Config struct {
 	K9s      *K9s `yaml:"k9s" json:"k9s"`
 	conn     client.Connection
 	settings data.KubeSettings
+	fleet    FleetSelection
+	mx       sync.RWMutex
 }
 
 // NewConfig creates a new default config.
@@ -38,6 +41,11 @@ func NewConfig(ks data.KubeSettings) *Config {
 // IsReadOnly returns true if K9s is running in read-only mode.
 func (c *Config) IsReadOnly() bool {
 	return c.K9s.IsReadOnly()
+}
+
+// IsReadOnlyFor returns true if the given context is read-only.
+func (c *Config) IsReadOnlyFor(contextName string) bool {
+	return c.K9s.IsReadOnlyFor(contextName)
 }
 
 // ActiveClusterName returns the corresponding cluster name.
@@ -248,15 +256,27 @@ func (c *Config) SetActiveView(view string) {
 
 // GetConnection return an api server connection.
 func (c *Config) GetConnection() client.Connection {
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+
 	return c.conn
 }
 
 // SetConnection set an api server connection.
+// A connection is bound to one context, so the kube settings are repointed to
+// the connection's own config.
 func (c *Config) SetConnection(conn client.Connection) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
 	c.conn = conn
-	if conn != nil {
-		c.K9s.resetConnection(conn)
+	if conn == nil {
+		return
 	}
+	if cc := conn.Config(); cc != nil {
+		c.settings = cc
+	}
+	c.K9s.resetConnection(conn, c.settings)
 }
 
 func (c *Config) ActiveContextName() string {

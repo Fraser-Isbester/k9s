@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/tview"
@@ -68,7 +69,7 @@ func (c *Crumbs) refresh(crumbs []string) {
 		}
 		_, _ = fmt.Fprintf(c, "[%s:%s:b] <%s> [-:%s:-] ",
 			c.styles.Frame().Crumb.FgColor,
-			bgColor, strings.ReplaceAll(strings.ToLower(crumb), " ", ""),
+			bgColor, strings.ReplaceAll(strings.ToLower(client.ScrubClusterSep(crumb)), " ", ""),
 			c.styles.Body().BgColor)
 	}
 }

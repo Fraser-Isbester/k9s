@@ -33,7 +33,9 @@ func TestShowPrompt(t *testing.T) {
 		p := ui.NewPages()
 		a.SetRoot(p, false)
 
-		go ShowPrompt(new(config.Dialog), p, "Running", "Pod", func(ctx context.Context) {
+		done := make(chan struct{})
+		ShowPrompt(new(config.Dialog), p, "Running", "Pod", func(ctx context.Context) {
+			defer close(done)
 			select {
 			case <-time.After(time.Second):
 				t.Errorf("expected cancellations")
@@ -41,10 +43,13 @@ func TestShowPrompt(t *testing.T) {
 			}
 		}, func() {})
 
-		time.Sleep(time.Second / 2)
 		d := p.GetPrimitive(dialogKey).(*tview.ModalForm)
 		if assert.NotNil(t, d) {
-			d.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, '\n', 0), func(tview.Primitive) {})
+			var setFocus func(tview.Primitive)
+			setFocus = func(p tview.Primitive) { p.Focus(setFocus) }
+			d.Focus(setFocus)
+			d.InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, 0), setFocus)
 		}
+		<-done
 	})
 }

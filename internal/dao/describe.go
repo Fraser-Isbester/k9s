@@ -13,6 +13,10 @@ import (
 
 // Describe describes a resource.
 func Describe(c client.Connection, gvr *client.GVR, path string) (string, error) {
+	path, err := client.LocalPath(c, path)
+	if err != nil {
+		return "", err
+	}
 	mapper := RestMapper{Connection: c}
 	m, err := mapper.ToRESTMapper()
 	if err != nil {

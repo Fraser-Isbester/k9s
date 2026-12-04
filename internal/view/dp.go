@@ -4,8 +4,6 @@
 package view
 
 import (
-	"errors"
-
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/ui"
@@ -37,6 +35,7 @@ func NewDeploy(gvr *client.GVR) ResourceViewer {
 			),
 		),
 	)
+	d.ResourceViewer = NewDriftExtender(d.ResourceViewer)
 	d.AddBindKeysFn(d.bindKeys)
 	d.GetTable().SetEnterFn(d.showPods)
 
@@ -49,17 +48,13 @@ func (d *Deploy) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-func (d *Deploy) logOptions(prev bool) (*dao.LogOptions, error) {
-	path := d.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil, errors.New("you must provide a selection")
-	}
+func (d *Deploy) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 	dp, err := d.getInstance(path)
 	if err != nil {
 		return nil, err
 	}
 
-	return podLogOptions(d.App(), path, prev, &dp.ObjectMeta, &dp.Spec.Template.Spec), nil
+	return podLogOptions(d.App(), plainOf(path), prev, &dp.ObjectMeta, &dp.Spec.Template.Spec), nil
 }
 
 func (d *Deploy) replicaSetsCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -87,10 +82,14 @@ func (d *Deploy) showPods(app *App, _ ui.Tabular, _ *client.GVR, fqn string) {
 }
 
 func (d *Deploy) getInstance(fqn string) (*appsv1.Deployment, error) {
+	f, plain, err := d.App().factoryFor(fqn)
+	if err != nil {
+		return nil, err
+	}
 	var dp dao.Deployment
-	dp.Init(d.App().factory, d.GVR())
+	dp.Init(f, d.GVR())
 
-	return dp.GetInstance(fqn)
+	return dp.GetInstance(plain)
 }
 
 // ----------------------------------------------------------------------------

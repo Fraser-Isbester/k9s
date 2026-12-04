@@ -44,19 +44,25 @@ func scanRefs(evt *tcell.EventKey, a *App, t *Table, gvr *client.GVR) *tcell.Eve
 		return evt
 	}
 
+	f, plain, err := a.factoryFor(path)
+	if err != nil {
+		a.Flash().Err(err)
+		return nil
+	}
+	cluster, _ := clusterOf(path)
 	ctx := context.Background()
-	refs, err := dao.ScanForRefs(refContext(gvr, path, true)(ctx), a.factory)
+	refs, err := dao.ScanForRefs(refContext(gvr, plain, true)(ctx), f)
 	if err != nil {
 		a.Flash().Err(err)
 		return nil
 	}
 	if len(refs) == 0 {
-		a.Flash().Warnf("No references found at this time for %s::%s. Check again later!", gvr, path)
+		a.Flash().Warnf("No references found at this time for %s::%s. Check again later!", gvr, a.displayPath(path))
 		return nil
 	}
-	a.Flash().Infof("Viewing references for %s::%s", gvr, path)
+	a.Flash().Infof("Viewing references for %s::%s", gvr, a.displayPath(path))
 	view := NewReference(client.RefGVR)
-	view.SetContextFn(refContext(gvr, path, false))
+	view.SetContextFn(pinned(cluster, refContext(gvr, plain, false)))
 	if err := a.inject(view, false); err != nil {
 		a.Flash().Err(err)
 	}

@@ -35,7 +35,7 @@ func (s *ScaleExtender) bindKeys(aa *ui.KeyActions) {
 		return
 	}
 
-	meta, err := dao.MetaAccess.MetaFor(s.GVR())
+	meta, err := s.App().resMeta().MetaFor(s.GVR())
 	if err != nil {
 		slog.Error("No meta information found",
 			slogs.GVR, s.GVR(),
@@ -74,7 +74,7 @@ func (s *ScaleExtender) showScaleDialog(paths []string) {
 		return
 	}
 	confirm := tview.NewModalForm("<Scale>", form)
-	msg := fmt.Sprintf("Scale %s %s?", singularize(s.GVR().R()), paths[0])
+	msg := fmt.Sprintf("Scale %s %s?", singularize(s.GVR().R()), s.App().displayPath(paths[0]))
 	if len(paths) > 1 {
 		msg = fmt.Sprintf("Scale [%d] %s?", len(paths), s.GVR().R())
 	}
@@ -109,7 +109,7 @@ func (s *ScaleExtender) replicasFromReady(_ string) (string, error) {
 }
 
 func (s *ScaleExtender) replicasFromScaleSubresource(sel string) (string, error) {
-	res, err := dao.AccessorFor(s.App().factory, s.GVR())
+	res, ref, err := s.App().accessorFor(s.GVR(), sel)
 	if err != nil {
 		return "", err
 	}
@@ -119,10 +119,10 @@ func (s *ScaleExtender) replicasFromScaleSubresource(sel string) (string, error)
 		return "", fmt.Errorf("expecting a replicasGetter resource for %q", s.GVR())
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.App().Conn().Config().CallTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), ref.Conn.Config().CallTimeout())
 	defer cancel()
 
-	replicas, err := replicasGetter.Replicas(ctx, sel)
+	replicas, err := replicasGetter.Replicas(ctx, ref.Path)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +135,7 @@ func (s *ScaleExtender) makeScaleForm(fqns []string) (*tview.Form, error) {
 	if len(fqns) == 1 {
 		// If the CRD resource supports scaling, then first try to
 		// read the replicas directly from the CRD.
-		if meta, _ := dao.MetaAccess.MetaFor(s.GVR()); dao.IsScalable(meta) {
+		if meta, _ := s.App().resMeta().MetaFor(s.GVR()); dao.IsScalable(meta) {
 			replicas, err := s.replicasFromScaleSubresource(fqns[0])
 			if err == nil && replicas != "" {
 				factor = replicas
@@ -177,19 +177,24 @@ func (s *ScaleExtender) makeScaleForm(fqns []string) (*tview.Form, error) {
 			s.App().Flash().Err(err)
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), s.App().Conn().Config().CallTimeout())
-		defer cancel()
-		for _, fqn := range fqns {
-			if err := s.scale(ctx, fqn, int32(count)); err != nil {
-				slog.Error("Unable to scale resource", slogs.FQN, fqn)
-				s.App().Flash().Err(err)
-				return
+		done, errs := s.App().perRow("scale", fqns, func(r rowRef, fqn string) error {
+			ctx, cancel := context.WithTimeout(context.Background(), r.Conn.Config().CallTimeout())
+			defer cancel()
+			if err := s.scale(ctx, &r, int32(count)); err != nil {
+				slog.Error("Unable to scale resource", slogs.FQN, s.App().displayPath(fqn), slogs.Error, err)
+				return err
 			}
+
+			return nil
+		})
+		if len(errs) > 0 {
+			s.App().Flash().Errf("Scale failed with %s", joinErrs(errs))
+			return
 		}
-		if len(fqns) != 1 {
-			s.App().Flash().Infof("[%d] %s scaled successfully", len(fqns), singularize(s.GVR().R()))
+		if len(done) != 1 {
+			s.App().Flash().Infof("[%d] %s scaled successfully", len(done), singularize(s.GVR().R()))
 		} else {
-			s.App().Flash().Infof("%s %s scaled successfully", s.GVR().R(), fqns[0])
+			s.App().Flash().Infof("%s %s scaled successfully", s.GVR().R(), s.App().displayPath(done[0]))
 		}
 	})
 	f.AddButton("Cancel", func() {
@@ -215,8 +220,8 @@ func (s *ScaleExtender) dismissDialog() {
 	s.App().Content.RemovePage(scaleDialogKey)
 }
 
-func (s *ScaleExtender) scale(ctx context.Context, path string, replicas int32) error {
-	res, err := dao.AccessorFor(s.App().factory, s.GVR())
+func (s *ScaleExtender) scale(ctx context.Context, ref *rowRef, replicas int32) error {
+	res, err := dao.AccessorFor(ref.Factory, s.GVR())
 	if err != nil {
 		return err
 	}
@@ -225,5 +230,5 @@ func (s *ScaleExtender) scale(ctx context.Context, path string, replicas int32) 
 		return fmt.Errorf("expecting a scalable resource for %q", s.GVR())
 	}
 
-	return scaler.Scale(ctx, path, replicas)
+	return scaler.Scale(ctx, ref.Path, replicas)
 }

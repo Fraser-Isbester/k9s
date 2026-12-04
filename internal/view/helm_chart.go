@@ -17,7 +17,8 @@ type HelmChart struct {
 	ResourceViewer
 }
 
-// NewHelmChart returns a new helm-chart view.
+// NewHelmChart returns a new helm-chart view. Helm releases are those of the
+// primary cluster only: the view is not merged across clusters.
 func NewHelmChart(gvr *client.GVR) ResourceViewer {
 	c := HelmChart{
 		ResourceViewer: NewValueExtender(NewBrowser(gvr)),

@@ -38,6 +38,10 @@ func (p *Policy) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 	if !ok {
 		return nil, fmt.Errorf("expecting a context subject name")
 	}
+	name, err := p.local(name)
+	if err != nil {
+		return nil, err
+	}
 
 	crps, err := p.loadClusterRoleBinding(kind, name)
 	if err != nil {

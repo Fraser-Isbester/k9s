@@ -75,6 +75,11 @@ func filterByFieldSelector(ctx context.Context, oo []runtime.Object) ([]runtime.
 
 // Get returns a resource instance if found, else an error.
 func (r *Resource) Get(_ context.Context, path string) (runtime.Object, error) {
+	path, err := r.local(path)
+	if err != nil {
+		return nil, err
+	}
+
 	return r.getFactory().Get(r.gvr, path, true, labels.Everything())
 }
 

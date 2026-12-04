@@ -36,6 +36,10 @@ func (r *Rbac) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 	if !ok || path == "" {
 		return r.Resource.List(ctx, ns)
 	}
+	path, err := r.local(path)
+	if err != nil {
+		return nil, err
+	}
 
 	switch gvr.R() {
 	case "clusterrolebindings":

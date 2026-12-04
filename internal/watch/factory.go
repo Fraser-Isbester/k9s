@@ -112,6 +112,10 @@ func (f *Factory) HasSynced(gvr *client.GVR, ns string) (bool, error) {
 
 // Get retrieves a given resource.
 func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector) (runtime.Object, error) {
+	fqn, err := client.LocalPath(f.client, fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := namespaced(fqn)
 	if client.IsAllNamespace(ns) {
 		ns = client.BlankNamespace
@@ -236,6 +240,10 @@ func (f *Factory) CanForResource(ns string, gvr *client.GVR, verbs []string) (in
 
 // CanForInstance return an informer is user has access.
 func (f *Factory) CanForInstance(fqn string, gvr *client.GVR, verbs []string) (informers.GenericInformer, error) {
+	fqn, err := client.LocalPath(f.client, fqn)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := namespaced(fqn)
 	if client.IsAllNamespace(ns) {
 		ns = client.BlankNamespace
@@ -315,7 +323,13 @@ func (f *Factory) AddForwarder(pf Forwarder) {
 }
 
 // DeleteForwarder deletes portforward for a given container.
+// A path qualified for another cluster is ignored.
 func (f *Factory) DeleteForwarder(path string) {
+	path, err := client.LocalPath(f.client, path)
+	if err != nil {
+		slog.Warn("Refusing to delete portforward", slogs.Error, err)
+		return
+	}
 	count := f.forwarders.Kill(path)
 	slog.Warn("Deleted portforward",
 		slogs.Count, count,
@@ -333,6 +347,10 @@ func (f *Factory) Forwarders() Forwarders {
 
 // ForwarderFor returns a portforward for a given container or nil if none exists.
 func (f *Factory) ForwarderFor(path string) (Forwarder, bool) {
+	path, err := client.LocalPath(f.client, path)
+	if err != nil {
+		return nil, false
+	}
 	f.mx.RLock()
 	defer f.mx.RUnlock()
 

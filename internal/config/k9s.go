@@ -35,23 +35,25 @@ var defaultGPUVendors = gpuVendors{
 
 // K9s tracks K9s configuration options.
 type K9s struct {
-	LiveViewAutoRefresh bool       `json:"liveViewAutoRefresh" yaml:"liveViewAutoRefresh"`
-	GPUVendors          gpuVendors `json:"gpuVendors" yaml:"gpuVendors"`
-	ScreenDumpDir       string     `json:"screenDumpDir" yaml:"screenDumpDir,omitempty"`
-	RefreshRate         float32    `json:"refreshRate" yaml:"refreshRate"`
-	APIServerTimeout    string     `json:"apiServerTimeout" yaml:"apiServerTimeout"`
-	MaxConnRetry        int32      `json:"maxConnRetry" yaml:"maxConnRetry"`
-	ReadOnly            bool       `json:"readOnly" yaml:"readOnly"`
-	NoExitOnCtrlC       bool       `json:"noExitOnCtrlC" yaml:"noExitOnCtrlC"`
-	PortForwardAddress  string     `json:"portForwardAddress" yaml:"portForwardAddress"`
-	UI                  UI         `json:"ui" yaml:"ui"`
-	SkipLatestRevCheck  bool       `json:"skipLatestRevCheck" yaml:"skipLatestRevCheck"`
-	DisablePodCounting  bool       `json:"disablePodCounting" yaml:"disablePodCounting"`
-	ShellPod            *ShellPod  `json:"shellPod" yaml:"shellPod"`
-	ImageScans          ImageScans `json:"imageScans" yaml:"imageScans"`
-	Logger              Logger     `json:"logger" yaml:"logger"`
-	Thresholds          Threshold  `json:"thresholds" yaml:"thresholds"`
-	DefaultView         string     `json:"defaultView" yaml:"defaultView"`
+	LiveViewAutoRefresh bool              `json:"liveViewAutoRefresh" yaml:"liveViewAutoRefresh"`
+	GPUVendors          gpuVendors        `json:"gpuVendors" yaml:"gpuVendors"`
+	ScreenDumpDir       string            `json:"screenDumpDir" yaml:"screenDumpDir,omitempty"`
+	RefreshRate         float32           `json:"refreshRate" yaml:"refreshRate"`
+	APIServerTimeout    string            `json:"apiServerTimeout" yaml:"apiServerTimeout"`
+	MaxConnRetry        int32             `json:"maxConnRetry" yaml:"maxConnRetry"`
+	ReadOnly            bool              `json:"readOnly" yaml:"readOnly"`
+	NoExitOnCtrlC       bool              `json:"noExitOnCtrlC" yaml:"noExitOnCtrlC"`
+	PortForwardAddress  string            `json:"portForwardAddress" yaml:"portForwardAddress"`
+	UI                  UI                `json:"ui" yaml:"ui"`
+	SkipLatestRevCheck  bool              `json:"skipLatestRevCheck" yaml:"skipLatestRevCheck"`
+	DisablePodCounting  bool              `json:"disablePodCounting" yaml:"disablePodCounting"`
+	ShellPod            *ShellPod         `json:"shellPod" yaml:"shellPod"`
+	ImageScans          ImageScans        `json:"imageScans" yaml:"imageScans"`
+	Logger              Logger            `json:"logger" yaml:"logger"`
+	Thresholds          Threshold         `json:"thresholds" yaml:"thresholds"`
+	DefaultView         string            `json:"defaultView" yaml:"defaultView"`
+	Fleets              map[string]*Fleet `json:"fleets,omitempty" yaml:"fleets,omitempty"`
+	Istio               *Istio            `json:"istio,omitempty" yaml:"istio,omitempty"`
 	manualRefreshRate   float32
 	manualReadOnly      *bool
 	manualCommand       *string
@@ -99,11 +101,36 @@ func (k *K9s) getContextSwitch() bool {
 	return k.contextSwitch
 }
 
-func (k *K9s) resetConnection(conn client.Connection) {
+func (k *K9s) resetConnection(conn client.Connection, ks data.KubeSettings) {
 	k.mx.Lock()
 	defer k.mx.Unlock()
 
-	k.conn = conn
+	k.conn, k.ks = conn, ks
+}
+
+// ContextProxy returns the proxy configured for a given context, or nil if
+// the context has none.
+func (k *K9s) ContextProxy(contextName string) (func(*http.Request) (*url.URL, error), error) {
+	ct, err := k.ks.GetContext(contextName)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := k.dir.Load(contextName, ct)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Context == nil || cfg.Context.Proxy == nil {
+		return nil, nil
+	}
+
+	return proxyFunc(cfg.Context.Proxy.Address), nil
+}
+
+func proxyFunc(address string) func(*http.Request) (*url.URL, error) {
+	return func(*http.Request) (*url.URL, error) {
+		slog.Debug("Using proxy address", slogs.Address, address)
+		return url.Parse(address)
+	}
 }
 
 // Save saves the k9s config to disk.
@@ -155,6 +182,12 @@ func (k *K9s) Merge(k1 *K9s) {
 	k.ImageScans = k1.ImageScans
 	if k1.Thresholds != nil {
 		k.Thresholds = k1.Thresholds
+	}
+	if k1.Fleets != nil {
+		k.Fleets = k1.Fleets
+	}
+	if k1.Istio != nil {
+		k.Istio = k1.Istio
 	}
 }
 
@@ -270,19 +303,13 @@ func (k *K9s) ActivateContext(contextName string) (*data.Context, error) {
 	k.setActiveConfig(cfg)
 
 	if cfg.Context.Proxy != nil {
-		k.ks.SetProxy(func(*http.Request) (*url.URL, error) {
-			slog.Debug("Using proxy address", slogs.Address, cfg.Context.Proxy.Address)
-			return url.Parse(cfg.Context.Proxy.Address)
-		})
+		k.ks.SetProxy(proxyFunc(cfg.Context.Proxy.Address))
 
 		if k.conn != nil && k.conn.Config() != nil {
 			// We get on this branch when the user switches the context and k9s
 			// already has an API connection object so we just set the proxy to
 			// avoid recreation using client.InitConnection
-			k.conn.Config().SetProxy(func(*http.Request) (*url.URL, error) {
-				slog.Debug("Setting proxy address", slogs.Address, cfg.Context.Proxy.Address)
-				return url.Parse(cfg.Context.Proxy.Address)
-			})
+			k.conn.Config().SetProxy(proxyFunc(cfg.Context.Proxy.Address))
 
 			if !k.conn.CheckConnectivity() {
 				return nil, fmt.Errorf("unable to connect to context %q", contextName)
@@ -443,6 +470,33 @@ func (k *K9s) IsReadOnly() bool {
 	ro := k.ReadOnly
 	if cfg := k.getActiveConfig(); cfg != nil && cfg.Context.ReadOnly != nil {
 		ro = *cfg.Context.ReadOnly
+	}
+	if k.manualReadOnly != nil {
+		ro = *k.manualReadOnly
+	}
+
+	return ro
+}
+
+// IsReadOnlyFor returns the readonly setting of a given context, which need not
+// be the active one. Precedence is that of IsReadOnly: the command line flags,
+// then the context's own configuration, then the global setting. A context
+// whose configuration can't be read follows the global setting.
+func (k *K9s) IsReadOnlyFor(contextName string) bool {
+	if contextName == "" || contextName == k.ActiveContextName() {
+		return k.IsReadOnly()
+	}
+
+	ro := k.ReadOnly
+	k.mx.RLock()
+	ks, dir := k.ks, k.dir
+	k.mx.RUnlock()
+	if ks != nil && dir != nil {
+		if ct, err := ks.GetContext(contextName); err == nil {
+			if cfg, err := dir.Peek(contextName, ct); err == nil && cfg.Context != nil && cfg.Context.ReadOnly != nil {
+				ro = *cfg.Context.ReadOnly
+			}
+		}
 	}
 	if k.manualReadOnly != nil {
 		ro = *k.manualReadOnly

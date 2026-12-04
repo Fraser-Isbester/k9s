@@ -138,8 +138,9 @@ type Nuker interface {
 
 // Switchable represents a switchable resource.
 type Switchable interface {
-	// Switch changes the active context.
-	Switch(ctx string) error
+	// CanSwitch checks the given context can be switched to. It never
+	// mutates the current connection.
+	CanSwitch(ctx string) error
 }
 
 // Restartable represents a restartable resource.

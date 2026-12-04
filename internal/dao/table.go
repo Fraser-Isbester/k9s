@@ -26,8 +26,6 @@ const (
 	header      = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json;as=Table;v=v1beta1;g=meta.k8s.io,application/json"
 )
 
-var genScheme = runtime.NewScheme()
-
 // Table retrieves K8s resources as tabular data.
 type Table struct {
 	Generic
@@ -35,6 +33,10 @@ type Table struct {
 
 // Get returns a given resource.
 func (t *Table) Get(ctx context.Context, path string) (runtime.Object, error) {
+	path, err := t.local(path)
+	if err != nil {
+		return nil, err
+	}
 	f, p := t.codec()
 	c, err := t.getClient(f)
 	if err != nil {
@@ -88,7 +90,7 @@ func (t *Table) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 	}
 
 	namespaced := true
-	if res, e := MetaAccess.MetaFor(t.gvr); e == nil && !res.Namespaced {
+	if res, e := MetaFor(t.Factory).MetaFor(t.gvr); e == nil && !res.Namespaced {
 		namespaced = false
 	}
 	ta, err := decodeTable(ctx, o.(*metav1.Table), namespaced)
@@ -160,7 +162,10 @@ func (t *Table) getClient(f serializer.CodecFactory) (*rest.RESTClient, error) {
 	return crRestClient, nil
 }
 
+// codec builds a scheme per call: schemes are not safe for concurrent writes,
+// and tables of several clusters may be listed at once.
 func (t *Table) codec() (serializer.CodecFactory, runtime.ParameterCodec) {
+	genScheme := runtime.NewScheme()
 	var tt metav1.Table
 	opts := metav1.TableOptions{IncludeObject: metav1.IncludeObject}
 	gv := t.gvr.GV()

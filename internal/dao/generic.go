@@ -73,6 +73,10 @@ func (g *Generic) List(ctx context.Context, ns string) ([]runtime.Object, error)
 
 // Get returns a given resource.
 func (g *Generic) Get(ctx context.Context, path string) (runtime.Object, error) {
+	path, err := g.local(path)
+	if err != nil {
+		return nil, err
+	}
 	ns, n := client.Namespaced(path)
 	dial, err := g.dynClient()
 	if err != nil {
@@ -89,6 +93,11 @@ func (g *Generic) Get(ctx context.Context, path string) (runtime.Object, error) 
 
 // Describe describes a resource.
 func (g *Generic) Describe(path string) (string, error) {
+	path, err := g.local(path)
+	if err != nil {
+		return "", err
+	}
+
 	return Describe(g.Client(), g.gvr, path)
 }
 
@@ -108,6 +117,10 @@ func (g *Generic) ToYAML(path string, showManaged bool) (string, error) {
 
 // Delete deletes a resource.
 func (g *Generic) Delete(ctx context.Context, path string, propagation *metav1.DeletionPropagation, grace Grace) error {
+	path, err := g.local(path)
+	if err != nil {
+		return err
+	}
 	ns, n := client.Namespaced(path)
 	auth, err := g.Client().CanI(ns, g.gvr, n, []string{client.DeleteVerb})
 	if err != nil {

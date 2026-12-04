@@ -153,6 +153,65 @@ func TestValidateK9s(t *testing.T) {
 	}
 }
 
+func TestValidateK9sFleets(t *testing.T) {
+	uu := map[string]struct {
+		f   string
+		err string
+	}{
+		"happy": {
+			f: "testdata/k9s/fleets.yaml",
+		},
+		"no-contexts": {
+			f:   "testdata/k9s/fleets_no_contexts.yaml",
+			err: "contexts is required",
+		},
+		"empty-contexts": {
+			f:   "testdata/k9s/fleets_empty_contexts.yaml",
+			err: "Array must have at least 1 items",
+		},
+		"dup-contexts": {
+			f:   "testdata/k9s/fleets_dup_contexts.yaml",
+			err: "must be unique",
+		},
+		"blank-context": {
+			f:   "testdata/k9s/fleets_blank_context.yaml",
+			err: "String length must be greater than or equal to 1",
+		},
+		"empty-name": {
+			f:   "testdata/k9s/fleets_empty_name.yaml",
+			err: "String length must be greater than or equal to 1",
+		},
+		"bad-alias": {
+			f:   "testdata/k9s/fleets_bad_alias.yaml",
+			err: "Invalid type. Expected: string, given: integer",
+		},
+		"bad-colors": {
+			f:   "testdata/k9s/fleets_bad_colors.yaml",
+			err: "Invalid type. Expected: object, given: array",
+		},
+		"extra-key": {
+			f:   "testdata/k9s/fleets_extra_key.yaml",
+			err: "Additional property members is not allowed",
+		},
+	}
+
+	v := json.NewValidator()
+	for k := range uu {
+		u := uu[k]
+		t.Run(k, func(t *testing.T) {
+			bb, err := os.ReadFile(u.f)
+			require.NoError(t, err)
+			err = v.Validate(json.K9sSchema, bb)
+			if u.err == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), u.err)
+		})
+	}
+}
+
 func TestValidateContext(t *testing.T) {
 	uu := map[string]struct {
 		f   string
