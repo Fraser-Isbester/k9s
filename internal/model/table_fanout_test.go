@@ -153,6 +153,8 @@ func TestFleetMergeDelta(t *testing.T) {
 	e.cc["east"].Add(pod("web"))
 	e.cc["west"].Add(pod("web"))
 	ta := e.table(client.PodGVR)
+	// Rows stay highlighted for a refresh rate.
+	ta.SetRefreshRate(200 * time.Millisecond)
 	ctx := e.ctx()
 	eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 2 }, "2 rows")
 
@@ -162,6 +164,7 @@ func TestFleetMergeDelta(t *testing.T) {
 		require.True(t, ok, id)
 		return re.Kind
 	}
+	eventually(t, func() bool { return ta.Refresh(ctx) == nil && kind(idE) == model1.EventUnchanged }, "rows settled")
 
 	west := pod("web")
 	require.NoError(t, unstructured.SetNestedField(west.Object, "Pending", "status", "phase"))

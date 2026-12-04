@@ -63,6 +63,34 @@ type Table struct {
 	// were rendered for. Owned by reconcile.
 	rc    *model1.RenderCache
 	epoch string
+
+	// wake asks the updater for a refresh, see Kick.
+	wake chan struct{}
+	// passTook is how long the last refresh of the updater took, in ns, and
+	// passEnd when it ended, in ns since the epoch.
+	passTook, passEnd atomic.Int64
+	// nsubs is how many informers the updaters are woken by.
+	nsubs atomic.Int32
+	// pend is what changed since the table was last published, and version
+	// counts the changes made to the data. Both are fed by reconciliations.
+	pendMx  sync.Mutex
+	pend    pendingChange
+	version atomic.Uint64
+	// published tells what listeners were last given: held by whoever refreshes.
+	published bool
+	pubNS     string
+	pubHdr    model1.Header
+	// failed is set when listeners were told that loading failed, or loading
+	// failed between publications: what follows is published whatever changed.
+	failed atomic.Bool
+	// snap is the table as of a version of the data, see Snapshot.
+	snap atomic.Pointer[snapshot]
+}
+
+// snapshot is a table as of a version of the data.
+type snapshot struct {
+	version uint64
+	data    *model1.TableData
 }
 
 // NewTable returns a new table model.
@@ -72,6 +100,7 @@ func NewTable(gvr *client.GVR) *Table {
 		data:        model1.NewTableData(gvr),
 		refreshRate: 2 * time.Second,
 		rc:          model1.NewRenderCache(),
+		wake:        make(chan struct{}, 1),
 	}
 }
 
@@ -84,6 +113,7 @@ func (t *Table) SetViewSetting(ctx context.Context, vs *config.ViewSetting) {
 		if err := t.reconcile(ctx); err != nil {
 			slog.Error("Refresh failed", slogs.GVR, t.gvr)
 		}
+		t.Kick()
 	}
 }
 
@@ -133,9 +163,10 @@ func (t *Table) RemoveListener(l TableListener) {
 	}
 }
 
-// Watch initiates model updates.
+// Watch initiates model updates: the table is refreshed when what it lists
+// changes, and every refresh rate anyway.
 func (t *Table) Watch(ctx context.Context) error {
-	if err := t.refresh(ctx); err != nil {
+	if err := t.refresh(ctx, true); err != nil {
 		return err
 	}
 	go t.updater(ctx)
@@ -145,7 +176,7 @@ func (t *Table) Watch(ctx context.Context) error {
 
 // Refresh updates the table content.
 func (t *Table) Refresh(ctx context.Context) error {
-	return t.refresh(ctx)
+	return t.refresh(ctx, true)
 }
 
 // Get returns a resource instance if found, else an error.
@@ -181,6 +212,7 @@ func (t *Table) GetNamespace() string {
 // SetNamespace sets up model namespace.
 func (t *Table) SetNamespace(ns string) {
 	t.data.Reset(ns)
+	t.noteReset()
 }
 
 // InNamespace checks if current namespace matches desired namespace.
@@ -216,6 +248,19 @@ func (t *Table) Peek() *model1.TableData {
 	return t.data.Fork()
 }
 
+// Snapshot returns the table as of its last change. It is shared: callers must
+// not modify it, Peek returns a table of their own.
+func (t *Table) Snapshot() *model1.TableData {
+	v := t.version.Load()
+	if s := t.snap.Load(); s != nil && s.version == v {
+		return s.data
+	}
+	s := &snapshot{version: v, data: t.Peek()}
+	t.snap.Store(s)
+
+	return s.data
+}
+
 // FindRow returns a copy of the row of the given id, if the table has it.
 func (t *Table) FindRow(id string) (model1.RowEvent, bool) {
 	re, ok := t.data.FindRow(id)
@@ -238,51 +283,100 @@ func (t *Table) updater(ctx context.Context) {
 		bound = maxReaderRetryInterval
 	}
 	bf.InitialInterval, bf.MaxElapsedTime = initRefreshRate, bound
-	rate := initRefreshRate
+	cw := &changeWatch{t: t, subs: make(map[subKey]func())}
+	defer cw.close()
+
+	// The timer is the safety net: it brings the table up to date, and moves
+	// what shows the passing of time, at least every refresh rate.
+	slow := time.NewTimer(initRefreshRate)
+	defer slow.Stop()
 	for {
+		cw.update(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(rate):
-			rate = t.refreshRate
-			err := backoff.Retry(func() error {
-				if err := t.refresh(ctx); err != nil {
-					slog.Error("Refresh failed", slogs.GVR, t.gvr)
-					return err
-				}
-				return nil
-			}, backoff.WithContext(bf, ctx))
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				// Keep the loop alive: the next tick retries and the table
-				// recovers on its own once listing succeeds again.
-				slog.Warn("Reconciler gave up, will retry", slogs.Error, err)
-				t.fireTableLoadFailed(err)
+		case <-slow.C:
+		case <-t.wake:
+			if !t.settle(ctx) {
+				return
 			}
 		}
+
+		began := time.Now()
+		err := backoff.Retry(func() error {
+			if err := t.refresh(ctx, false); err != nil {
+				slog.Error("Refresh failed", slogs.GVR, t.gvr)
+				return err
+			}
+			return nil
+		}, backoff.WithContext(bf, ctx))
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			// Keep the loop alive: the next tick retries and the table
+			// recovers on its own once listing succeeds again.
+			slog.Warn("Reconciler gave up, will retry", slogs.Error, err)
+			t.failed.Store(true)
+			t.fireTableLoadFailed(err)
+		}
+		t.passTook.Store(int64(time.Since(began)))
+		t.passEnd.Store(time.Now().UnixNano())
+
+		if !slow.Stop() {
+			select {
+			case <-slow.C:
+			default:
+			}
+		}
+		slow.Reset(t.refreshRate)
 	}
 }
 
-func (t *Table) refresh(ctx context.Context) error {
+// refresh brings the table up to date and tells the listeners if it changed, or
+// always if force is set.
+func (t *Table) refresh(ctx context.Context, force bool) error {
 	if !atomic.CompareAndSwapInt32(&t.inUpdate, 0, 1) {
 		slog.Debug("Dropping update...")
+		// Whoever is refreshing may have listed before what woke us up.
+		t.Kick()
 		return nil
 	}
 	defer atomic.StoreInt32(&t.inUpdate, 0)
 
 	if err := t.reconcile(ctx); err != nil {
+		t.failed.Store(true)
 		return err
+	}
+	chg, ok := t.changes(force)
+	if !ok {
+		return nil
 	}
 	data := t.Peek()
 	if data.RowCount() == 0 {
 		t.fireNoData(data)
 	} else {
-		t.fireTableChanged(data)
+		t.fireTableChanged(data, chg)
 	}
 
 	return nil
+}
+
+// changes returns what changed since the table was last published, and tells
+// if it is to be published again. Owned by refresh.
+func (t *Table) changes(force bool) (TableChange, bool) {
+	chg := t.takeChange()
+	hdr, ns := t.data.GetHeader(), t.data.GetNamespace()
+	if force || !t.published || t.failed.Load() || ns != t.pubNS || hdr.Diff(t.pubHdr) {
+		chg = TableChange{Reset: true}
+	}
+	if !chg.Reset && len(chg.Changed)+len(chg.Deleted) == 0 {
+		return chg, false
+	}
+	t.published, t.pubNS, t.pubHdr = true, ns, hdr
+	t.failed.Store(false)
+
+	return chg, true
 }
 
 func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, error) {
@@ -296,12 +390,7 @@ func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, err
 	ctx = context.WithValue(ctx, internal.KeyLabels, t.labelSelector)
 	t.mx.RUnlock()
 
-	ns := client.CleanseNamespace(t.data.GetNamespace())
-	if client.IsClusterScoped(ns) {
-		ns = client.BlankNamespace
-	}
-
-	return a.List(ctx, ns)
+	return a.List(ctx, t.listNamespace())
 }
 
 func (t *Table) reconcile(ctx context.Context) error {
@@ -312,6 +401,7 @@ func (t *Table) reconcile(ctx context.Context) error {
 		// What can't be served from its own cluster is never served from another.
 		t.resetFanout()
 		t.data.Clear()
+		t.noteReset()
 
 		return err
 	}
@@ -331,7 +421,7 @@ func (t *Table) reconcile(ctx context.Context) error {
 	if vs != nil {
 		meta.DAO.SetIncludeObject(true)
 	}
-	ctx = context.WithValue(ctx, internal.KeyLabels, t.labelSelector)
+	ctx = context.WithValue(ctx, internal.KeyLabels, t.GetLabelSelector())
 	if t.instance == "" {
 		oo, err = t.list(ctx, meta.DAO)
 	} else {
@@ -347,7 +437,13 @@ func (t *Table) reconcile(ctx context.Context) error {
 		t.epoch = e
 	}
 
-	return t.data.RenderCached(ctx, meta.Renderer, oo, t.rc, time.Now(), t.refreshRate)
+	changed, deleted, err := t.data.RenderCached(ctx, meta.Renderer, oo, t.rc, time.Now(), t.refreshRate)
+	if err != nil {
+		return err
+	}
+	t.note(changed, deleted)
+
+	return nil
 }
 
 // renderEpoch identifies what the rows of a table are rendered for besides the
@@ -374,13 +470,17 @@ func renderEpoch(ctx context.Context, ns string, vs *config.ViewSetting, instanc
 	return b.String()
 }
 
-func (t *Table) fireTableChanged(data *model1.TableData) {
+func (t *Table) fireTableChanged(data *model1.TableData, chg TableChange) {
 	var ll []TableListener
 	t.mx.RLock()
 	ll = t.listeners
 	t.mx.RUnlock()
 
 	for _, l := range ll {
+		if dl, ok := l.(TableDeltaListener); ok {
+			dl.TableDataDelta(data, chg)
+			continue
+		}
 		l.TableDataChanged(data)
 	}
 }

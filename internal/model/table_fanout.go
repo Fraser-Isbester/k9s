@@ -257,8 +257,9 @@ func (t *Table) reconcileFleet(ctx context.Context, ss []*fleet.Session) error {
 	if len(hdr) == 0 {
 		return fmt.Errorf("no data found for resource %s", t.gvr)
 	}
-	t.data.Update(rows)
+	changed, deleted := t.data.UpdateAt(rows, time.Now(), t.refreshRate)
 	t.data.SetHeader(ns, hdr)
+	t.note(changed, deleted)
 
 	return nil
 }

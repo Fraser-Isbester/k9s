@@ -24,6 +24,11 @@ func (t *Table) SetFanoutTimings(timeout, ttl time.Duration) {
 	t.fanoutTimeout, t.staleTTL = timeout, ttl
 }
 
+// Subscriptions returns how many informers the table is woken by.
+func (t *Table) Subscriptions() int {
+	return int(t.nsubs.Load())
+}
+
 // FansOut tells if the table would be merged across the fleet in ctx.
 func (t *Table) FansOut(ctx context.Context) bool {
 	return t.fanoutSessions(ctx) != nil
