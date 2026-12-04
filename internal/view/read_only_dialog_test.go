@@ -43,14 +43,14 @@ func TestReadOnlyContextRefusesBeforeAnyDialog(t *testing.T) {
 		"pod-delete":          {client.PodGVR, NewPod, "default/web", tcell.KeyCtrlD, "delete"},
 		"pod-kill":            {client.PodGVR, NewPod, "default/web", tcell.KeyCtrlK, "kill"},
 		"deployment-delete":   {client.DpGVR, NewDeploy, "default/api", tcell.KeyCtrlD, "delete"},
-		"deployment-scale":    {client.DpGVR, NewDeploy, "default/api", tcell.Key(ui.KeyS), "scale"},
-		"deployment-restart":  {client.DpGVR, NewDeploy, "default/api", tcell.Key(ui.KeyR), "restart"},
+		"deployment-scale":    {client.DpGVR, NewDeploy, "default/api", ui.KeyS, "scale"},
+		"deployment-restart":  {client.DpGVR, NewDeploy, "default/api", ui.KeyR, "restart"},
 		"replicaset-rollback": {client.RsGVR, NewReplicaSet, "default/rs-beta", tcell.KeyCtrlL, "rollback"},
-		"cronjob-trigger":     {client.CjGVR, NewCronJob, "default/cron-beta", tcell.Key(ui.KeyT), "trigger"},
-		"cronjob-suspend":     {client.CjGVR, NewCronJob, "default/cron-beta", tcell.Key(ui.KeyS), "suspend"},
-		"node-cordon":         {client.NodeGVR, NewNode, "node-beta", tcell.Key(ui.KeyC), "cordon"},
-		"node-uncordon":       {client.NodeGVR, NewNode, "node-beta", tcell.Key(ui.KeyU), "uncordon"},
-		"node-drain":          {client.NodeGVR, NewNode, "node-beta", tcell.Key(ui.KeyR), "drain"},
+		"cronjob-trigger":     {client.CjGVR, NewCronJob, "default/cron-beta", ui.KeyT, "trigger"},
+		"cronjob-suspend":     {client.CjGVR, NewCronJob, "default/cron-beta", ui.KeyS, "suspend"},
+		"node-cordon":         {client.NodeGVR, NewNode, "node-beta", ui.KeyC, "cordon"},
+		"node-uncordon":       {client.NodeGVR, NewNode, "node-beta", ui.KeyU, "uncordon"},
+		"node-drain":          {client.NodeGVR, NewNode, "node-beta", ui.KeyR, "drain"},
 	}
 	for name, u := range uu {
 		t.Run(name, func(t *testing.T) {
