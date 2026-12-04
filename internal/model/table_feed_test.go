@@ -241,7 +241,8 @@ func TestFleetDeadClusterDelaysNobody(t *testing.T) {
 	eventually(t, func() bool { return status(t, ta, "west").State == model.ClusterStale }, "west stale")
 
 	eventually(t, func() bool { return status(t, ta, "west").State == model.ClusterFailed }, "west failed once the cache expires")
-	assert.False(t, l.has(client.ClusterFQN("west", "default/w-west")))
+	// The feed fails first, the table is told of it next.
+	eventually(t, func() bool { return !l.has(client.ClusterFQN("west", "default/w-west")) }, "west rows dropped")
 	require.Error(t, status(t, ta, "west").Err, "the cluster is named with its error")
 
 	e.cc["west"].SetLatency(0)
