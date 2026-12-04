@@ -22,6 +22,9 @@ import (
 
 var ErrCustomColumn = errors.New("custom column resolution error")
 
+// naValue is what a figure that is not known is shown as.
+const naValue = "n/a"
+
 // parallelRender fans work across NumCPU batch workers.
 func parallelRender(n int, fn func(i int) error) error {
 	if n == 0 {
@@ -253,6 +256,11 @@ func lessCapacity(s1, s2 string) (less, equal bool) {
 }
 
 func lessNumber(s1, s2 string) bool {
+	// A missing figure is below every number, so that the largest come first
+	// when sorting in descending order.
+	if s1 == naValue || s2 == naValue {
+		return s1 == naValue && s2 != naValue
+	}
 	v1, v2 := strings.ReplaceAll(s1, ",", ""), strings.ReplaceAll(s2, ",", "")
 
 	return sortorder.NaturalLess(v1, v2)

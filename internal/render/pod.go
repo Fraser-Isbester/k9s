@@ -62,12 +62,12 @@ var defaultPodHeader = model1.Header{
 	model1.HeaderColumn{Name: "LAST RESTART", Attrs: model1.Attrs{Align: tview.AlignRight, Time: true, Wide: true}},
 	model1.HeaderColumn{Name: colCPU, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: "CPU/RL", Attrs: model1.Attrs{Align: tview.AlignRight, Wide: true}},
-	model1.HeaderColumn{Name: "%CPU/R", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
-	model1.HeaderColumn{Name: "%CPU/L", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colCPUofReq, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colCPUofLim, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: colMEM, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: "MEM/RL", Attrs: model1.Attrs{Align: tview.AlignRight, Wide: true}},
-	model1.HeaderColumn{Name: "%MEM/R", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
-	model1.HeaderColumn{Name: "%MEM/L", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colMEMofReq, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colMEMofLim, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: "GPU/RL", Attrs: model1.Attrs{Align: tview.AlignRight, Wide: true}},
 	model1.HeaderColumn{Name: "IP"},
 	model1.HeaderColumn{Name: "NODE"},
@@ -136,6 +136,9 @@ func (p *Pod) Render(o any, _ string, row *model1.Row) error {
 	}
 	if err := p.defaultRow(pwm, row); err != nil {
 		return err
+	}
+	if pwm.MXMissing {
+		naMX(defaultPodHeader, row.Fields, usageCols...)
 	}
 	if p.specs.isEmpty() {
 		return nil
@@ -295,6 +298,8 @@ func asReadinessGate(spec *v1.PodSpec, st *v1.PodStatus) string {
 type PodWithMetrics struct {
 	Raw *unstructured.Unstructured
 	MX  *mv1beta1.PodMetrics
+	// MXMissing is set when the metrics source has no sample for the pod.
+	MXMissing bool
 }
 
 // GetObjectKind returns a schema object.

@@ -57,6 +57,9 @@ type fleetState struct {
 	confirmFn func(title, msg string, ok func())
 	// fleetNote says what a fleet adjustment did, to head the next summary.
 	fleetNote string
+	// metricsSeen is the state each cluster's metrics source was last seen in.
+	metricsSeen metricsSeen
+	metricsMx   sync.Mutex
 }
 
 // Fleet returns the clusters the app is connected to. The primary connection

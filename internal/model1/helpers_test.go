@@ -12,6 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLessPutsMissingFiguresBelowNumbers(t *testing.T) {
+	assert.True(t, Less(true, false, false, "a", "b", "n/a", "5"))
+	assert.False(t, Less(true, false, false, "a", "b", "5", "n/a"))
+	assert.True(t, Less(true, false, false, "a", "b", "n/a", "0"))
+	assert.True(t, Less(true, false, false, "a", "b", "5", "12"), "numbers are as they were")
+}
+
 func TestSortLabels(t *testing.T) {
 	uu := map[string]struct {
 		labels string

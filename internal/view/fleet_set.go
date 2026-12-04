@@ -450,6 +450,9 @@ func (a *App) fleetView() *model.FleetView {
 		if s, ok := a.fleet.Get(fleet.ClusterName(n)); ok {
 			ref.Health = s.Health()
 			ref.Version = func(context.Context) (string, error) { return sessionVersion(s) }
+			if conn := s.Conn(); conn != nil {
+				ref.Metrics = func() client.MetricsStatus { return client.DialMetrics(conn).Status() }
+			}
 			if f := s.Factory(); f != nil && s.Conn() != nil && s.Conn().HasMetrics() {
 				ref.Load = func(ctx context.Context) (client.ClusterMetrics, error) {
 					var mx client.ClusterMetrics

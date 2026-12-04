@@ -88,12 +88,12 @@ var defaultCOHeader = model1.Header{
 	model1.HeaderColumn{Name: "PROBES(L:R:S)"},
 	model1.HeaderColumn{Name: colCPU, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: "CPU/RL", Attrs: model1.Attrs{Align: tview.AlignRight}},
-	model1.HeaderColumn{Name: "%CPU/R", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
-	model1.HeaderColumn{Name: "%CPU/L", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colCPUofReq, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colCPUofLim, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: colMEM, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: "MEM/RL", Attrs: model1.Attrs{Align: tview.AlignRight}},
-	model1.HeaderColumn{Name: "%MEM/R", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
-	model1.HeaderColumn{Name: "%MEM/L", Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colMEMofReq, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
+	model1.HeaderColumn{Name: colMEMofLim, Attrs: model1.Attrs{Align: tview.AlignRight, MX: true}},
 	model1.HeaderColumn{Name: "GPU/RL", Attrs: model1.Attrs{Align: tview.AlignRight}},
 	model1.HeaderColumn{Name: colPorts},
 	model1.HeaderColumn{Name: colValid, Attrs: model1.Attrs{Wide: true}},
@@ -107,7 +107,14 @@ func (c Container) Render(o any, _ string, row *model1.Row) error {
 		return fmt.Errorf("expected ContainerRes, but got %T", o)
 	}
 
-	return c.defaultRow(cr, row)
+	if err := c.defaultRow(cr, row); err != nil {
+		return err
+	}
+	if cr.MXMissing {
+		naMX(defaultCOHeader, row.Fields, usageCols...)
+	}
+
+	return nil
 }
 
 func (c Container) defaultRow(cr ContainerRes, r *model1.Row) error {
@@ -263,6 +270,8 @@ type ContainerRes struct {
 	Container *v1.Container
 	Status    *v1.ContainerStatus
 	MX        *mv1beta1.ContainerMetrics
+	// MXMissing is set when the metrics source has no sample for the container.
+	MXMissing bool
 	Idx       string
 	Age       metav1.Time
 }
