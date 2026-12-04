@@ -217,6 +217,23 @@ func (a *App) startFleet(ctx context.Context) {
 	}()
 }
 
+// refreshWhenDialed refreshes the header once the members are dialed: the
+// first refresh of the cluster updater runs before there are any, and the next
+// one is a whole refresh period away.
+func (a *App) refreshWhenDialed(ctx context.Context) {
+	a.fleetMx.Lock()
+	done := a.dialDone
+	a.fleetMx.Unlock()
+	if done == nil || a.clusterModel == nil {
+		return
+	}
+	select {
+	case <-done:
+		a.clusterModel.Refresh()
+	case <-ctx.Done():
+	}
+}
+
 // dialFleet connects the members that are not the primary and flashes a
 // summary. It returns an error only if ctx ended before dialing completed.
 func (a *App) dialFleet(ctx context.Context) error {

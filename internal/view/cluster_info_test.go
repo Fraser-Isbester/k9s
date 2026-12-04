@@ -187,6 +187,33 @@ func TestClusterInfoLeavesFleetMode(t *testing.T) {
 	assert.Equal(t, string(want), dumpInfo(ci), "back to the single cluster header")
 }
 
+// The header counts the members ready as soon as they are dialed, not at the
+// next health check.
+func TestFleetHeaderReadyRightAfterDial(t *testing.T) {
+	e := newFleetApp(t, true, "alpha", "beta", "gamma")
+	a := e.app
+	a.Config.K9s.SkipLatestRevCheck = true
+	l := new(metaListener)
+	a.clusterModel.AddListener(l)
+	a.clusterModel.SetFleetSource(a.fleetView)
+
+	// The first refresh runs before the members are dialed.
+	a.clusterModel.Refresh()
+	require.NotNil(t, l.get().Fleet)
+	assert.Equal(t, 1, l.get().Fleet.Ready())
+
+	a.startFleet(t.Context())
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.refreshWhenDialed(t.Context())
+	}()
+	eventually(t, "the header to count every member ready", func() bool {
+		m := l.get()
+		return m != nil && m.Fleet != nil && m.Fleet.Ready() == 3
+	})
+}
+
 func TestFleetHeaderFromSessions(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	e.dial(t)
