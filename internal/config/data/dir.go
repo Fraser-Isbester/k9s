@@ -54,6 +54,16 @@ func (d *Dir) Load(contextName string, ct *api.Context) (*Config, error) {
 	return d.loadConfig(path)
 }
 
+// Peek reads the stored configuration of a context without generating one: it
+// fails with fs.ErrNotExist if there is none yet.
+func (d *Dir) Peek(contextName string, ct *api.Context) (*Config, error) {
+	if ct == nil {
+		return nil, errors.New("api.Context must not be nil")
+	}
+
+	return d.loadConfig(filepath.Join(d.root, SanitizeContextSubpath(ct.Cluster, contextName), MainConfigFile))
+}
+
 func (d *Dir) genConfig(path string, ct *api.Context) (*Config, error) {
 	cfg := NewConfig(ct)
 	if err := d.Save(path, cfg); err != nil {

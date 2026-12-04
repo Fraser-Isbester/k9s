@@ -58,6 +58,13 @@ type Table struct {
 	readOnly       bool
 	noIcon         bool
 	fullGVR        bool
+	tally          fleetTally
+	aliases        map[string]string
+}
+
+// fleetTally counts the clusters of a fleet that contribute to the table.
+type fleetTally struct {
+	ok, total int
 }
 
 // NewTable returns a new table view.
@@ -82,6 +89,59 @@ func (t *Table) SetFullGVR(b bool) {
 	defer t.mx.Unlock()
 
 	t.fullGVR = b
+}
+
+// SetFleetTally records how many of the clusters merged in the table are
+// healthy. A blank total clears the tally.
+func (t *Table) SetFleetTally(ok, total int) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.tally = fleetTally{ok: ok, total: total}
+}
+
+// FleetTally returns how many clusters are healthy out of how many are merged
+// in the table. The total is blank if the table is not merged.
+func (t *Table) FleetTally() (ok, total int) {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.tally.ok, t.tally.total
+}
+
+// SetClusterAliases sets the names the cluster column of a merged table shows
+// in place of cluster names.
+func (t *Table) SetClusterAliases(aa map[string]string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	t.aliases = aa
+}
+
+func (t *Table) clusterAliases() map[string]string {
+	t.mx.RLock()
+	defer t.mx.RUnlock()
+
+	return t.aliases
+}
+
+// applyClusterAliases swaps cluster names for their alias in the cluster column.
+func (t *Table) applyClusterAliases(data *model1.TableData) {
+	aa := t.clusterAliases()
+	if len(aa) == 0 {
+		return
+	}
+	idx, ok := data.IndexOfHeader(model1.ClusterColName)
+	if !ok {
+		return
+	}
+	data.RowsRange(func(_ int, re model1.RowEvent) bool {
+		if alias, ok := aa[re.Row.Cluster]; ok && idx < len(re.Row.Fields) {
+			re.Row.Fields[idx] = alias
+		}
+
+		return true
+	})
 }
 
 // SetNoIcon toggles no icon mode.
@@ -423,6 +483,7 @@ func (t *Table) SetSortCol(name string, asc bool) {
 
 // Update table content.
 func (t *Table) Update(data *model1.TableData, hasMetrics bool) *model1.TableData {
+	t.applyClusterAliases(data)
 	if t.decorateFn != nil {
 		t.decorateFn(data)
 	}
@@ -712,6 +773,8 @@ func (t *Table) styleTitle() string {
 		title = SkinTitle(fmt.Sprintf(NSTitleFmt, resource, ns, render.AsThousands(rc)), &styles)
 	}
 
+	title += t.tallyTitle(&styles)
+
 	buff := t.cmdBuff.GetText()
 	if internal.IsLabelSelector(buff) {
 		if sel, err := ExtractLabelSelector(buff); err == nil {
@@ -727,6 +790,20 @@ func (t *Table) styleTitle() string {
 	}
 
 	return title + SkinTitle(fmt.Sprintf(SearchFmt, buff), &styles)
+}
+
+// tallyTitle renders how many of the merged clusters are healthy, in the
+// warning color if some are not. It is blank for a table that is not merged.
+func (t *Table) tallyTitle(styles *config.Frame) string {
+	ok, total := t.FleetTally()
+	if total == 0 {
+		return ""
+	}
+	if ok >= total {
+		return SkinTitle(fmt.Sprintf(TallyFmt, "count", ok, total), styles)
+	}
+
+	return fmt.Sprintf(TallyWarnFmt, t.styles.Body().LogoColorWarn.String(), ok, total)
 }
 
 // ROIndicator returns an icon showing whether the session is in readonly mode or not.

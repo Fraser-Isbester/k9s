@@ -474,6 +474,33 @@ func (k *K9s) IsReadOnly() bool {
 	return ro
 }
 
+// IsReadOnlyFor returns the readonly setting of a given context, which need not
+// be the active one. Precedence is that of IsReadOnly: the command line flags,
+// then the context's own configuration, then the global setting. A context
+// whose configuration can't be read follows the global setting.
+func (k *K9s) IsReadOnlyFor(contextName string) bool {
+	if contextName == "" || contextName == k.ActiveContextName() {
+		return k.IsReadOnly()
+	}
+
+	ro := k.ReadOnly
+	k.mx.RLock()
+	ks, dir := k.ks, k.dir
+	k.mx.RUnlock()
+	if ks != nil && dir != nil {
+		if ct, err := ks.GetContext(contextName); err == nil {
+			if cfg, err := dir.Peek(contextName, ct); err == nil && cfg.Context != nil && cfg.Context.ReadOnly != nil {
+				ro = *cfg.Context.ReadOnly
+			}
+		}
+	}
+	if k.manualReadOnly != nil {
+		ro = *k.manualReadOnly
+	}
+
+	return ro
+}
+
 // Validate the current configuration.
 func (k *K9s) Validate(c client.Connection, contextName, clusterName string) {
 	if k.RefreshRate <= 0 {

@@ -37,4 +37,5 @@ const (
 	KeyPodCounting   ContextKey = "podCounting"
 	KeyEnableImgScan ContextKey = "vulScan"
 	KeyFleet         ContextKey = "fleet"
+	KeyClusterPin    ContextKey = "clusterPin"
 )

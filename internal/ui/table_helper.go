@@ -26,6 +26,12 @@ const (
 	// NSTitleFmt represents a namespaced view title.
 	NSTitleFmt = " [fg:bg:b]%s([hilite:bg:b]%s[fg:bg:-])[fg:bg:-][[count:bg:b]%s[fg:bg:-]][fg:bg:-] "
 
+	// TallyFmt represents the clusters tally of a view merged across a fleet.
+	TallyFmt = "[%s:bg:b]⎈%d/%d[fg:bg:-] "
+
+	// TallyWarnFmt represents the tally of a fleet where some cluster is not healthy.
+	TallyWarnFmt = "[%s::b]⎈%d/%d[-::-] "
+
 	// TitleFmt represents a standard view title.
 	TitleFmt = " [fg:bg:b]%s[fg:bg:-][[count:bg:b]%s[fg:bg:-]][fg:bg:-] "
 

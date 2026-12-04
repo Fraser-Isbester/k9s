@@ -43,6 +43,11 @@ func (c *Config) IsReadOnly() bool {
 	return c.K9s.IsReadOnly()
 }
 
+// IsReadOnlyFor returns true if the given context is read-only.
+func (c *Config) IsReadOnlyFor(contextName string) bool {
+	return c.K9s.IsReadOnlyFor(contextName)
+}
+
 // ActiveClusterName returns the corresponding cluster name.
 func (c *Config) ActiveClusterName(contextName string) (string, error) {
 	ct, err := c.settings.GetContext(contextName)
