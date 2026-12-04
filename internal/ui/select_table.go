@@ -21,6 +21,11 @@ type SelectTable struct {
 	marks      sets.Set[string]
 	selFgColor tcell.Color
 	selBgColor tcell.Color
+	// rowID tells which row is shown at a position, ensureRow has the cells of
+	// a row built. A table that builds the cells of the rows on screen only
+	// sets them.
+	rowID     func(int) (string, bool)
+	ensureRow func(int)
 }
 
 // SetModel sets the table model.
@@ -60,6 +65,9 @@ func (s *SelectTable) GetSelectedItems() []string {
 
 // GetRowID returns the row id at given location.
 func (s *SelectTable) GetRowID(index int) (string, bool) {
+	if s.rowID != nil {
+		return s.rowID(index)
+	}
 	cell := s.GetCell(index, 0)
 	if cell == nil {
 		return "", false
@@ -74,7 +82,7 @@ func (s *SelectTable) GetSelectedItem() string {
 	if s.GetSelectedRowIndex() == 0 || s.model.Empty() {
 		return ""
 	}
-	sel, ok := s.GetCell(s.GetSelectedRowIndex(), 0).GetReference().(string)
+	sel, ok := s.GetRowID(s.GetSelectedRowIndex())
 	if !ok {
 		return ""
 	}
@@ -122,6 +130,9 @@ func (s *SelectTable) updateSelection(broadcast bool) {
 func (s *SelectTable) selectionChanged(r, c int) {
 	if r < 0 {
 		return
+	}
+	if s.ensureRow != nil {
+		s.ensureRow(r)
 	}
 	if cell := s.GetCell(r, c); cell != nil {
 		s.SetSelectedStyle(

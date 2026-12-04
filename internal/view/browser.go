@@ -45,6 +45,7 @@ type Browser struct {
 	mx            sync.RWMutex
 	updating      bool
 	frames        latest[tableFrame]
+	pend          pending
 	actionsLoaded atomic.Bool
 	firstView     atomic.Int32
 	// quiet holds back the next "Viewing" flash, so a message that must stay visible is not covered.
@@ -310,14 +311,14 @@ func (b *Browser) BufferActive(state bool, _ model.BufferKind) {
 		)
 	}
 	mdata := b.GetModel().Peek()
-	cdata := b.Update(mdata, b.hasMetrics())
+	b.Decorate(mdata, b.hasMetrics())
 	b.app.QueueUpdateDraw(func() {
 		if b.getUpdating() {
 			return
 		}
 		b.setUpdating(true)
 		defer b.setUpdating(false)
-		b.UpdateUI(cdata, mdata)
+		b.ShowData(mdata, model.TableChange{Reset: true})
 		if b.GetRowCount() > 1 {
 			b.App().filterHistory.Push(b.CmdBuff().GetText())
 		}
@@ -436,21 +437,32 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 		return
 	}
 
-	b.frames.publish(&tableFrame{cdata: b.Update(mdata, b.hasMetrics()), mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
+	b.Decorate(mdata, b.hasMetrics())
+	b.pend.note(model.TableChange{Reset: true})
+	b.frames.publish(&tableFrame{mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
 }
 
 // TableDataChanged notifies view new data is available.
 func (b *Browser) TableDataChanged(mdata *model1.TableData) {
+	b.TableDataDelta(mdata, model.TableChange{Reset: true})
+}
+
+// TableDataDelta notifies view new data is available, and what changed in it.
+func (b *Browser) TableDataDelta(mdata *model1.TableData, chg model.TableChange) {
 	var cancel context.CancelFunc
 	b.mx.RLock()
 	cancel = b.cancelFn
 	b.mx.RUnlock()
 
 	if cancel == nil || !b.app.IsRunning() {
+		// What is missed is not told again: show it all next time.
+		b.pend.note(model.TableChange{Reset: true})
 		return
 	}
 
-	b.frames.publish(&tableFrame{cdata: b.Update(mdata, b.hasMetrics()), mdata: mdata}, b.app.QueueUpdateDraw, b.showFrame)
+	b.Decorate(mdata, b.hasMetrics())
+	b.pend.note(chg)
+	b.frames.publish(&tableFrame{mdata: mdata}, b.app.QueueUpdateDraw, b.showFrame)
 }
 
 // showFrame paints a frame. It runs on the UI goroutine.
@@ -480,7 +492,7 @@ func (b *Browser) showFrame(f *tableFrame) {
 		}
 	}
 	b.refreshActions()
-	b.UpdateUI(f.cdata, f.mdata)
+	b.ShowData(f.mdata, b.pend.take())
 }
 
 // TableLoadFailed notifies view something went south.
