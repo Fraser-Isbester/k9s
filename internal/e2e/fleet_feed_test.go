@@ -6,6 +6,7 @@
 package e2e_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -23,9 +24,10 @@ func TestProgressiveFirstPaint(t *testing.T) {
 	h.Cluster("charlie").SetLatency(3 * time.Second)
 	h.Type(":deploy\n")
 
-	s := h.WaitFor("⎈2/2 +1…", 2*time.Second)
-	assert.Contains(t, s, "web-alpha-1")
-	assert.Contains(t, s, "web-bravo-1")
+	// The title and the rows of a frame may be caught apart.
+	s := h.WaitUntil("the clusters that answered", func(s string) bool {
+		return strings.Contains(s, "⎈2/2 +1…") && strings.Contains(s, "web-alpha-1") && strings.Contains(s, "web-bravo-1")
+	}, 2*time.Second)
 	assert.NotContains(t, s, "web-charlie-1", "charlie has not answered")
 	assert.NotContains(t, s, "No resources found")
 
