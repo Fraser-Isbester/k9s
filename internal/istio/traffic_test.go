@@ -439,5 +439,6 @@ func TestTrafficDiff(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Contains(t, out, "Not read: apse2")
+		assert.NotContains(t, out, "Not present in", "what an unread cluster holds is not known")
 	})
 }

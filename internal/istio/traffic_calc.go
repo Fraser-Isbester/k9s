@@ -86,8 +86,10 @@ type clusterView struct {
 	// Err is set if the cluster could not be read.
 	Err error
 	// NoIstio is true if the cluster serves no Istio networking resources.
-	NoIstio  bool
-	EW       ewState
+	NoIstio bool
+	EW      ewState
+	// Network is the Istio network of the cluster, blank if it tells none.
+	Network  string
 	Services map[string]*serviceView
 	DRs, VSs []*unstructured.Unstructured
 }
@@ -158,40 +160,111 @@ func hostMatches(host, owner, ns, name string) bool {
 	return false
 }
 
-// failoverOf tells what a DestinationRule does for failover: locality is true
-// if it sets up locality failover or distribution, outlier if it detects
-// outliers. Subset policies count too.
-func failoverOf(dr *unstructured.Unstructured) (locality, outlier bool) {
-	var pols []map[string]any
-	if tp, ok, _ := unstructured.NestedMap(dr.Object, "spec", "trafficPolicy"); ok {
-		pols = append(pols, tp)
+// exactHost ranks a host that names the service above any wildcard.
+const exactHost = 1 << 30
+
+// hostRank tells how closely the host of a DestinationRule designates a
+// service: exactHost if it names it, the length of what a wildcard host pins
+// down if it covers it, and -1 if it does not apply.
+func hostRank(host, owner, ns, name string) int {
+	if hostMatches(host, owner, ns, name) {
+		return exactHost
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	suffix, ok := strings.CutPrefix(host, "*")
+	if !ok || !strings.HasSuffix(name+"."+ns+"."+clusterDomain, suffix) {
+		return -1
+	}
+
+	return len(suffix)
+}
+
+// policyScope is what a traffic policy does where it applies: a rule, one of
+// its subsets, or a port of either.
+type policyScope struct {
+	// locality is true if locality failover or distribution is set up.
+	locality bool
+	// needsOutlier is true if what is set up only takes effect once outliers
+	// are detected: failover does, distribution does not.
+	needsOutlier bool
+	// outlier is true if outliers are detected. A detection with no setting
+	// counts: it runs with the defaults.
+	outlier bool
+}
+
+func scopeOf(tp map[string]any) policyScope {
+	var sc policyScope
+	_, sc.outlier = tp["outlierDetection"].(map[string]any)
+	set, ok, _ := unstructured.NestedMap(tp, "loadBalancer", "localityLbSetting")
+	if !ok {
+		return sc
+	}
+	if on, ok := set["enabled"].(bool); ok && !on {
+		return sc
+	}
+	if !isEmpty(set["failover"]) || !isEmpty(set["failoverPriority"]) {
+		sc.locality, sc.needsOutlier = true, true
+	}
+	if !isEmpty(set["distribute"]) {
+		sc.locality = true
+	}
+
+	return sc
+}
+
+// portScopes are the scopes of the ports a policy sets apart. A port takes
+// nothing from the policy it is in: what it does not state is the default.
+func portScopes(tp map[string]any) []policyScope {
+	ports, _ := tp["portLevelSettings"].([]any)
+	out := make([]policyScope, 0, len(ports))
+	for _, p := range ports {
+		if pm, ok := p.(map[string]any); ok {
+			out = append(out, scopeOf(pm))
+		}
+	}
+
+	return out
+}
+
+// scopesOf lists the scopes of a DestinationRule. A subset takes from the
+// policy of the rule what its own does not state.
+func scopesOf(dr *unstructured.Unstructured) []policyScope {
+	var out []policyScope
+	top, ok, _ := unstructured.NestedMap(dr.Object, "spec", "trafficPolicy")
+	if ok {
+		out = append(append(out, scopeOf(top)), portScopes(top)...)
 	}
 	subsets, _, _ := unstructured.NestedSlice(dr.Object, "spec", "subsets")
 	for _, s := range subsets {
 		sm, _ := s.(map[string]any)
-		if tp, ok, _ := unstructured.NestedMap(sm, "trafficPolicy"); ok {
-			pols = append(pols, tp)
-		}
-	}
-	for _, tp := range pols {
-		if od, ok := tp["outlierDetection"].(map[string]any); ok && len(od) > 0 {
-			outlier = true
-		}
-		set, ok, _ := unstructured.NestedMap(tp, "loadBalancer", "localityLbSetting")
+		tp, ok, _ := unstructured.NestedMap(sm, "trafficPolicy")
 		if !ok {
 			continue
 		}
-		if on, ok := set["enabled"].(bool); ok && !on {
-			continue
-		}
-		for _, k := range []string{"failover", "failoverPriority", "distribute"} {
-			if !isEmpty(set[k]) {
-				locality = true
+		eff := maps.Clone(tp)
+		for _, k := range []string{"loadBalancer", "outlierDetection"} {
+			if _, set := eff[k]; !set && top[k] != nil {
+				eff[k] = top[k]
 			}
 		}
+		out = append(append(out, scopeOf(eff)), portScopes(tp)...)
 	}
 
-	return locality, outlier
+	return out
+}
+
+// failoverOf tells what a DestinationRule does for failover: locality is true
+// if any of its scopes sets up locality failover or distribution, outlier if
+// any detects outliers, and noOutlier if one sets up a locality failover that
+// can't take effect, as that same scope detects no outliers.
+func failoverOf(dr *unstructured.Unstructured) (locality, outlier, noOutlier bool) {
+	for _, sc := range scopesOf(dr) {
+		locality = locality || sc.locality
+		outlier = outlier || sc.outlier
+		noOutlier = noOutlier || (sc.needsOutlier && !sc.outlier)
+	}
+
+	return locality, outlier, noOutlier
 }
 
 func isEmpty(v any) bool {
@@ -205,12 +278,22 @@ func isEmpty(v any) bool {
 	}
 }
 
-// drsFor returns the DestinationRules of a cluster that apply to a service.
+// drsFor returns the DestinationRules of a cluster that apply to a service:
+// those that name it, else the wildcard ones that pin down the most of its
+// host, as a closer rule takes over from a wider one.
 func drsFor(c *clusterView, ns, name string) []*unstructured.Unstructured {
-	var out []*unstructured.Unstructured
+	var (
+		out  []*unstructured.Unstructured
+		best = -1
+	)
 	for _, dr := range c.DRs {
 		host, _, _ := unstructured.NestedString(dr.Object, "spec", "host")
-		if hostMatches(host, dr.GetNamespace(), ns, name) {
+		rank := hostRank(host, dr.GetNamespace(), ns, name)
+		switch {
+		case rank < 0 || rank < best:
+		case rank > best:
+			best, out = rank, []*unstructured.Unstructured{dr}
+		default:
 			out = append(out, dr)
 		}
 	}
@@ -279,17 +362,18 @@ func signature(oo []*unstructured.Unstructured) string {
 	return strings.Join(ss, ",")
 }
 
-// classOf tells what failover a cluster has for a service, and if locality
-// failover lacks the outlier detection it needs to take effect.
+// classOf tells what failover a cluster has for a service, and if a locality
+// failover lacks the outlier detection it needs to take effect. Detection in
+// another scope or rule does not make up for it.
 func classOf(drs []*unstructured.Unstructured) (class string, noOutlier bool) {
 	var loc, out bool
 	for _, dr := range drs {
-		l, o := failoverOf(dr)
-		loc, out = loc || l, out || o
+		l, o, n := failoverOf(dr)
+		loc, out, noOutlier = loc || l, out || o, noOutlier || n
 	}
 	switch {
 	case loc:
-		return failLocality, !out
+		return failLocality, noOutlier
 	case out:
 		return failOutlier, false
 	default:
@@ -338,18 +422,25 @@ func buildServices(svcs, eslices []*unstructured.Unstructured, nodes map[string]
 	return out
 }
 
+// exportedLocally tells if a service is exported to its own namespace and
+// nowhere else.
 func exportedLocally(s *unstructured.Unstructured) bool {
+	var local bool
 	for _, m := range []map[string]string{s.GetLabels(), s.GetAnnotations()} {
 		for _, k := range exportKeys {
 			for _, v := range strings.Split(m[k], ",") {
-				if strings.TrimSpace(v) == "." {
-					return true
+				switch strings.TrimSpace(v) {
+				case "":
+				case ".":
+					local = true
+				default:
+					return false
 				}
 			}
 		}
 	}
 
-	return false
+	return local
 }
 
 // localityOf is the "region/zone" of an endpoint, from its node, else from
@@ -491,8 +582,7 @@ func rowOf(cc []*clusterView, key string) TrafficRow {
 			}
 		}
 		flags[FlagGlobalOff] = flags[FlagGlobalOff] || sv.Local
-		// Peers reach the endpoints through the gateway of their cluster.
-		flags[FlagEWDown] = flags[FlagEWDown] || cl.EW == ewDown
+		flags[FlagEWDown] = flags[FlagEWDown] || gatewayMissing(cc, i)
 
 		drs, vss := drsFor(cl, ns, name), vsFor(cl, ns, name)
 		class, noOutlier := classOf(drs)
@@ -513,6 +603,33 @@ func rowOf(cc []*clusterView, key string) TrafficRow {
 	}
 
 	return row
+}
+
+// gatewayMissing tells if a cluster lacks the east-west gateway its peers
+// need to reach its endpoints. Peers of the same network reach them directly.
+// Where the networks are not told, a gateway is needed if a peer runs one:
+// the mesh then spans networks.
+func gatewayMissing(cc []*clusterView, i int) bool {
+	cl := cc[i]
+	if cl.EW != ewDown {
+		return false
+	}
+	for j, peer := range cc {
+		if j == i || peer.Err != nil {
+			continue
+		}
+		if cl.Network != "" && peer.Network != "" {
+			if cl.Network != peer.Network {
+				return true
+			}
+			continue
+		}
+		if peer.EW == ewUp {
+			return true
+		}
+	}
+
+	return false
 }
 
 // format writes the cells of the rows. With few clusters each cell tells
