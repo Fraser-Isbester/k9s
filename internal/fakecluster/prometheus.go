@@ -61,8 +61,6 @@ func PromError(errType, msg string) string {
 	return string(raw)
 }
 
-const keyStatus = "status"
-
 var mxGV = schema.GroupVersion{Group: "metrics.k8s.io", Version: "v1beta1"}
 
 // EnableMetricsServer serves metrics.k8s.io/v1beta1 pods and nodes, as a
@@ -79,7 +77,7 @@ func (c *Cluster) SetPodMetrics(ns, pod string, cpuMilli, memBytes map[string]in
 	o := NewObject(mxGV.String(), "PodMetrics", ns, pod)
 	cc := make([]any, 0, len(cpuMilli))
 	for name, cpu := range cpuMilli {
-		cc = append(cc, map[string]any{"name": name, "usage": usage(cpu, memBytes[name])})
+		cc = append(cc, map[string]any{keyName: name, "usage": usage(cpu, memBytes[name])})
 	}
 	o.Object["timestamp"] = time.Now().UTC().Format(time.RFC3339)
 	o.Object["window"] = "30s"
@@ -97,5 +95,5 @@ func (c *Cluster) SetNodeMetrics(node string, cpuMilli, memBytes int64) {
 }
 
 func usage(cpuMilli, memBytes int64) map[string]any {
-	return map[string]any{"cpu": fmt.Sprintf("%dm", cpuMilli), "memory": strconv.FormatInt(memBytes, 10)}
+	return map[string]any{keyCPU: fmt.Sprintf("%dm", cpuMilli), keyMemory: strconv.FormatInt(memBytes, 10)}
 }

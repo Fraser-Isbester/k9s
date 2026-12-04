@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +55,14 @@ type Table struct {
 	// the refresh rate.
 	fanoutTimeout, staleTTL time.Duration
 	fan                     fanState
+	// reconcileMx serializes reconciliations: they may be asked for by the
+	// updater and by view setting changes at once, and the render cache has
+	// one owner at a time.
+	reconcileMx sync.Mutex
+	// rc holds the rows of the objects last listed, and epoch what they
+	// were rendered for. Owned by reconcile.
+	rc    *model1.RenderCache
+	epoch string
 }
 
 // NewTable returns a new table model.
@@ -62,6 +71,7 @@ func NewTable(gvr *client.GVR) *Table {
 		gvr:         gvr,
 		data:        model1.NewTableData(gvr),
 		refreshRate: 2 * time.Second,
+		rc:          model1.NewRenderCache(),
 	}
 }
 
@@ -203,7 +213,22 @@ func (t *Table) Peek() *model1.TableData {
 	t.mx.RLock()
 	defer t.mx.RUnlock()
 
-	return t.data.Clone()
+	return t.data.Fork()
+}
+
+// FindRow returns a copy of the row of the given id, if the table has it.
+func (t *Table) FindRow(id string) (model1.RowEvent, bool) {
+	re, ok := t.data.FindRow(id)
+	if !ok {
+		return model1.RowEvent{}, false
+	}
+
+	return re.Clone(), true
+}
+
+// Header returns a copy of the table header.
+func (t *Table) Header() model1.Header {
+	return t.data.GetHeader().Clone()
 }
 
 func (t *Table) updater(ctx context.Context) {
@@ -280,6 +305,9 @@ func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, err
 }
 
 func (t *Table) reconcile(ctx context.Context) error {
+	t.reconcileMx.Lock()
+	defer t.reconcileMx.Unlock()
+
 	if err, ok := ctx.Value(internal.KeyUnavailable).(error); ok && err != nil {
 		// What can't be served from its own cluster is never served from another.
 		t.resetFanout()
@@ -296,8 +324,11 @@ func (t *Table) reconcile(ctx context.Context) error {
 		oo  []runtime.Object
 		err error
 	)
+	t.mx.RLock()
+	vs := t.vs
+	t.mx.RUnlock()
 	meta := resourceMeta(t.gvr)
-	if t.vs != nil {
+	if vs != nil {
 		meta.DAO.SetIncludeObject(true)
 	}
 	ctx = context.WithValue(ctx, internal.KeyLabels, t.labelSelector)
@@ -310,10 +341,37 @@ func (t *Table) reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r := meta.Renderer
-	r.SetViewSetting(t.vs)
+	meta.Renderer.SetViewSetting(vs)
+	if e := renderEpoch(ctx, t.data.GetNamespace(), vs, t.instance); e != t.epoch {
+		t.rc.Invalidate()
+		t.epoch = e
+	}
 
-	return t.data.Render(ctx, meta.Renderer, oo)
+	return t.data.RenderCached(ctx, meta.Renderer, oo, t.rc, time.Now(), t.refreshRate)
+}
+
+// renderEpoch identifies what the rows of a table are rendered for besides the
+// objects: rows rendered for another epoch are not to be reused.
+func renderEpoch(ctx context.Context, ns string, vs *config.ViewSetting, instance string) string {
+	var b strings.Builder
+	b.WriteString(ns)
+	b.WriteByte(0)
+	b.WriteString(instance)
+	b.WriteByte(0)
+	if vs != nil {
+		b.WriteByte(1)
+		for _, c := range vs.Columns {
+			b.WriteString(c)
+			b.WriteByte(0)
+		}
+	}
+	path, _ := ctx.Value(internal.KeyPath).(string)
+	b.WriteString(path)
+	for _, k := range []internal.ContextKey{internal.KeyWithMetrics, internal.KeyHasMetrics, internal.KeyPodCounting} {
+		fmt.Fprintf(&b, "|%v", ctx.Value(k))
+	}
+
+	return b.String()
 }
 
 func (t *Table) fireTableChanged(data *model1.TableData) {

@@ -199,9 +199,8 @@ func (t *Table) applyClusterAliases(data *model1.TableData) {
 		return
 	}
 	data.RowsRange(func(i int, re model1.RowEvent) bool {
-		if alias, ok := aa[re.Row.Cluster]; ok && idx < len(re.Row.Fields) {
-			re.Row.Fields[idx] = alias
-			data.SetRow(i, &re)
+		if alias, ok := aa[re.Row.Cluster]; ok {
+			data.SetField(i, idx, alias)
 		}
 
 		return true
@@ -268,8 +267,8 @@ func (t *Table) getSelectedColIdx() int {
 
 // initSelectedColumn initializes the selected column index based on current sort column.
 func (t *Table) initSelectedColumn() {
-	data := t.GetFilteredData()
-	if data == nil || data.HeaderCount() == 0 {
+	header := t.modelHeader()
+	if len(header) == 0 {
 		return
 	}
 
@@ -282,7 +281,6 @@ func (t *Table) initSelectedColumn() {
 	}
 
 	// Find the visual column index for the current sort column
-	header := data.Header()
 	visibleCol := 0
 	for _, h := range header {
 		if t.shouldExcludeColumn(h) {
@@ -305,14 +303,14 @@ func (t *Table) initSelectedColumn() {
 
 // moveSelectedColumn moves the column selection by delta (-1 for left, +1 for right).
 func (t *Table) moveSelectedColumn(delta int) {
-	data := t.GetFilteredData()
-	if data == nil || data.HeaderCount() == 0 {
+	header := t.modelHeader()
+	if len(header) == 0 {
 		return
 	}
 
 	// Count visible columns
 	visibleCount := 0
-	for _, h := range data.Header() {
+	for _, h := range header {
 		if !t.shouldExcludeColumn(h) {
 			visibleCount++
 		}
@@ -332,7 +330,7 @@ func (t *Table) moveSelectedColumn(delta int) {
 	}
 	t.mx.Unlock()
 
-	t.refreshHeaders(data)
+	t.refreshHeaders(header)
 }
 
 // SelectNextColumn moves the column selection to the right.
@@ -347,8 +345,8 @@ func (t *Table) SelectPrevColumn() {
 
 // SortSelectedColumn sorts by the currently selected column.
 func (t *Table) SortSelectedColumn() {
-	data := t.GetFilteredData()
-	if data == nil || data.HeaderCount() == 0 {
+	header := t.modelHeader()
+	if len(header) == 0 {
 		return
 	}
 
@@ -359,7 +357,6 @@ func (t *Table) SortSelectedColumn() {
 
 	// Map visual column index to actual header column name
 	// (accounting for hidden columns)
-	header := data.Header()
 	visibleCol := 0
 	var colName string
 	for _, h := range header {
@@ -525,6 +522,16 @@ func (*Table) ExtraHints() map[string]string {
 	return nil
 }
 
+// modelHeader returns the header of the model data. It does not copy the rows
+// when the model can hand out its header alone.
+func (t *Table) modelHeader() model1.Header {
+	if h, ok := t.GetModel().(interface{ Header() model1.Header }); ok {
+		return h.Header()
+	}
+
+	return t.GetModel().Peek().Header()
+}
+
 // GetFilteredData fetch filtered tabular data.
 func (t *Table) GetFilteredData() *model1.TableData {
 	return t.filtered(t.GetModel().Peek())
@@ -601,7 +608,7 @@ func (t *Table) UpdateUI(cdata, data *model1.TableData) {
 		return ok
 	})
 	t.Clear()
-	t.refreshHeaders(cdata)
+	t.refreshHeaders(cdata.Header())
 	cdata.Sort(t.getSortCol())
 
 	pads := make(MaxyPad, cdata.HeaderCount())
@@ -727,8 +734,17 @@ func (t *Table) Refresh() {
 
 // GetSelectedRow returns the entire selected row or nil if nothing selected.
 func (t *Table) GetSelectedRow(path string) *model1.Row {
-	data := t.model.Peek()
-	re, ok := data.FindRow(path)
+	var (
+		re model1.RowEvent
+		ok bool
+	)
+	if f, can := t.model.(interface {
+		FindRow(string) (model1.RowEvent, bool)
+	}); can {
+		re, ok = f.FindRow(path)
+	} else {
+		re, ok = t.model.Peek().FindRow(path)
+	}
 	if !ok {
 		return nil
 	}
@@ -763,14 +779,14 @@ func (t *Table) AddHeaderCell(col int, h model1.HeaderColumn) {
 }
 
 // refreshHeaders updates only the header row cells without rebuilding the entire table.
-func (t *Table) refreshHeaders(data *model1.TableData) {
-	if data == nil || data.HeaderCount() == 0 {
+func (t *Table) refreshHeaders(header model1.Header) {
+	if len(header) == 0 {
 		return
 	}
 	fg := t.styles.Table().Header.FgColor.Color()
 	bg := t.styles.Table().Header.BgColor.Color()
 	var col int
-	for _, h := range data.Header() {
+	for _, h := range header {
 		if t.shouldExcludeColumn(h) {
 			continue
 		}

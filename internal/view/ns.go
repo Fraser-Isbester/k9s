@@ -115,11 +115,16 @@ func (n *Namespace) decorate(td *model1.TableData) {
 		if nameIdx >= len(re.Row.Fields) {
 			return true
 		}
+		name := re.Row.Fields[nameIdx]
 		if favs.Has(n) {
-			re.Row.Fields[nameIdx] += favNSIndicator
+			name += favNSIndicator
 		}
 		if n == activeNS {
-			re.Row.Fields[nameIdx] += defaultNSIndicator
+			name += defaultNSIndicator
+		}
+		if name != re.Row.Fields[nameIdx] {
+			re.Row.Fields = re.Row.Fields.Clone()
+			re.Row.Fields[nameIdx] = name
 		}
 		re.Kind = model1.EventUnchanged
 		td.SetRow(i, &re)

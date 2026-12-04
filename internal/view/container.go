@@ -51,9 +51,9 @@ func (c *Container) portForwardIndicator(data *model1.TableData) {
 		return
 	}
 	ff := r.Factory.Forwarders()
-	data.RowsRange(func(_ int, re model1.RowEvent) bool {
+	data.RowsRange(func(i int, re model1.RowEvent) bool {
 		if ff.IsContainerForwarded(r.Path, re.Row.ID) {
-			re.Row.Fields[col] = "[orange::b]Ⓕ"
+			data.SetField(i, col, "[orange::b]Ⓕ")
 		}
 		return true
 	})

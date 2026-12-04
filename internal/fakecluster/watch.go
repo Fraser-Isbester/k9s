@@ -152,7 +152,7 @@ func (c *Cluster) serveWatch(w http.ResponseWriter, r *http.Request, gvr schema.
 		if ev.typ != kwatch.Bookmark && !wt.matches(ev.obj) {
 			return true
 		}
-		if err := enc.Encode(map[string]any{"type": ev.typ, "object": ev.obj.Object}); err != nil {
+		if err := enc.Encode(map[string]any{keyType: ev.typ, "object": ev.obj.Object}); err != nil {
 			return false
 		}
 		if fl != nil {
