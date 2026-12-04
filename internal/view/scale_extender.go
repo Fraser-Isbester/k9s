@@ -74,7 +74,7 @@ func (s *ScaleExtender) showScaleDialog(paths []string) {
 		return
 	}
 	confirm := tview.NewModalForm("<Scale>", form)
-	msg := fmt.Sprintf("Scale %s %s?", singularize(s.GVR().R()), displayPath(paths[0]))
+	msg := fmt.Sprintf("Scale %s %s?", singularize(s.GVR().R()), s.App().displayPath(paths[0]))
 	if len(paths) > 1 {
 		msg = fmt.Sprintf("Scale [%d] %s?", len(paths), s.GVR().R())
 	}
@@ -181,7 +181,7 @@ func (s *ScaleExtender) makeScaleForm(fqns []string) (*tview.Form, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), r.Conn.Config().CallTimeout())
 			defer cancel()
 			if err := s.scale(ctx, &r, int32(count)); err != nil {
-				slog.Error("Unable to scale resource", slogs.FQN, fqn, slogs.Error, err)
+				slog.Error("Unable to scale resource", slogs.FQN, s.App().displayPath(fqn), slogs.Error, err)
 				return err
 			}
 
@@ -194,7 +194,7 @@ func (s *ScaleExtender) makeScaleForm(fqns []string) (*tview.Form, error) {
 		if len(done) != 1 {
 			s.App().Flash().Infof("[%d] %s scaled successfully", len(done), singularize(s.GVR().R()))
 		} else {
-			s.App().Flash().Infof("%s %s scaled successfully", s.GVR().R(), displayPath(done[0]))
+			s.App().Flash().Infof("%s %s scaled successfully", s.GVR().R(), s.App().displayPath(done[0]))
 		}
 	})
 	f.AddButton("Cancel", func() {

@@ -46,7 +46,7 @@ func NewCronJob(gvr *client.GVR) ResourceViewer {
 }
 
 func (*CronJob) showJobs(app *App, _ ui.Tabular, gvr *client.GVR, fqn string) {
-	slog.Debug("Showing Jobs", slogs.GVR, gvr, slogs.FQN, fqn)
+	slog.Debug("Showing Jobs", slogs.GVR, gvr, slogs.FQN, app.displayPath(fqn))
 	f, plain, err := app.factoryFor(fqn)
 	if err != nil {
 		app.Flash().Err(err)
@@ -99,7 +99,7 @@ func (c *CronJob) triggerCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(fqns) == 0 {
 		return evt
 	}
-	msg := fmt.Sprintf("Trigger CronJob: %s?", displayPath(fqns[0]))
+	msg := fmt.Sprintf("Trigger CronJob: %s?", c.App().displayPath(fqns[0]))
 	if len(fqns) > 1 {
 		msg = fmt.Sprintf("Trigger %d CronJobs?", len(fqns))
 	}
@@ -117,7 +117,7 @@ func (c *CronJob) triggerCmd(evt *tcell.EventKey) *tcell.EventKey {
 			if err := runner.Run(r.Path); err != nil {
 				return err
 			}
-			c.App().Flash().Infof("Triggered Job %s %s", c.GVR(), displayPath(fqn))
+			c.App().Flash().Infof("Triggered Job %s %s", c.GVR(), c.App().displayPath(fqn))
 
 			return nil
 		})
@@ -166,7 +166,7 @@ func (c *CronJob) showSuspendDialog(cell *tview.TableCell, sel string) {
 	}
 
 	d := c.App().Styles.Dialog()
-	dialog.ShowConfirm(&d, c.App().Content.Pages, title, displayPath(sel), func() {
+	dialog.ShowConfirm(&d, c.App().Content.Pages, title, c.App().displayPath(sel), func() {
 		ref, err := c.App().mutate(strings.ToLower(title), sel)
 		if err != nil {
 			c.App().Flash().Err(err)

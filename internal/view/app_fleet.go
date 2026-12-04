@@ -225,9 +225,10 @@ func (a *App) dialFleet(ctx context.Context) error {
 		a.flash(model.FlashWarn, fmt.Sprintf("Fleet %s: %v", fleetLabel(sel), err))
 		return nil
 	}
+	// Restart first: the summary must be what stays on screen afterwards.
+	a.restartTop()
 	lvl, msg := a.fleetSummary(sel)
 	a.flash(lvl, msg)
-	a.restartTop()
 
 	return nil
 }
@@ -252,6 +253,10 @@ func (a *App) refreshViews() {
 	}
 	a.QueueUpdateDraw(func() {
 		if top := a.Content.Top(); top != nil {
+			// The summary of the fleet is already on its way to the flash: don't cover it.
+			if q, ok := top.(interface{ quietNextView() }); ok {
+				q.quietNextView()
+			}
 			top.Stop()
 			top.Start()
 		}
@@ -293,7 +298,7 @@ func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg
 		if err := s.Err(); err != nil {
 			reason = shorten(err.Error())
 		}
-		bad = append(bad, fmt.Sprintf("%s (%s)", s.Name(), reason))
+		bad = append(bad, fmt.Sprintf("%s (%s)", a.clusterLabel(string(s.Name())), reason))
 	}
 	skipped := a.fleet.Skipped()
 	for _, n := range slices.Sorted(maps.Keys(skipped)) {
@@ -430,7 +435,7 @@ func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
 			return
 		}
 		a.noteSeen(s.Name(), fleet.Ready)
-		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", s.Name()))
+		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", a.clusterLabel(string(s.Name()))))
 		return
 	}
 
@@ -438,9 +443,9 @@ func (a *App) checkSession(ctx context.Context, s *fleet.Session) {
 	prev := a.noteSeen(s.Name(), st)
 	switch {
 	case prev == fleet.Ready && (st == fleet.Degraded || st == fleet.Failed):
-		a.flash(model.FlashWarn, fmt.Sprintf("Cluster %s is unreachable", s.Name()))
+		a.flash(model.FlashWarn, fmt.Sprintf("Cluster %s is unreachable", a.clusterLabel(string(s.Name()))))
 	case (prev == fleet.Degraded || prev == fleet.Failed) && st == fleet.Ready:
-		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", s.Name()))
+		a.flash(model.FlashInfo, fmt.Sprintf("Cluster %s is back", a.clusterLabel(string(s.Name()))))
 	}
 }
 

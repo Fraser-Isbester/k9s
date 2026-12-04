@@ -615,37 +615,41 @@ func TestTitleTallyAndFaultFlash(t *testing.T) {
 	assert.Contains(t, b.GetTitle(), "⎈2/2")
 	assert.Empty(t, e.flashes.matching("Cluster "))
 
+	// The health checker owns the outage: the table says nothing of its own.
 	e.b.SetReachable(false)
+	e.app.checkFleet(t.Context())
 	eventually(t, "beta fails", func() bool {
 		_ = b.GetModel().Refresh(ctx)
 		ok, _ := b.FleetTally()
 
 		return ok == 1
 	})
-	// A stale cluster is not a fault yet: it becomes one once its rows expire.
-	eventually(t, "beta fault flashed", func() bool {
+	// Stale rows expire, and the cluster fails in the table too.
+	for range 3 {
+		time.Sleep(60 * time.Millisecond)
 		_ = b.GetModel().Refresh(ctx)
-
-		return len(e.flashes.matching("Cluster "+cB)) > 0
-	})
-	for range 5 {
-		_ = b.GetModel().Refresh(ctx)
+		e.app.checkFleet(t.Context())
 	}
 	b.UpdateTitle()
 	assert.Contains(t, b.GetTitle(), "⎈1/2")
-	ff := e.flashes.matching("Cluster " + cB)
-	require.Len(t, ff, 1, "exactly one message for the transition")
+	ff := e.flashes.matching(cB)
+	require.Len(t, ff, 1, "one warning for one outage: %v", ff)
 	assert.Equal(t, model.FlashWarn, ff[0].level)
-	assert.Contains(t, ff[0].text, "Failed")
+	assert.Equal(t, "Cluster "+cB+" is unreachable", ff[0].text)
 
-	// Back up: no flash for the recovery, tally healthy again.
+	// Back up: the health checker tells so, once, and the tally is healthy again.
 	e.b.SetReachable(true)
+	e.app.checkFleet(t.Context())
 	eventually(t, "beta back", func() bool {
 		_ = b.GetModel().Refresh(ctx)
 		ok, _ := b.FleetTally()
 
 		return ok == 2
 	})
+	_ = b.GetModel().Refresh(ctx)
+	ff = e.flashes.matching(cB)
+	require.Len(t, ff, 2, "%v", ff)
+	assert.Equal(t, flashed{model.FlashInfo, "Cluster " + cB + " is back"}, ff[1])
 }
 
 func TestNamespaceOnOneClusterOnly(t *testing.T) {

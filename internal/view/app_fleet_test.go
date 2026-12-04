@@ -446,3 +446,52 @@ func TestFleetShutdown(t *testing.T) {
 	require.Error(t, a.Fleet().Dial(t.Context(), "beta"), "closed fleet")
 	assert.Empty(t, e.flashes.matching("Fleet "), "no summary when interrupted")
 }
+
+// TestDialFleetSummaryFlashesAfterRestart makes sure the fleet summary is the
+// last thing flashed: the restart of the top view must not cover it.
+func TestDialFleetSummaryFlashesAfterRestart(t *testing.T) {
+	uu := map[string]struct {
+		down    bool
+		lvl     model.FlashLevel
+		summary string
+	}{
+		"healthy":  {lvl: model.FlashInfo, summary: "3/3 clusters ready"},
+		"degraded": {down: true, lvl: model.FlashWarn, summary: "2/3 clusters ready"},
+	}
+
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			e := newFleetApp(t, true, "alpha", "beta", "gamma")
+			if u.down {
+				e.clusters["gamma"].SetReachable(false)
+			}
+			var (
+				mx     sync.Mutex
+				events []string
+			)
+			rec := func(s string) {
+				mx.Lock()
+				defer mx.Unlock()
+				events = append(events, s)
+			}
+			e.app.restartFn = func() { rec("restart") }
+			e.app.flashFn = func(_ model.FlashLevel, msg string) { rec("flash:" + msg) }
+			e.dial(t)
+
+			mx.Lock()
+			defer mx.Unlock()
+			require.Len(t, events, 2)
+			assert.Equal(t, "restart", events[0])
+			assert.Contains(t, events[1], "flash:Fleet ad-hoc: "+u.summary)
+		})
+	}
+}
+
+func TestQuietNextViewSkipsViewingFlash(t *testing.T) {
+	b := NewBrowser(client.PodGVR).(*Browser)
+	assert.False(t, b.quiet.Load())
+	b.quietNextView()
+	assert.True(t, b.quiet.Load())
+	assert.True(t, b.quiet.Swap(false), "consumed by the first paint")
+	assert.False(t, b.quiet.Load())
+}

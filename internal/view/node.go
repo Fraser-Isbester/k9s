@@ -149,7 +149,7 @@ func (n *Node) toggleCordonCmd(cordon bool) func(evt *tcell.EventKey) *tcell.Eve
 			title, msg = title+"Uncordon", "Uncordon "
 		}
 		if len(sels) == 1 {
-			msg += displayPath(sels[0]) + "?"
+			msg += n.App().displayPath(sels[0]) + "?"
 		} else {
 			msg += fmt.Sprintf("(%d) marked %s?", len(sels), n.GVR().R())
 		}
@@ -235,7 +235,7 @@ func (n *Node) yamlCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	details := NewDetails(n.App(), yamlAction, displayPath(path), contentYAML, true).Update(raw)
+	details := NewDetails(n.App(), yamlAction, n.App().displayPath(path), contentYAML, true).Update(raw)
 	if err := n.App().inject(details, false); err != nil {
 		n.App().Flash().Err(err)
 	}

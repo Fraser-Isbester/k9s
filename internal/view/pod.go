@@ -171,29 +171,37 @@ func (p *Pod) showNode(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	f, plain, err := p.App().factoryFor(path)
+	no, err := nodeViewOf(p.App(), path)
 	if err != nil {
 		p.App().Flash().Err(err)
 		return nil
 	}
-	pod, err := fetchPod(f, plain)
-	if err != nil {
-		p.App().Flash().Err(err)
-		return nil
-	}
-	nodeName := render.PodNodeName(&pod.Spec)
-	if nodeName == "" {
-		p.App().Flash().Err(errors.New("no node assigned"))
-		return nil
-	}
-	no := NewNode(client.NodeGVR)
-	cluster, _ := clusterOf(path)
-	no.SetInstance(client.ClusterFQN(cluster, nodeName))
 	if err := p.App().inject(no, false); err != nil {
 		p.App().Flash().Err(err)
 	}
 
 	return nil
+}
+
+// nodeViewOf returns a view of the node a pod runs on, pinned to the pod's cluster.
+func nodeViewOf(a *App, podPath string) (ResourceViewer, error) {
+	f, plain, err := a.factoryFor(podPath)
+	if err != nil {
+		return nil, err
+	}
+	pod, err := fetchPod(f, plain)
+	if err != nil {
+		return nil, err
+	}
+	nodeName := render.PodNodeName(&pod.Spec)
+	if nodeName == "" {
+		return nil, errors.New("no node assigned")
+	}
+	no := NewNode(client.NodeGVR)
+	cluster, _ := clusterOf(podPath)
+	no.SetInstance(client.ClusterFQN(cluster, nodeName))
+
+	return no, nil
 }
 
 func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -205,7 +213,7 @@ func (p *Pod) killCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if len(selections) > 1 {
 		p.App().Flash().Infof("Delete %d marked %s", len(selections), p.GVR())
 	} else {
-		p.App().Flash().Infof("Delete resource %s %s", p.GVR(), displayPath(selections[0]))
+		p.App().Flash().Infof("Delete resource %s %s", p.GVR(), p.App().displayPath(selections[0]))
 	}
 	p.GetTable().ShowDeleted()
 	_, errs := p.App().perRow("kill", selections, func(r rowRef, _ string) error {
@@ -247,7 +255,7 @@ func (p *Pod) shellCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 	if !podIsRunning(f, plain) {
-		p.App().Flash().Errf("%s is not in a running state", displayPath(path))
+		p.App().Flash().Errf("%s is not in a running state", p.App().displayPath(path))
 		return nil
 	}
 
@@ -270,7 +278,7 @@ func (p *Pod) attachCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 	if !podIsRunning(f, plain) {
-		p.App().Flash().Errf("%s is not in a happy state", displayPath(path))
+		p.App().Flash().Errf("%s is not in a happy state", p.App().displayPath(path))
 		return nil
 	}
 
@@ -359,7 +367,7 @@ func (p *Pod) transferCmd(*tcell.EventKey) *tcell.EventKey {
 			op = trDownload
 		}
 
-		fqn := displayPath(path) + ":" + args.CO
+		fqn := p.App().displayPath(path) + ":" + args.CO
 		if rerr := runK(p.App(), &cliOpts); rerr != nil {
 			p.App().cowCmd(rerr.Error())
 		} else {

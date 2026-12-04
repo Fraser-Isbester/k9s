@@ -112,6 +112,7 @@ func (l *LogsExtender) logSource(path string, prev bool) (model.LogSource, rowRe
 	}
 	if l.App().isFleet() {
 		opts.Cluster = l.App().clusterLabel(ref.Cluster)
+		opts.ClusterColor = l.App().clusterColor(ref.Cluster)
 	}
 
 	return model.LogSource{Factory: ref.Factory, Opts: opts}, ref, nil
@@ -168,7 +169,7 @@ func (l *LogsExtender) newMultiLog(paths []string, prev bool) (*Log, error) {
 		return nil, firstEr
 	}
 	lv := NewLogSources(l.GVR(), ss)
-	lv.titlePath, lv.tally = strings.Join(plains, ","), tallyOf(tailed, len(paths))
+	lv.titlePath, lv.tally = strings.Join(plains, ","), tallyOf(tailed, len(paths), 0)
 
 	return lv, nil
 }

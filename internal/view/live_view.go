@@ -12,6 +12,7 @@ import (
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/config/data"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -378,8 +379,15 @@ func (v *LiveView) resetCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
+// saveName names the file the view is saved to: it is safe to use as one.
+func (v *LiveView) saveName() string {
+	path := v.app.displayPath(v.model.GetPath())
+
+	return data.SanitizeFileName(fmt.Sprintf("%s--%s", strings.Replace(path, "/", "-", 1), strings.ToLower(v.title)))
+}
+
 func (v *LiveView) saveCmd(*tcell.EventKey) *tcell.EventKey {
-	name := fmt.Sprintf("%s--%s", strings.Replace(v.model.GetPath(), "/", "-", 1), strings.ToLower(v.title))
+	name := v.saveName()
 	if _, err := saveYAML(v.app.Config.K9s.ContextScreenDumpDir(), name, sanitizeEsc(v.text.GetText(true))); err != nil {
 		v.app.Flash().Err(err)
 	} else {
@@ -395,7 +403,7 @@ func (v *LiveView) updateTitle() {
 	}
 	var fmat string
 	if v.model != nil {
-		fmat = fmt.Sprintf(liveViewTitleFmt, v.title, v.model.GetPath())
+		fmat = fmt.Sprintf(liveViewTitleFmt, v.title, v.app.displayPath(v.model.GetPath()))
 	}
 
 	var (

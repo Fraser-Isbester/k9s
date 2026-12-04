@@ -119,7 +119,7 @@ func TestLogsFleetSkipsClusterWithoutTheWorkload(t *testing.T) {
 	assert.Contains(t, nn[0], cB)
 	assert.Contains(t, nn[0], "default/api not found")
 	assert.False(t, ss[1].Note.IsError, "skipping is told, it is not a failure")
-	assert.Equal(t, "⎈1/2", lv.tally)
+	assert.Equal(t, "⎈1/1 +1n/a", lv.tally, "a cluster without the workload is not an unhealthy one")
 	assert.Equal(t, cA, lv.model.LogOptions().Cluster, "a note does not speak for the log")
 }
 

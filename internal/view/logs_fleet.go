@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
@@ -30,6 +31,20 @@ func (a *App) clusterLabel(cluster string) string {
 	return cluster
 }
 
+// clusterColor returns the color a cluster is shown in, as a tview color. It is
+// blank if the cluster has none, or one that is not a color.
+func (a *App) clusterColor(cluster string) string {
+	if cluster == "" {
+		cluster = a.primaryName()
+	}
+	c := a.Config.FleetSelection().Colors[cluster]
+	if c == "" || config.NewColor(c).Color() == tcell.ColorDefault {
+		return ""
+	}
+
+	return config.NewColor(c).String()
+}
+
 // errSource is the source of a row whose logs can't be read: it tells why.
 func (a *App) errSource(cluster, path string, err error) model.LogSource {
 	label := a.clusterLabel(cluster)
@@ -47,9 +62,14 @@ func (a *App) infoSource(cluster, path, msg string) model.LogSource {
 	return model.LogSource{Opts: opts, Note: dao.NewInfoLogItem(tview.Escape(label + ": " + msg))}
 }
 
-// tallyOf renders how many clusters of a total are tailed.
-func tallyOf(ok, total int) string {
-	return fmt.Sprintf("⎈%d/%d", ok, total)
+// tallyOf renders how many of the clusters that have what is tailed are tailed,
+// and how many clusters do not have it, which is no fault of theirs.
+func tallyOf(ok, total, na int) string {
+	if na == 0 {
+		return fmt.Sprintf("⎈%d/%d", ok, total)
+	}
+
+	return fmt.Sprintf("⎈%d/%d +%dn/a", ok, total, na)
 }
 
 // fleetLoggable returns true for the resources whose logs can be tailed in
@@ -98,6 +118,7 @@ func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
 		sessions = app.fleet.Sessions()
 		ss       = make([]model.LogSource, 0, len(sessions))
 		tailed   int
+		missing  int
 	)
 	for _, s := range sessions {
 		name := string(s.Name())
@@ -115,6 +136,7 @@ func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
 			tailed++
 			ss = append(ss, src)
 		case isNotFound(err):
+			missing++
 			ss = append(ss, app.infoSource(name, plain, fmt.Sprintf("%s not found, skipped", plain)))
 		default:
 			ss = append(ss, app.errSource(ref.Cluster, ref.Path, err))
@@ -124,7 +146,7 @@ func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
 		return nil, fmt.Errorf("no ready cluster to tail %s on", plain)
 	}
 	lv := NewLogSources(l.GVR(), ss)
-	lv.titlePath, lv.tally = plain, tallyOf(tailed, len(sessions))
+	lv.titlePath, lv.tally = plain, tallyOf(tailed, len(sessions)-missing, missing)
 
 	return lv, nil
 }

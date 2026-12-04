@@ -47,7 +47,7 @@ func (v *OwnerExtender) ownerCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 	if err := v.findOwnerFor(path); err != nil {
 		slog.Warn("Unable to jump to owner of resource",
-			slogs.FQN, path,
+			slogs.FQN, v.App().displayPath(path),
 			slogs.Error, err,
 		)
 		v.App().Flash().Warnf("Unable to jump owner: %s", err)

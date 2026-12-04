@@ -34,12 +34,21 @@ func (*Rbac) bindKeys(aa *ui.KeyActions) {
 }
 
 func showRules(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
-	v := NewRbac(client.RbacGVR)
-	v.SetContextFn(rbacCtx(gvr, path))
-
+	v := rbacViewFor(gvr, path)
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}
+}
+
+// rbacViewFor returns the rules of a role or binding. The rules are read from
+// the cluster the role lives in: the view is pinned to it, and carries the
+// plain path.
+func rbacViewFor(gvr *client.GVR, path string) ResourceViewer {
+	cluster, plain := clusterOf(path)
+	v := NewRbac(client.RbacGVR)
+	v.SetContextFn(pinned(cluster, rbacCtx(gvr, plain)))
+
+	return v
 }
 
 func rbacCtx(gvr *client.GVR, path string) ContextFunc {

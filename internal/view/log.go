@@ -334,6 +334,15 @@ func (l *Log) Indicator() *LogIndicator {
 	return l.indicator
 }
 
+// logName names what the log is of, for humans.
+func (l *Log) logName() string {
+	if l.titlePath != "" {
+		return l.titlePath
+	}
+
+	return l.app.displayPath(client.ClusterFQN(l.cluster, l.model.GetPath()))
+}
+
 func (l *Log) updateTitle() {
 	sinceSeconds, since := l.model.SinceSeconds(), "tail"
 	if sinceSeconds > 0 && sinceSeconds < 60*60 {
@@ -351,12 +360,9 @@ func (l *Log) updateTitle() {
 		title = " Previous Logs"
 	}
 	var (
-		path, co = displayPath(client.ClusterFQN(l.cluster, l.model.GetPath())), l.model.GetContainer()
+		path, co = l.logName(), l.model.GetContainer()
 		styles   = l.app.Styles.Frame()
 	)
-	if l.titlePath != "" {
-		path = l.titlePath
-	}
 	if l.tally != "" {
 		path += " " + l.tally
 	}
@@ -456,7 +462,7 @@ func (l *Log) filterCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 // SaveCmd dumps the logs to file.
 func (l *Log) SaveCmd(*tcell.EventKey) *tcell.EventKey {
-	path, err := saveData(l.app.Config.K9s.ContextScreenDumpDir(), l.model.GetPath(), l.logs.GetText(true))
+	path, err := saveData(l.app.Config.K9s.ContextScreenDumpDir(), l.logName(), l.logs.GetText(true))
 	if err != nil {
 		l.app.Flash().Err(err)
 		return nil

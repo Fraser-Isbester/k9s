@@ -78,10 +78,10 @@ func scanSARefs(evt *tcell.EventKey, a *App, t *Table, gvr *client.GVR) *tcell.E
 		return nil
 	}
 	if len(refs) == 0 {
-		a.Flash().Warnf("No references found at this time for %s::%s. Check again later!", gvr, path)
+		a.Flash().Warnf("No references found at this time for %s::%s. Check again later!", gvr, a.displayPath(path))
 		return nil
 	}
-	a.Flash().Infof("Viewing references for %s::%s", gvr, path)
+	a.Flash().Infof("Viewing references for %s::%s", gvr, a.displayPath(path))
 	view := NewReference(client.RefGVR)
 	view.SetContextFn(pinned(cluster, refContext(gvr, plain, false)))
 	if err := a.inject(view, false); err != nil {

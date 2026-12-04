@@ -90,7 +90,7 @@ func (s *ImageExtender) showImageDialog(path string) error {
 		return err
 	}
 	confirm := tview.NewModalForm("<Set image>", form)
-	confirm.SetText(fmt.Sprintf("Set image %s %s", s.GVR(), displayPath(path)))
+	confirm.SetText(fmt.Sprintf("Set image %s %s", s.GVR(), s.App().displayPath(path)))
 	confirm.SetDoneFunc(func(int, string) {
 		s.dismissDialog()
 	})
@@ -141,13 +141,13 @@ func (s *ImageExtender) makeSetImageForm(fqn string) (*tview.Form, error) {
 			defer cancel()
 			if err := s.setImages(ctx, &ref, imageSpecsModified); err != nil {
 				slog.Error("Unable to set image name",
-					slogs.FQN, fqn,
+					slogs.FQN, s.App().displayPath(fqn),
 					slogs.Error, err,
 				)
 				s.App().Flash().Err(err)
 				return
 			}
-			s.App().Flash().Infof("Resource %s:%s image updated successfully", s.GVR(), displayPath(fqn))
+			s.App().Flash().Infof("Resource %s:%s image updated successfully", s.GVR(), s.App().displayPath(fqn))
 		}).
 		AddButton("Cancel", func() {
 			s.dismissDialog()

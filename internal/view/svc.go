@@ -70,11 +70,11 @@ func (s *Service) showPods(a *App, _ ui.Tabular, _ *client.GVR, path string) {
 		return
 	}
 	if svc.Spec.Type == v1.ServiceTypeExternalName {
-		a.Flash().Warnf("No matching pods. Service %s is an external service.", path)
+		a.Flash().Warnf("No matching pods. Service %s is an external service.", a.displayPath(path))
 		return
 	}
 	if svc.Spec.Selector == nil {
-		a.Flash().Warnf("No matching pods. Service %s does not provide any selectors", path)
+		a.Flash().Warnf("No matching pods. Service %s does not provide any selectors", a.displayPath(path))
 		return
 	}
 

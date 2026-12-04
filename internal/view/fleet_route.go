@@ -49,14 +49,15 @@ func plainOf(path string) string {
 	return p
 }
 
-// displayPath renders a possibly qualified path for humans.
-func displayPath(path string) string {
+// displayPath renders a possibly qualified path for humans, naming the cluster
+// as the user knows it: by its alias, if it has one.
+func (a *App) displayPath(path string) string {
 	c, p := clusterOf(path)
 	if c == "" {
 		return p
 	}
 
-	return p + "@" + c
+	return p + "@" + a.clusterLabel(c)
 }
 
 // isFleet returns true if the app is connected to more than one cluster.
@@ -360,14 +361,14 @@ func (a *App) perRow(action string, paths []string, f func(r rowRef, path string
 			err = a.readOnlyErr(action, g.ref.Context)
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", g.label(), err))
+			errs = append(errs, fmt.Errorf("%s: %w", a.clusterLabel(g.label()), err))
 			continue
 		}
 		for _, p := range g.paths {
 			r := g.ref
 			r.Path = plainOf(p)
 			if err := f(r, p); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", displayPath(p), err))
+				errs = append(errs, fmt.Errorf("%s: %w", a.displayPath(p), err))
 				continue
 			}
 			done = append(done, p)

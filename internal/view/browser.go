@@ -44,6 +44,8 @@ type Browser struct {
 	updating      bool
 	actionsLoaded atomic.Bool
 	firstView     atomic.Int32
+	// quiet holds back the next "Viewing" flash, so a message that must stay visible is not covered.
+	quiet atomic.Bool
 }
 
 // NewBrowser returns a new browser.
@@ -64,6 +66,9 @@ func (b *Browser) getUpdating() bool {
 	defer b.mx.RUnlock()
 	return b.updating
 }
+
+// quietNextView holds back the "Viewing" flash of the next first paint.
+func (b *Browser) quietNextView() { b.quiet.Store(true) }
 
 // SetCommand sets the current command.
 func (b *Browser) SetCommand(i *cmd.Interpreter) {
@@ -103,6 +108,7 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetNoIcon(b.app.Config.K9s.UI.NoIcons)
 	b.SetFullGVR(b.app.Config.K9s.UI.UseFullGVRTitle)
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
+	b.SetClusterColors(b.app.Config.FleetSelection().Colors)
 
 	b.bindKeys(b.Actions())
 	for _, f := range b.bindKeysFn {
@@ -386,7 +392,8 @@ func (b *Browser) TableDataChanged(mdata *model1.TableData) {
 		}
 		b.setUpdating(true)
 		defer b.setUpdating(false)
-		if b.GetColumnCount() == 0 {
+		quiet := b.quiet.Swap(false)
+		if b.GetColumnCount() == 0 && !quiet {
 			if client.IsClusterScoped(b.GetNamespace()) {
 				b.app.Flash().Infof("Viewing %s...", b.GVR())
 			} else {
@@ -530,7 +537,7 @@ func (b *Browser) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	b.Stop()
 	defer b.Start()
 	{
-		msg := fmt.Sprintf("Delete %s %s?", b.GVR().R(), displayPath(selections[0]))
+		msg := fmt.Sprintf("Delete %s %s?", b.GVR().R(), b.app.displayPath(selections[0]))
 		if len(selections) > 1 {
 			msg = fmt.Sprintf("Delete %d marked %s?", len(selections), b.GVR())
 			if n := len(b.app.groupByCluster(selections)); n > 1 {
@@ -814,7 +821,7 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 		if len(selections) > 1 {
 			b.app.Flash().Infof("Delete %d marked %s", len(selections), b.GVR().R())
 		} else {
-			b.app.Flash().Infof("Delete resource %s %s", b.GVR(), selections[0])
+			b.app.Flash().Infof("Delete resource %s %s", b.GVR(), b.app.displayPath(selections[0]))
 		}
 		for _, sel := range selections {
 			nuker, ok := b.accessor.(dao.Nuker)
@@ -857,7 +864,7 @@ func (b *Browser) resourceDelete(selections []string, msg string) {
 		if len(selections) > 1 {
 			b.app.Flash().Infof("Delete %d marked %s", len(selections), b.GVR())
 		} else {
-			b.app.Flash().Infof("Delete resource %s %s", b.GVR(), displayPath(selections[0]))
+			b.app.Flash().Infof("Delete resource %s %s", b.GVR(), b.app.displayPath(selections[0]))
 		}
 		grace := dao.DefaultGrace
 		if force {

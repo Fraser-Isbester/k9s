@@ -67,7 +67,7 @@ func (s *Secret) decodeCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	details := NewDetails(s.App(), "Secret Decoder", displayPath(path), contentYAML, true).Update(string(raw))
+	details := NewDetails(s.App(), "Secret Decoder", s.App().displayPath(path), contentYAML, true).Update(string(raw))
 	if err := s.App().inject(details, false); err != nil {
 		s.App().Flash().Err(err)
 	}

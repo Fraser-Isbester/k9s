@@ -50,7 +50,7 @@ func (r *RestartExtender) restartCmd(*tcell.EventKey) *tcell.EventKey {
 
 	r.Stop()
 	defer r.Start()
-	msg := fmt.Sprintf("Restart %s %s?", singularize(r.GVR().R()), displayPath(paths[0]))
+	msg := fmt.Sprintf("Restart %s %s?", singularize(r.GVR().R()), r.App().displayPath(paths[0]))
 	if len(paths) > 1 {
 		msg = fmt.Sprintf("Restart %d %s?", len(paths), r.GVR().R())
 	}
@@ -67,7 +67,7 @@ func (r *RestartExtender) restartCmd(*tcell.EventKey) *tcell.EventKey {
 				if err := r.restartRollout(ctx, &ref, opts); err != nil {
 					return err
 				}
-				r.App().Flash().Infof("Restart in progress for `%s...", displayPath(path))
+				r.App().Flash().Infof("Restart in progress for `%s...", r.App().displayPath(path))
 
 				return nil
 			})
