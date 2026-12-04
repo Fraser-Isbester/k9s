@@ -258,13 +258,17 @@ func TestTrafficUnreadableMembers(t *testing.T) {
 		for i, c := range cc {
 			mm[i] = member(t, c, c.Name(), i == 0, true)
 		}
-		cc[2].SetLatency(time.Second)
+		// The deadline is far above what the others take on a loaded machine and
+		// far below the delay: the list ends at the deadline, not when the slow
+		// member answers.
+		const delay = time.Minute
+		cc[2].SetLatency(delay)
 		var stats istio.TrafficStats
 
 		start := time.Now()
-		ee := trafficList(t, envOf(300*time.Millisecond, mm...), "shop", &istio.TrafficOpts{Stats: &stats})
+		ee := trafficList(t, envOf(2*time.Second, mm...), "shop", &istio.TrafficOpts{Stats: &stats})
 
-		assert.Less(t, time.Since(start), 900*time.Millisecond)
+		assert.Less(t, time.Since(start), delay/2)
 		assert.Equal(t, "use1|euw1|?", webRow(t, ee).Clusters)
 		_, _, failed := stats.Snapshot()
 		assert.Equal(t, []string{"apse2"}, failed)
