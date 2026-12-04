@@ -20,7 +20,7 @@ func TestFitTitleTellsLessToFit(t *testing.T) {
 	sum, _, _ := g.stats.Snapshot()
 	g.stats.Set(sum, []string{"eu-west-1-prod", "eu-west-2-prod"}, nil, render.DefaultGPULimits())
 	vv := g.titleVariants(6)
-	require.Len(t, vv, 5)
+	require.Len(t, vv, 6)
 
 	assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · no GPU metrics: eu-west-1-prod,eu-west-2-prod", vv[0])
 	for _, w := range []int{200, 120, 100, 90, 80, 60, 40} {

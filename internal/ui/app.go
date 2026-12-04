@@ -30,6 +30,7 @@ type App struct {
 	running bool
 	mx      sync.RWMutex
 	screenW atomic.Int32
+	onWidth func(width int)
 }
 
 // NewApp returns a new app.
@@ -64,9 +65,18 @@ func (a *App) Init() {
 	a.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		w, _ := screen.Size()
 		a.screenW.Store(int32(w))
+		if fn := a.onWidth; fn != nil {
+			fn(w)
+		}
 
 		return false
 	})
+}
+
+// OnWidth sets what to call with the width of the screen before each draw, so
+// that a layout can adapt to it.
+func (a *App) OnWidth(fn func(width int)) {
+	a.onWidth = fn
 }
 
 // ScreenWidth returns the width of the screen as of the last draw, or zero if

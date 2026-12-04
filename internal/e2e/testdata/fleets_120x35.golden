@@ -1,6 +1,6 @@
  Fleet:   duo [RW] (3/3 ready)                     <ctrl-d> Delete                             ____  __ ________
  Primary: bravo                                    <?>      Help                              |    |/  /   __   \______
- K9s Rev: ~ver                                                                                |       /\____    /  ___/
+ K9s Rev: ~ver                                     <enter>  Use                               |       /\____    /  ___/
  CPU:     n/a                                                                                 |    \   \  /    /\___  \
  MEM:     n/a                                                                                 |____|\__ \/____//____  /
                                                                                                        \/           \/
