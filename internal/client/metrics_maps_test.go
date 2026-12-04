@@ -18,6 +18,8 @@ type allowAll struct{ Connection }
 
 func (allowAll) HasMetrics() bool { return true }
 
+func (allowAll) Config() *Config { return nil }
+
 func (allowAll) CanI(string, *GVR, string, []string) (bool, error) { return true, nil }
 
 func TestMetricsMapsAreSharedWhileListIsCached(t *testing.T) {

@@ -19,6 +19,9 @@ const (
 	keyAPI       = "api"
 	keyStatus    = "status"
 	keyType      = "type"
+	keyName      = "name"
+	keyCPU       = "cpu"
+	keyMemory    = "memory"
 )
 
 var (
@@ -61,11 +64,11 @@ func GenPods(n, namespaces int, seed int64) []*unstructured.Unstructured {
 		for c := range cc {
 			name := "c" + strconv.Itoa(c)
 			containers = append(containers, map[string]any{
-				"name":  name,
+				keyName: name,
 				"image": genImages[rnd.Intn(len(genImages))],
 				"resources": map[string]any{
-					"requests": map[string]any{"cpu": strconv.Itoa(50+rnd.Intn(450)) + "m", "memory": strconv.Itoa(64+rnd.Intn(960)) + "Mi"},
-					"limits":   map[string]any{"cpu": strconv.Itoa(500+rnd.Intn(1500)) + "m", "memory": strconv.Itoa(1+rnd.Intn(4)) + "Gi"},
+					"requests": map[string]any{keyCPU: strconv.Itoa(50+rnd.Intn(450)) + "m", keyMemory: strconv.Itoa(64+rnd.Intn(960)) + "Mi"},
+					"limits":   map[string]any{keyCPU: strconv.Itoa(500+rnd.Intn(1500)) + "m", keyMemory: strconv.Itoa(1+rnd.Intn(4)) + "Gi"},
 				},
 			})
 			statuses = append(statuses, containerStatus(name, rnd, now, age))

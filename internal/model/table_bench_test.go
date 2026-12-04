@@ -51,8 +51,8 @@ func (*memFactory) ForResource(string, *client.GVR) (informers.GenericInformer, 
 func (*memFactory) CanForResource(string, *client.GVR, []string) (informers.GenericInformer, error) {
 	return nil, nil
 }
-func (*memFactory) WaitForCacheSync()      {}
-func (*memFactory) DeleteForwarder(string) {}
+func (*memFactory) WaitForCacheSync()            {}
+func (*memFactory) DeleteForwarder(string) error { return nil }
 func (*memFactory) Forwarders() watch.Forwarders {
 	return nil
 }
