@@ -186,6 +186,13 @@ func pluginAction(r Runner, p *config.Plugin) ui.ActionHandler {
 		if r.EnvFn() == nil {
 			return nil
 		}
+		if p.Dangerous {
+			// The menu follows the primary: the row's own context has the last word.
+			if err := r.App().dangerousErr(p.Description, path); err != nil {
+				r.App().Flash().Err(err)
+				return nil
+			}
+		}
 
 		// Collect inputs if defined, then execute plugin
 		if len(p.Inputs) > 0 {

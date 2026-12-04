@@ -48,7 +48,7 @@ func (s *StatefulSet) logOptions(prev bool) (*dao.LogOptions, error) {
 		return nil, err
 	}
 
-	return podLogOptions(s.App(), path, prev, &sts.ObjectMeta, &sts.Spec.Template.Spec), nil
+	return podLogOptions(s.App(), plainOf(path), prev, &sts.ObjectMeta, &sts.Spec.Template.Spec), nil
 }
 
 func (s *StatefulSet) showPods(app *App, _ ui.Tabular, _ *client.GVR, path string) {
@@ -62,7 +62,11 @@ func (s *StatefulSet) showPods(app *App, _ ui.Tabular, _ *client.GVR, path strin
 }
 
 func (s *StatefulSet) getInstance(path string) (*appsv1.StatefulSet, error) {
+	f, plain, err := s.App().factoryFor(path)
+	if err != nil {
+		return nil, err
+	}
 	var sts dao.StatefulSet
 
-	return sts.GetInstance(s.App().factory, path)
+	return sts.GetInstance(f, plain)
 }

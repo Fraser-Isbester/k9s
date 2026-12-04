@@ -247,7 +247,9 @@ func (v *LiveView) Start() {
 }
 
 func (v *LiveView) defaultCtx() context.Context {
-	return context.WithValue(context.Background(), internal.KeyFactory, v.app.factory)
+	ctx := context.WithValue(context.Background(), internal.KeyFactory, v.app.factory)
+
+	return v.app.fleetCtx(ctx)
 }
 
 // Stop terminates the updater.

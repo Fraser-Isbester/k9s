@@ -49,6 +49,10 @@ func (p *PortForwardExtender) portFwdCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
+	if !p.App().primaryOnly("port-forward", path) {
+		return nil
+	}
+	path = plainOf(path)
 
 	podName, err := p.fetchPodName(path)
 	if err != nil {
@@ -71,6 +75,10 @@ func (p *PortForwardExtender) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
+	if !p.App().primaryOnly("port-forward", path) {
+		return nil
+	}
+	path = plainOf(path)
 
 	podName, err := p.fetchPodName(path)
 	if err != nil {
@@ -110,7 +118,7 @@ func (p *PortForwardExtender) portForwardContext(ctx context.Context) context.Co
 		ctx = context.WithValue(ctx, internal.KeyBenchCfg, p.App().BenchFile)
 	}
 
-	return context.WithValue(ctx, internal.KeyPath, p.GetTable().GetSelectedItem())
+	return context.WithValue(ctx, internal.KeyPath, plainOf(p.GetTable().GetSelectedItem()))
 }
 
 // ----------------------------------------------------------------------------

@@ -642,6 +642,8 @@ func (x *Xray) BufferActive(state bool, k model.BufferKind) {
 	x.app.BufferActive(state, k)
 }
 
+// defaultContext builds the model context. Xray reads the primary cluster
+// only, so its context carries no fleet.
 func (x *Xray) defaultContext() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFactory, x.app.factory)
 	ctx = context.WithValue(ctx, internal.KeyFields, "")

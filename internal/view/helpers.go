@@ -131,11 +131,14 @@ func describeResource(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
 }
 
 func showReplicasets(app *App, path string, labelSel labels.Selector, fieldSel string) {
+	// The children live where their parent does: they are pinned to its cluster
+	// and carry the plain path.
+	cluster, plain := clusterOf(path)
 	v := NewReplicaSet(client.RsGVR)
-	v.SetContextFn(func(ctx context.Context) context.Context {
-		ctx = context.WithValue(ctx, internal.KeyPath, path)
+	v.SetContextFn(pinned(cluster, func(ctx context.Context) context.Context {
+		ctx = context.WithValue(ctx, internal.KeyPath, plain)
 		return context.WithValue(ctx, internal.KeyFields, fieldSel)
-	})
+	}))
 	v.SetLabelSelector(labelSel, true)
 
 	ns, _ := client.Namespaced(path)
@@ -147,10 +150,19 @@ func showReplicasets(app *App, path string, labelSel labels.Selector, fieldSel s
 	}
 }
 
-func showPods(app *App, path string, labelSel labels.Selector, fieldSel string) {
+// podsViewFor returns the pods that hang off a resource. The view is pinned to
+// the cluster of the resource and carries its plain path.
+func podsViewFor(app *App, path string, labelSel labels.Selector, fieldSel string) ResourceViewer {
+	cluster, plain := clusterOf(path)
 	v := NewPod(client.PodGVR)
-	v.SetContextFn(podCtx(app, path, fieldSel))
+	v.SetContextFn(pinned(cluster, podCtx(app, plain, fieldSel)))
 	v.SetLabelSelector(labelSel, true)
+
+	return v
+}
+
+func showPods(app *App, path string, labelSel labels.Selector, fieldSel string) {
+	v := podsViewFor(app, path, labelSel, fieldSel)
 
 	ns, _ := client.Namespaced(path)
 	if err := app.Config.SetActiveNamespace(ns); err != nil {

@@ -38,7 +38,9 @@ type fleetState struct {
 	dialDone   chan struct{}
 	seen       map[fleet.ClusterName]fleet.Health
 	checking   map[fleet.ClusterName]bool
-	wg         sync.WaitGroup
+	// faults remembers the clusters a merged table reported bad, so each is flashed once.
+	faults map[string]model.ClusterState
+	wg     sync.WaitGroup
 
 	// flashFn shows a message through the UI event loop. Tests replace it.
 	flashFn func(model.FlashLevel, string)
@@ -54,7 +56,9 @@ func (a *App) Fleet() *fleet.Fleet {
 
 // initFleet creates the fleet and adopts the primary connection and factory
 // as its first session. A connection that is not usable yet is not adopted: the
-// fleet stays empty, as k9s can run without a reachable cluster.
+// fleet stays empty, as k9s can run without a reachable cluster. In fleet mode
+// the configured primary is adopted all the same, as a failed member: it keeps
+// being the primary once it recovers, and actions on its rows fail clearly until then.
 func (a *App) initFleet() {
 	conn := a.Conn()
 	a.fleet = fleet.New(conn.Config(), fleet.Options{
@@ -62,15 +66,40 @@ func (a *App) initFleet() {
 		FailAfter: int(a.Config.K9s.MaxConnRetry),
 		OnReady:   a.activateSession,
 	})
-	if !conn.ConnectionOK() {
+	if !conn.ConnectionOK() && !a.fleetMode() {
 		slog.Warn("Primary connection is not ready. Starting with an empty fleet")
 		return
 	}
-	if _, err := a.fleet.Adopt(conn, a.factory); err != nil {
+	s, err := a.fleet.Adopt(conn, a.factory)
+	if err != nil {
 		slog.Error("Unable to adopt the primary connection", slogs.Error, err)
 		return
 	}
-	a.noteSeen(fleet.ClusterName(conn.ActiveContext()), fleet.Ready)
+	if err := a.fleet.SetPrimary(s.Name()); err != nil {
+		slog.Error("Unable to set the primary cluster", slogs.Error, err)
+	}
+	a.noteSeen(s.Name(), s.Health())
+}
+
+// fleetMode returns true if the app was asked to work with several clusters,
+// whether or not they are all connected yet.
+func (a *App) fleetMode() bool {
+	return a.Config.FleetSelection().IsFleet() || a.isFleet()
+}
+
+// isValidNS checks a namespace exists. With a fleet, a namespace need not
+// exist everywhere: one ready cluster knowing it is enough.
+func (a *App) isValidNS(ns string) bool {
+	if !a.isFleet() {
+		return a.Conn().IsValidNamespace(ns)
+	}
+	for _, s := range a.fleet.Ready() {
+		if c := s.Conn(); c != nil && c.IsValidNamespace(ns) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (a *App) primarySession() *fleet.Session {
@@ -184,8 +213,34 @@ func (a *App) dialFleet(ctx context.Context) error {
 	}
 	lvl, msg := a.fleetSummary(sel)
 	a.flash(lvl, msg)
+	a.restartTop()
 
 	return nil
+}
+
+// restartTop makes the view on top pick up the fleet that was just dialed: its
+// model context is built when it starts.
+func (a *App) restartTop() {
+	if a.flashFn != nil || !a.IsRunning() || !a.isFleet() {
+		return
+	}
+	a.QueueUpdateDraw(func() {
+		if top := a.Content.Top(); top != nil {
+			top.Stop()
+			top.Start()
+		}
+	})
+}
+
+// flashLater shows a message without ever blocking the caller on the UI loop.
+func (a *App) flashLater(l model.FlashLevel, msg string) {
+	if a.flashFn != nil {
+		a.flashFn(l, msg)
+		return
+	}
+	go a.QueueUpdateDraw(func() {
+		a.Flash().SetMessage(l, msg)
+	})
 }
 
 func fleetLabel(sel config.FleetSelection) string {

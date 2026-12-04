@@ -49,7 +49,10 @@ func (s *ServiceAccount) policyCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	if err := s.App().inject(NewPolicy(s.App(), sa, path), false); err != nil {
+	if !s.App().primaryOnly("policy", path) {
+		return nil
+	}
+	if err := s.App().inject(NewPolicy(s.App(), sa, plainOf(path)), false); err != nil {
 		s.App().Flash().Err(err)
 	}
 
@@ -62,8 +65,14 @@ func scanSARefs(evt *tcell.EventKey, a *App, t *Table, gvr *client.GVR) *tcell.E
 		return evt
 	}
 
+	f, plain, err := a.factoryFor(path)
+	if err != nil {
+		a.Flash().Err(err)
+		return nil
+	}
+	cluster, _ := clusterOf(path)
 	ctx := context.Background()
-	refs, err := dao.ScanForSARefs(refContext(gvr, path, true)(ctx), a.factory)
+	refs, err := dao.ScanForSARefs(refContext(gvr, plain, true)(ctx), f)
 	if err != nil {
 		a.Flash().Err(err)
 		return nil
@@ -74,7 +83,7 @@ func scanSARefs(evt *tcell.EventKey, a *App, t *Table, gvr *client.GVR) *tcell.E
 	}
 	a.Flash().Infof("Viewing references for %s::%s", gvr, path)
 	view := NewReference(client.RefGVR)
-	view.SetContextFn(refContext(gvr, path, false))
+	view.SetContextFn(pinned(cluster, refContext(gvr, plain, false)))
 	if err := a.inject(view, false); err != nil {
 		a.Flash().Err(err)
 	}

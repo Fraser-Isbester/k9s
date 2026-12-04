@@ -298,6 +298,8 @@ func (p *Pulse) keyboard(evt *tcell.EventKey) *tcell.EventKey {
 	return evt
 }
 
+// defaultContext builds the model context. Pulse reads the primary cluster
+// only, so its context carries no fleet.
 func (p *Pulse) defaultContext() context.Context {
 	return context.WithValue(context.Background(), internal.KeyFactory, p.app.factory)
 }

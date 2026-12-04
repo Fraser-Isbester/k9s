@@ -370,7 +370,7 @@ func (a *App) Resume() {
 }
 
 func (a *App) clusterUpdater(ctx context.Context) {
-	if a.Conn() == nil || !a.Conn().ConnectionOK() || a.factory == nil || a.clusterModel == nil {
+	if a.Conn() == nil || (!a.Conn().ConnectionOK() && !a.fleetMode()) || a.factory == nil || a.clusterModel == nil {
 		slog.Debug("Skipping cluster updater - no valid connection")
 		return
 	}
@@ -430,6 +430,14 @@ func (a *App) refreshCluster(ctx context.Context) error {
 			a.ClearStatus(true)
 		}
 		a.factory.ValidatePortForwards()
+		if prev == fleet.Failed && a.fleetMode() {
+			// A primary that was down at startup has no informers yet.
+			a.wg.Add(1)
+			go func() {
+				defer a.wg.Done()
+				a.activateSession(sess)
+			}()
+		}
 	case fleet.Degraded, fleet.Failed:
 		if prev == fleet.Connecting || prev == fleet.Ready {
 			if c != nil {
@@ -500,7 +508,7 @@ func (a *App) switchContext(ci *cmd.Interpreter, force bool) error {
 		}
 		ns := a.Config.ActiveNamespace()
 		_, nsExplicit := ci.NSArg()
-		if !nsExplicit && !a.Conn().IsValidNamespace(ns) {
+		if !nsExplicit && !a.isValidNS(ns) {
 			slog.Warn("Unable to validate namespace", slogs.Namespace, ns)
 			if err := a.Config.SetActiveNamespace(ns); err != nil {
 				return err

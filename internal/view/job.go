@@ -36,7 +36,12 @@ func NewJob(gvr *client.GVR) ResourceViewer {
 }
 
 func (*Job) showPods(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
-	o, err := app.factory.Get(gvr, path, true, labels.Everything())
+	f, plain, err := app.factoryFor(path)
+	if err != nil {
+		app.Flash().Err(err)
+		return
+	}
+	o, err := f.Get(gvr, plain, true, labels.Everything())
 	if err != nil {
 		app.Flash().Err(err)
 		return
@@ -62,12 +67,16 @@ func (j *Job) logOptions(prev bool) (*dao.LogOptions, error) {
 		return nil, err
 	}
 
-	return podLogOptions(j.App(), path, prev, &job.ObjectMeta, &job.Spec.Template.Spec), nil
+	return podLogOptions(j.App(), plainOf(path), prev, &job.ObjectMeta, &job.Spec.Template.Spec), nil
 }
 
 func (j *Job) getInstance(fqn string) (*batchv1.Job, error) {
+	f, plain, err := j.App().factoryFor(fqn)
+	if err != nil {
+		return nil, err
+	}
 	var job dao.Job
-	job.Init(j.App().factory, client.JobGVR)
+	job.Init(f, client.JobGVR)
 
-	return job.GetInstance(fqn)
+	return job.GetInstance(plain)
 }

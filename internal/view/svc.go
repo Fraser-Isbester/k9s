@@ -56,10 +56,15 @@ func (s *Service) bindKeys(aa *ui.KeyActions) {
 }
 
 func (s *Service) showPods(a *App, _ ui.Tabular, _ *client.GVR, path string) {
+	f, plain, err := a.factoryFor(path)
+	if err != nil {
+		a.Flash().Err(err)
+		return
+	}
 	var res dao.Service
-	res.Init(a.factory, s.GVR())
+	res.Init(f, s.GVR())
 
-	svc, err := res.GetInstance(path)
+	svc, err := res.GetInstance(plain)
 	if err != nil {
 		a.Flash().Err(err)
 		return
@@ -111,6 +116,10 @@ func (s *Service) toggleBenchCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" || s.bench != nil {
 		return evt
 	}
+	if !s.App().primaryOnly("benchmark", path) {
+		return nil
+	}
+	path = plainOf(path)
 
 	cust, err := config.NewBench(s.App().BenchFile)
 	if err != nil {

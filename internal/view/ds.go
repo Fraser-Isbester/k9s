@@ -37,10 +37,7 @@ func NewDaemonSet(gvr *client.GVR) ResourceViewer {
 }
 
 func (d *DaemonSet) showPods(app *App, _ ui.Tabular, _ *client.GVR, path string) {
-	var res dao.DaemonSet
-	res.Init(app.factory, d.GVR())
-
-	ds, err := res.GetInstance(path)
+	ds, err := d.getInstance(path)
 	if err != nil {
 		d.App().Flash().Err(err)
 		return
@@ -59,12 +56,16 @@ func (d *DaemonSet) logOptions(prev bool) (*dao.LogOptions, error) {
 		return nil, err
 	}
 
-	return podLogOptions(d.App(), path, prev, &ds.ObjectMeta, &ds.Spec.Template.Spec), nil
+	return podLogOptions(d.App(), plainOf(path), prev, &ds.ObjectMeta, &ds.Spec.Template.Spec), nil
 }
 
 func (d *DaemonSet) getInstance(fqn string) (*appsv1.DaemonSet, error) {
+	f, plain, err := d.App().factoryFor(fqn)
+	if err != nil {
+		return nil, err
+	}
 	var ds dao.DaemonSet
-	ds.Init(d.App().factory, client.DsGVR)
+	ds.Init(f, client.DsGVR)
 
-	return ds.GetInstance(fqn)
+	return ds.GetInstance(plain)
 }

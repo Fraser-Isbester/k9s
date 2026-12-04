@@ -35,6 +35,9 @@ func (v *VulnerabilityExtender) bindKeys(aa *ui.KeyActions) {
 }
 
 func (v *VulnerabilityExtender) showVulCmd(*tcell.EventKey) *tcell.EventKey {
+	if !v.App().primaryOnly("image scan", v.GetTable().GetSelectedItem()) {
+		return nil
+	}
 	isv := NewImageScan(client.ScnGVR)
 	isv.SetContextFn(v.selContext)
 	if err := v.App().inject(isv, false); err != nil {
@@ -45,6 +48,6 @@ func (v *VulnerabilityExtender) showVulCmd(*tcell.EventKey) *tcell.EventKey {
 }
 
 func (v *VulnerabilityExtender) selContext(ctx context.Context) context.Context {
-	ctx = context.WithValue(ctx, internal.KeyPath, v.GetTable().GetSelectedItem())
+	ctx = context.WithValue(ctx, internal.KeyPath, plainOf(v.GetTable().GetSelectedItem()))
 	return context.WithValue(ctx, internal.KeyGVR, v.GVR())
 }

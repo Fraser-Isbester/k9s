@@ -59,7 +59,7 @@ func (d *Deploy) logOptions(prev bool) (*dao.LogOptions, error) {
 		return nil, err
 	}
 
-	return podLogOptions(d.App(), path, prev, &dp.ObjectMeta, &dp.Spec.Template.Spec), nil
+	return podLogOptions(d.App(), plainOf(path), prev, &dp.ObjectMeta, &dp.Spec.Template.Spec), nil
 }
 
 func (d *Deploy) replicaSetsCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -87,10 +87,14 @@ func (d *Deploy) showPods(app *App, _ ui.Tabular, _ *client.GVR, fqn string) {
 }
 
 func (d *Deploy) getInstance(fqn string) (*appsv1.Deployment, error) {
+	f, plain, err := d.App().factoryFor(fqn)
+	if err != nil {
+		return nil, err
+	}
 	var dp dao.Deployment
-	dp.Init(d.App().factory, d.GVR())
+	dp.Init(f, d.GVR())
 
-	return dp.GetInstance(fqn)
+	return dp.GetInstance(plain)
 }
 
 // ----------------------------------------------------------------------------

@@ -23,6 +23,7 @@ import (
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/view/cmd"
+	"github.com/derailed/k9s/internal/watch"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	"k8s.io/apimachinery/pkg/labels"
@@ -51,6 +52,9 @@ type Log struct {
 	follow            bool
 	columnLock        bool
 	requestOneRefresh bool
+	// cluster is the cluster the logs are read from. It is blank for the
+	// cluster the app works with.
+	cluster string
 }
 
 var _ model.Component = (*Log)(nil)
@@ -100,7 +104,7 @@ func (l *Log) Init(ctx context.Context) (err error) {
 	l.StylesChanged(l.app.Styles)
 	l.toggleFullScreen()
 
-	l.model.Init(l.app.factory)
+	l.model.Init(l.factory())
 	l.updateTitle()
 
 	l.follow = !l.app.Config.K9s.Logger.DisableAutoscroll
@@ -109,6 +113,11 @@ func (l *Log) Init(ctx context.Context) (err error) {
 	l.model.ToggleShowTimestamp(l.app.Config.K9s.Logger.ShowTime)
 
 	return nil
+}
+
+// factory returns the factory of the cluster the logs come from.
+func (l *Log) factory() *watch.Factory {
+	return l.app.sessionFactory(l.cluster)
 }
 
 // InCmdMode checks if prompt is active.
@@ -321,7 +330,7 @@ func (l *Log) updateTitle() {
 		title = " Previous Logs"
 	}
 	var (
-		path, co = l.model.GetPath(), l.model.GetContainer()
+		path, co = displayPath(client.ClusterFQN(l.cluster, l.model.GetPath())), l.model.GetContainer()
 		styles   = l.app.Styles.Frame()
 	)
 	if co == "" {

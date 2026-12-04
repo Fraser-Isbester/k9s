@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/derailed/k9s/internal"
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/watch"
+)
+
+// errNoSession indicates the app has no primary session: it runs without a
+// usable fleet, as in tests or before any cluster is reachable.
+var errNoSession = errors.New("no cluster is connected")
+
+// rowRef is a row path resolved to the cluster that owns it.
+type rowRef struct {
+	// Path is the plain ns/name path, without any cluster qualifier.
+	Path string
+	// Cluster is the name of the cluster the row belongs to, blank when the
+	// row path was not qualified.
+	Cluster string
+	// Context is the kube context to talk to the cluster with.
+	Context string
+	// Session is the cluster session. It is nil when the app runs without a fleet.
+	Session *fleet.Session
+	Factory *watch.Factory
+	Conn    client.Connection
+}
+
+// clusterOf splits a possibly cluster qualified row path. This is the one place
+// views take a path apart.
+func clusterOf(path string) (cluster, plain string) {
+	return client.SplitClusterFQN(path)
+}
+
+// plainOf returns the path without its cluster qualifier.
+func plainOf(path string) string {
+	_, p := clusterOf(path)
+
+	return p
+}
+
+// displayPath renders a possibly qualified path for humans.
+func displayPath(path string) string {
+	c, p := clusterOf(path)
+	if c == "" {
+		return p
+	}
+
+	return p + "@" + c
+}
+
+// isFleet returns true if the app is connected to more than one cluster.
+func (a *App) isFleet() bool {
+	return a.fleet != nil && len(a.fleet.Sessions()) > 1
+}
+
+// resolve maps a possibly cluster qualified row path to the session that owns
+// it and the plain ns/name path. An unqualified path belongs to the primary
+// session. An unknown cluster, or a session that has no connection, is an error.
+func (a *App) resolve(path string) (*fleet.Session, string, error) {
+	cluster, plain := clusterOf(path)
+	if a.fleet == nil {
+		return nil, plain, errNoSession
+	}
+
+	var s *fleet.Session
+	if cluster == "" {
+		if s = a.fleet.Primary(); s == nil {
+			return nil, plain, errNoSession
+		}
+	} else {
+		var ok bool
+		if s, ok = a.fleet.Get(fleet.ClusterName(cluster)); !ok {
+			return nil, plain, fmt.Errorf("unknown cluster %q", cluster)
+		}
+	}
+	if s.Conn() == nil || s.Factory() == nil {
+		return s, plain, fmt.Errorf("cluster %q is not connected%s", s.Name(), reasonOf(s))
+	}
+	// Single cluster mode keeps going on a cluster that fails its checks: it
+	// is the only one there is. With several, don't act on one that is down.
+	if a.fleetMode() && s.Health() == fleet.Failed {
+		return s, plain, fmt.Errorf("cluster %q is unreachable%s", s.Name(), reasonOf(s))
+	}
+
+	return s, plain, nil
+}
+
+func reasonOf(s *fleet.Session) string {
+	if err := s.Err(); err != nil {
+		return ": " + shorten(err.Error())
+	}
+
+	return ""
+}
+
+// ref resolves a row path for an action. An app that has no fleet at all acts
+// on its own connection, for unqualified paths.
+func (a *App) ref(path string) (rowRef, error) {
+	s, plain, err := a.resolve(path)
+	if err != nil {
+		cluster, _ := clusterOf(path)
+		if cluster == "" && errors.Is(err, errNoSession) && a.factory != nil {
+			return rowRef{
+				Path:    plain,
+				Context: a.Config.K9s.ActiveContextName(),
+				Factory: a.factory,
+				Conn:    a.Conn(),
+			}, nil
+		}
+
+		return rowRef{Path: plain, Cluster: cluster}, err
+	}
+	cluster, _ := clusterOf(path)
+
+	return rowRef{
+		Path:    plain,
+		Cluster: cluster,
+		Context: s.Context(),
+		Session: s,
+		Factory: s.Factory(),
+		Conn:    s.Conn(),
+	}, nil
+}
+
+// factoryFor returns the factory of the cluster owning a row, and the plain path.
+func (a *App) factoryFor(path string) (*watch.Factory, string, error) {
+	r, err := a.ref(path)
+	if err != nil {
+		return nil, r.Path, err
+	}
+
+	return r.Factory, r.Path, nil
+}
+
+// connFor returns the connection of the cluster owning a row, and the plain path.
+func (a *App) connFor(path string) (client.Connection, string, error) {
+	r, err := a.ref(path)
+	if err != nil {
+		return nil, r.Path, err
+	}
+
+	return r.Conn, r.Path, nil
+}
+
+// accessorFor returns a DAO for gvr bound to the cluster owning a row.
+func (a *App) accessorFor(gvr *client.GVR, path string) (dao.Accessor, rowRef, error) {
+	r, err := a.ref(path)
+	if err != nil {
+		return nil, r, err
+	}
+	acc, err := dao.AccessorFor(r.Factory, gvr)
+
+	return acc, r, err
+}
+
+// primaryName returns the name of the primary cluster, blank if there is none.
+func (a *App) primaryName() string {
+	if s := a.primarySession(); s != nil {
+		return string(s.Name())
+	}
+
+	return ""
+}
+
+// isPrimaryPath returns true if a row path lives on the primary cluster.
+func (a *App) isPrimaryPath(path string) bool {
+	cluster, _ := clusterOf(path)
+
+	return cluster == "" || cluster == a.primaryName()
+}
+
+// notSupportedMsg is what a blocked action says.
+func notSupportedMsg(action string) string {
+	return action + " is not supported across clusters yet"
+}
+
+// primaryOnly gates an action that can only run against the primary cluster.
+// It returns true if every path lives there. Otherwise it flashes an error and
+// returns false: the caller must then do nothing.
+func (a *App) primaryOnly(action string, paths ...string) bool {
+	if !slices.ContainsFunc(paths, func(p string) bool { return !a.isPrimaryPath(p) }) {
+		return true
+	}
+	a.Flash().Err(errors.New(notSupportedMsg(action)))
+
+	return false
+}
+
+// readOnlyErr returns an error if the context a session talks to is read-only.
+func (a *App) readOnlyErr(action, ctx string) error {
+	if a.Config.IsReadOnlyFor(ctx) {
+		return fmt.Errorf("%s refused: context %q is read-only", action, ctx)
+	}
+
+	return nil
+}
+
+// mutate resolves a row for an action that changes the cluster, and makes sure
+// the row's context may be written to.
+func (a *App) mutate(action, path string) (rowRef, error) {
+	r, err := a.ref(path)
+	if err != nil {
+		return r, err
+	}
+
+	return r, a.readOnlyErr(action, r.Context)
+}
+
+// dangerousErr refuses a plugin that is flagged dangerous on a read-only row.
+func (a *App) dangerousErr(action, path string) error {
+	r, err := a.ref(path)
+	if err != nil {
+		return err
+	}
+
+	return a.readOnlyErr(action, r.Context)
+}
+
+// pathGroup is the paths of a selection that live on the same cluster.
+type pathGroup struct {
+	ref   rowRef
+	err   error
+	paths []string
+}
+
+// groupByCluster splits a selection per owning cluster, in selection order. A
+// cluster that can't be resolved is reported through the err of its group.
+func (a *App) groupByCluster(paths []string) []*pathGroup {
+	var (
+		gg  []*pathGroup
+		idx = make(map[string]*pathGroup)
+	)
+	for _, p := range paths {
+		cluster, _ := clusterOf(p)
+		if cluster == "" {
+			cluster = a.primaryName()
+		}
+		g, ok := idx[cluster]
+		if !ok {
+			g = &pathGroup{}
+			g.ref, g.err = a.ref(p)
+			idx[cluster] = g
+			gg = append(gg, g)
+		}
+		g.paths = append(g.paths, p)
+	}
+
+	return gg
+}
+
+// label names the cluster a group lives on.
+func (g *pathGroup) label() string {
+	switch {
+	case g.ref.Cluster != "":
+		return g.ref.Cluster
+	case g.ref.Context != "":
+		return g.ref.Context
+	default:
+		return "primary"
+	}
+}
+
+// fleetCtx adds the fleet to a model context, if there is a fleet to merge.
+func (a *App) fleetCtx(ctx context.Context) context.Context {
+	if a.isFleet() {
+		ctx = context.WithValue(ctx, internal.KeyFleet, a.fleet)
+	}
+
+	return ctx
+}
+
+// sessionFactory returns the factory views of a cluster work with: the
+// cluster's own, or the app's if the cluster is blank or can't be found.
+func (a *App) sessionFactory(cluster string) *watch.Factory {
+	if cluster == "" || a.fleet == nil {
+		return a.factory
+	}
+	if s, ok := a.fleet.Get(fleet.ClusterName(cluster)); ok && s.Factory() != nil {
+		return s.Factory()
+	}
+
+	return a.factory
+}
+
+// pinned wraps a context function so the context it builds is pinned to a
+// cluster: the table fed by it only lists that cluster.
+func pinned(cluster string, f ContextFunc) ContextFunc {
+	return func(ctx context.Context) context.Context {
+		if f != nil {
+			ctx = f(ctx)
+		}
+		if cluster != "" {
+			ctx = context.WithValue(ctx, internal.KeyClusterPin, cluster)
+		}
+
+		return ctx
+	}
+}
+
+// canListAnywhere checks the user may list a resource in a namespace. A fleet
+// wide namespace need not exist everywhere: it is enough that a ready cluster
+// lets the user list there.
+func (a *App) canListAnywhere(ns string, gvr *client.GVR) error {
+	if !a.isFleet() {
+		_, err := a.factory.CanForResource(ns, gvr, client.ListAccess)
+
+		return err
+	}
+
+	var first error
+	for _, s := range a.fleet.Ready() {
+		f := s.Factory()
+		if f == nil {
+			continue
+		}
+		_, err := f.CanForResource(ns, gvr, client.ListAccess)
+		if err == nil {
+			return nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	if first == nil {
+		first = fmt.Errorf("no cluster is ready to list %s", gvr)
+	}
+
+	return first
+}
+
+// rowConfig returns the configuration of the connection to the cluster owning a
+// row: it names the context, cluster and user the row is reached with.
+func (a *App) rowConfig(path string) *client.Config {
+	if r, err := a.ref(path); err == nil && r.Conn != nil {
+		return r.Conn.Config()
+	}
+
+	return a.Conn().Config()
+}
+
+// perRow runs f on each row of a selection that changes the cluster, once the
+// rows are grouped per owning cluster. A cluster that can't be reached, or that
+// must not be written to, is not touched and is reported once. The paths f
+// handled are returned, along with what went wrong, cluster by cluster.
+func (a *App) perRow(action string, paths []string, f func(r rowRef, path string) error) (done []string, errs []error) {
+	for _, g := range a.groupByCluster(paths) {
+		err := g.err
+		if err == nil {
+			err = a.readOnlyErr(action, g.ref.Context)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", g.label(), err))
+			continue
+		}
+		for _, p := range g.paths {
+			r := g.ref
+			r.Path = plainOf(p)
+			if err := f(r, p); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", displayPath(p), err))
+				continue
+			}
+			done = append(done, p)
+		}
+	}
+
+	return done, errs
+}
+
+// joinErrs renders the failures of a batch for a flash message.
+func joinErrs(errs []error) string {
+	ss := make([]string, len(errs))
+	for i, e := range errs {
+		ss[i] = e.Error()
+	}
+
+	return strings.Join(ss, "; ")
+}
+
+// resMetaOf returns the resource metadata of a cluster, which is the app's if
+// the cluster is blank or unknown.
+func (a *App) resMetaOf(cluster string) *dao.Meta {
+	if cluster != "" && a.fleet != nil {
+		if s, ok := a.fleet.Get(fleet.ClusterName(cluster)); ok {
+			return s.Meta()
+		}
+	}
+
+	return a.resMeta()
+}

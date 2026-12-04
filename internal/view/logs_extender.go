@@ -45,7 +45,7 @@ func (l *LogsExtender) logsCmd(prev bool) func(evt *tcell.EventKey) *tcell.Event
 			return nil
 		}
 		if !isResourcePath(path) {
-			path = l.GetTable().Path
+			path = l.GetTable().QualifiedPath()
 		}
 		l.showLogs(path, prev)
 
@@ -59,22 +59,37 @@ func isResourcePath(p string) bool {
 }
 
 func (l *LogsExtender) showLogs(path string, prev bool) {
-	ns, _ := client.Namespaced(path)
-	_, err := l.App().factory.CanForResource(ns, client.PodGVR, client.ListAccess)
+	lv, err := l.newLog(path, prev)
 	if err != nil {
 		l.App().Flash().Err(err)
 		return
 	}
-	opts := l.buildLogOpts(path, "", prev)
-	if l.optionsFn != nil {
-		if opts, err = l.optionsFn(prev); err != nil {
-			l.App().Flash().Err(err)
-			return
-		}
-	}
-	if err := l.App().inject(NewLog(l.GVR(), opts), false); err != nil {
+	if err := l.App().inject(lv, false); err != nil {
 		l.App().Flash().Err(err)
 	}
+}
+
+// newLog returns the log viewer of a resource. It reads the logs of the cluster
+// the resource lives in, with the plain path.
+func (l *LogsExtender) newLog(path string, prev bool) (*Log, error) {
+	ref, err := l.App().ref(path)
+	if err != nil {
+		return nil, err
+	}
+	ns, _ := client.Namespaced(ref.Path)
+	if _, err = ref.Factory.CanForResource(ns, client.PodGVR, client.ListAccess); err != nil {
+		return nil, err
+	}
+	opts := l.buildLogOpts(ref.Path, "", prev)
+	if l.optionsFn != nil {
+		if opts, err = l.optionsFn(prev); err != nil {
+			return nil, err
+		}
+	}
+	lv := NewLog(l.GVR(), opts)
+	lv.cluster = ref.Cluster
+
+	return lv, nil
 }
 
 // buildLogOpts(path, co, prev, false, config.DefaultLoggerTailCount),.

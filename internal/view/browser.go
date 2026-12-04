@@ -92,7 +92,7 @@ func (b *Browser) Init(ctx context.Context) error {
 	}
 	ns := client.CleanseNamespace(b.app.Config.ActiveNamespace())
 	if dao.IsK8sMeta(b.meta) && b.app.ConOK() {
-		if _, e := b.app.factory.CanForResource(ns, b.GVR(), client.ListAccess); e != nil {
+		if e := b.app.canListAnywhere(ns, b.GVR()); e != nil {
 			return e
 		}
 	}
@@ -102,6 +102,7 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetReadOnly(b.app.Config.IsReadOnly())
 	b.SetNoIcon(b.app.Config.K9s.UI.NoIcons)
 	b.SetFullGVR(b.app.Config.K9s.UI.UseFullGVRTitle)
+	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
 
 	b.bindKeys(b.Actions())
 	for _, f := range b.bindKeysFn {
@@ -159,9 +160,23 @@ func (b *Browser) bindKeys(aa *ui.KeyActions) {
 	})
 }
 
-// SetInstance sets a single instance view.
+// SetInstance sets a single instance view. An instance of another cluster
+// pins the view to that cluster.
 func (b *Browser) SetInstance(path string) {
+	if cluster, plain := clusterOf(path); cluster != "" {
+		b.pinTo(cluster)
+		path = plain
+	}
 	b.GetModel().SetInstance(path)
+}
+
+// pinTo pins the view to a cluster: the table lists that cluster only, and
+// the rows it hands out carry the cluster.
+func (b *Browser) pinTo(cluster string) {
+	b.mx.RLock()
+	meta := b.meta
+	b.mx.RUnlock()
+	b.setPin(cluster, meta == nil || dao.IsK8sMeta(meta))
 }
 
 // Start initializes browser updates.
@@ -270,6 +285,14 @@ func (b *Browser) prepareContext() context.Context {
 	if path, ok := ctx.Value(internal.KeyPath).(string); ok && path != "" {
 		b.Path = path
 	}
+	if cluster, ok := ctx.Value(internal.KeyClusterPin).(string); ok && cluster != "" {
+		b.pinTo(cluster)
+	}
+	if cluster := b.Pin(); cluster != "" {
+		// What is not merged across clusters is read from the pinned one.
+		ctx = context.WithValue(ctx, internal.KeyFactory, b.app.sessionFactory(cluster))
+		ctx = context.WithValue(ctx, internal.KeyClusterPin, cluster)
+	}
 	b.mx.Lock()
 	b.SetContext(ctx)
 	b.mx.Unlock()
@@ -319,7 +342,7 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 
 	// While the informer cache hasn't synced yet, show a neutral status
 	// instead of a misleading "no resources found" warning.
-	if synced, err := b.app.factory.HasSynced(b.GVR(), b.GetNamespace()); !synced {
+	if synced, err := b.app.sessionFactory(b.Pin()).HasSynced(b.GVR(), b.GetNamespace()); !synced {
 		b.app.QueueUpdateDraw(func() {
 			if err != nil {
 				b.app.Flash().Warnf("Unable to sync %s: %s", b.GVR(), err)
@@ -392,7 +415,12 @@ func (b *Browser) nsWarpCmd(*tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	o, err := b.app.factory.Get(b.GVR(), path, true, nil)
+	f, plain, err := b.app.factoryFor(path)
+	if err != nil {
+		b.app.Flash().Err(err)
+		return nil
+	}
+	o, err := f.Get(b.GVR(), plain, true, nil)
 	if err != nil {
 		return nil
 	}
@@ -502,9 +530,12 @@ func (b *Browser) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	b.Stop()
 	defer b.Start()
 	{
-		msg := fmt.Sprintf("Delete %s %s?", b.GVR().R(), selections[0])
+		msg := fmt.Sprintf("Delete %s %s?", b.GVR().R(), displayPath(selections[0]))
 		if len(selections) > 1 {
 			msg = fmt.Sprintf("Delete %d marked %s?", len(selections), b.GVR())
+			if n := len(b.app.groupByCluster(selections)); n > 1 {
+				msg += fmt.Sprintf(" (across %d clusters)", n)
+			}
 			if hidden := b.countHiddenMarks(selections); hidden > 0 {
 				msg += fmt.Sprintf(" (%d currently hidden by filter)", hidden)
 			}
@@ -527,7 +558,10 @@ func (b *Browser) countHiddenMarks(selections []string) int {
 	filtered := b.GetTable().GetFilteredData()
 	var hidden int
 	for _, sel := range selections {
-		if _, ok := filtered.FindRow(sel); !ok {
+		if _, ok := filtered.FindRow(sel); ok {
+			continue
+		}
+		if _, ok := filtered.FindRow(plainOf(sel)); !ok {
 			hidden++
 		}
 	}
@@ -563,27 +597,49 @@ func editRes(app *App, gvr *client.GVR, path string) error {
 	if path == "" {
 		return fmt.Errorf("nothing selected %q", path)
 	}
-	ns, n := client.Namespaced(path)
+	ref, err := app.mutate("edit", path)
+	if err != nil {
+		return err
+	}
+	opts, err := editOpts(&ref, gvr)
+	if err != nil {
+		return err
+	}
+	if ok, err := ref.Conn.CanI(opts.ns, gvr, opts.name, client.PatchAccess); !ok || err != nil {
+		return fmt.Errorf("current user can't edit resource %s", gvr)
+	}
+	if err := runK(app, &opts.shellOpts); err != nil {
+		app.Flash().Errf("Edit command failed: %s", err)
+	}
+
+	return nil
+}
+
+type editSpec struct {
+	shellOpts
+	ns, name string
+}
+
+// editOpts returns what it takes to edit a resource of a cluster.
+func editOpts(ref *rowRef, gvr *client.GVR) (*editSpec, error) {
+	ns, n := client.Namespaced(ref.Path)
 	if n == "" {
-		return fmt.Errorf("missing resource name in path %q", path)
+		return nil, fmt.Errorf("missing resource name in path %q", ref.Path)
 	}
 	if client.IsClusterScoped(ns) {
 		ns = client.BlankNamespace
 	}
-	if ok, err := app.Conn().CanI(ns, gvr, n, client.PatchAccess); !ok || err != nil {
-		return fmt.Errorf("current user can't edit resource %s", gvr)
-	}
-
 	args := make([]string, 0, 10)
 	args = append(args, "edit", gvr.FQN(n))
 	if ns != client.BlankNamespace {
 		args = append(args, "-n", ns)
 	}
-	if err := runK(app, &shellOpts{clear: true, args: args}); err != nil {
-		app.Flash().Errf("Edit command failed: %s", err)
-	}
 
-	return nil
+	return &editSpec{
+		shellOpts: shellOpts{clear: true, args: args, context: ref.Context},
+		ns:        ns,
+		name:      n,
+	}, nil
 }
 
 func (b *Browser) switchNamespaceCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -594,11 +650,7 @@ func (b *Browser) switchNamespaceCmd(evt *tcell.EventKey) *tcell.EventKey {
 	}
 	ns := b.namespaces[i]
 
-	auth, err := b.App().factory.Client().CanI(ns, b.GVR(), "", client.ListAccess)
-	if !auth {
-		if err == nil {
-			err = fmt.Errorf("access denied for user on: %s/%s", ns, b.GVR())
-		}
+	if err := b.app.canListAnywhere(ns, b.GVR()); err != nil {
 		b.App().Flash().Err(err)
 		return nil
 	}
@@ -640,7 +692,11 @@ func (b *Browser) setNamespace(ns string) {
 }
 
 func (b *Browser) defaultContext() context.Context {
-	ctx := context.WithValue(context.Background(), internal.KeyFactory, b.app.factory)
+	f := b.app.sessionFactory(b.Pin())
+	ctx := context.WithValue(context.Background(), internal.KeyFactory, f)
+	// Model contexts carry the fleet, to merge the tables of every cluster and
+	// to route the actions on their rows.
+	ctx = b.app.fleetCtx(ctx)
 	ctx = context.WithValue(ctx, internal.KeyGVR, b.GVR())
 	ctx = context.WithValue(ctx, internal.KeyPath, b.Path)
 	if internal.IsLabelSelector(b.CmdBuff().GetText()) {
@@ -649,7 +705,7 @@ func (b *Browser) defaultContext() context.Context {
 		}
 	}
 	ctx = context.WithValue(ctx, internal.KeyNamespace, client.CleanseNamespace(b.App().Config.ActiveNamespace()))
-	ctx = context.WithValue(ctx, internal.KeyWithMetrics, b.app.factory.Client().HasMetrics())
+	ctx = context.WithValue(ctx, internal.KeyWithMetrics, f.Client().HasMetrics())
 
 	return ctx
 }
@@ -751,6 +807,9 @@ func (b *Browser) namespaceActions(aa *ui.KeyActions) {
 func (b *Browser) simpleDelete(selections []string, msg string) {
 	d := b.app.Styles.Dialog()
 	dialog.ShowConfirm(&d, b.app.Content.Pages, "Confirm Delete", msg, func() {
+		if !b.app.primaryOnly("delete", selections...) {
+			return
+		}
 		b.ShowDeleted()
 		if len(selections) > 1 {
 			b.app.Flash().Infof("Delete %d marked %s", len(selections), b.GVR().R())
@@ -763,15 +822,33 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 				b.app.Flash().Errf("Invalid nuker %T", b.accessor)
 				continue
 			}
-			if err := nuker.Delete(context.Background(), sel, nil, dao.DefaultGrace); err != nil {
+			if err := nuker.Delete(context.Background(), plainOf(sel), nil, dao.DefaultGrace); err != nil {
 				b.app.Flash().Errf("Delete failed with `%s", err)
 			} else {
-				b.app.factory.DeleteForwarder(sel)
+				b.app.factory.DeleteForwarder(plainOf(sel))
 			}
 			b.GetTable().DeleteMark(sel)
 		}
 		b.refresh()
 	}, func() {})
+}
+
+// deleteRows deletes rows, each on the cluster it lives on. A cluster that
+// fails, or may not be written to, is reported while the others carry on.
+func (b *Browser) deleteRows(selections []string, propagation *metav1.DeletionPropagation, grace dao.Grace) []error {
+	_, errs := b.app.perRow("delete", selections, func(r rowRef, sel string) error {
+		if err := b.GetModel().Delete(b.defaultContext(), sel, propagation, grace); err != nil {
+			return err
+		}
+		r.Factory.DeleteForwarder(r.Path)
+
+		return nil
+	})
+	for _, sel := range selections {
+		b.GetTable().DeleteMark(sel)
+	}
+
+	return errs
 }
 
 func (b *Browser) resourceDelete(selections []string, msg string) {
@@ -780,19 +857,15 @@ func (b *Browser) resourceDelete(selections []string, msg string) {
 		if len(selections) > 1 {
 			b.app.Flash().Infof("Delete %d marked %s", len(selections), b.GVR())
 		} else {
-			b.app.Flash().Infof("Delete resource %s %s", b.GVR(), selections[0])
+			b.app.Flash().Infof("Delete resource %s %s", b.GVR(), displayPath(selections[0]))
 		}
-		for _, sel := range selections {
-			grace := dao.DefaultGrace
-			if force {
-				grace = dao.ForceGrace
-			}
-			if err := b.GetModel().Delete(b.defaultContext(), sel, propagation, grace); err != nil {
-				b.app.Flash().Errf("Delete failed with `%s", err)
-			} else {
-				b.app.factory.DeleteForwarder(sel)
-			}
-			b.GetTable().DeleteMark(sel)
+		grace := dao.DefaultGrace
+		if force {
+			grace = dao.ForceGrace
+		}
+		errs := b.deleteRows(selections, propagation, grace)
+		if len(errs) > 0 {
+			b.app.Flash().Errf("Delete failed with `%s", joinErrs(errs))
 		}
 		b.refresh()
 	}

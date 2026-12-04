@@ -88,7 +88,9 @@ func (n *Node) bindKeys(aa *ui.KeyActions) {
 }
 
 func (n *Node) showPods(a *App, _ ui.Tabular, _ *client.GVR, path string) {
-	showPods(a, n.GetTable().GetSelectedItem(), nil, "spec.nodeName="+path)
+	// The pods that run on the node are those of the node's cluster.
+	_, name := client.Namespaced(path)
+	showPods(a, n.GetTable().GetSelectedItem(), nil, "spec.nodeName="+name)
 }
 
 func (n *Node) drainCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -107,17 +109,6 @@ func (n *Node) drainCmd(evt *tcell.EventKey) *tcell.EventKey {
 }
 
 func drainNode(v ResourceViewer, sels []string, opts dao.DrainOptions) {
-	res, err := dao.AccessorFor(v.App().factory, v.GVR())
-	if err != nil {
-		v.App().Flash().Err(err)
-		return
-	}
-	m, ok := res.(dao.NodeMaintainer)
-	if !ok {
-		v.App().Flash().Err(fmt.Errorf("expecting a maintainer for %q", v.GVR()))
-		return
-	}
-
 	v.Stop()
 	defer v.Start()
 	{
@@ -125,10 +116,20 @@ func drainNode(v ResourceViewer, sels []string, opts dao.DrainOptions) {
 		if err := v.App().inject(d, false); err != nil {
 			v.App().Flash().Err(err)
 		}
-		for _, sel := range sels {
-			if err := m.Drain(sel, opts, d.GetWriter()); err != nil {
-				v.App().Flash().Err(err)
+		_, errs := v.App().perRow("drain", sels, func(r rowRef, _ string) error {
+			res, err := dao.AccessorFor(r.Factory, v.GVR())
+			if err != nil {
+				return err
 			}
+			m, ok := res.(dao.NodeMaintainer)
+			if !ok {
+				return fmt.Errorf("expecting a maintainer for %q", v.GVR())
+			}
+
+			return m.Drain(r.Path, opts, d.GetWriter())
+		})
+		if len(errs) > 0 {
+			v.App().Flash().Errf("%s", joinErrs(errs))
 		}
 		v.Refresh()
 	}
@@ -148,26 +149,30 @@ func (n *Node) toggleCordonCmd(cordon bool) func(evt *tcell.EventKey) *tcell.Eve
 			title, msg = title+"Uncordon", "Uncordon "
 		}
 		if len(sels) == 1 {
-			msg += sels[0] + "?"
+			msg += displayPath(sels[0]) + "?"
 		} else {
 			msg += fmt.Sprintf("(%d) marked %s?", len(sels), n.GVR().R())
 		}
 		d := n.App().Styles.Dialog()
 		dialog.ShowConfirm(&d, n.App().Content.Pages, title, msg, func() {
-			res, err := dao.AccessorFor(n.App().factory, n.GVR())
-			if err != nil {
-				n.App().Flash().Err(err)
-				return
+			action := "cordon"
+			if !cordon {
+				action = "uncordon"
 			}
-			m, ok := res.(dao.NodeMaintainer)
-			if !ok {
-				n.App().Flash().Err(fmt.Errorf("expecting a maintainer for %q", n.GVR()))
-				return
-			}
-			for _, s := range sels {
-				if err := m.ToggleCordon(s, cordon); err != nil {
-					n.App().Flash().Err(err)
+			_, errs := n.App().perRow(action, sels, func(r rowRef, _ string) error {
+				res, err := dao.AccessorFor(r.Factory, n.GVR())
+				if err != nil {
+					return err
 				}
+				m, ok := res.(dao.NodeMaintainer)
+				if !ok {
+					return fmt.Errorf("expecting a maintainer for %q", n.GVR())
+				}
+
+				return m.ToggleCordon(r.Path, cordon)
+			})
+			if len(errs) > 0 {
+				n.App().Flash().Errf("%s", joinErrs(errs))
 			}
 			n.Refresh()
 		}, func() {})
@@ -180,6 +185,10 @@ func (n *Node) sshCmd(evt *tcell.EventKey) *tcell.EventKey {
 	path := n.GetTable().GetSelectedItem()
 	if path == "" {
 		return evt
+	}
+
+	if !n.App().primaryOnly("node shell", path) {
+		return nil
 	}
 
 	n.Stop()
@@ -196,14 +205,20 @@ func (n *Node) yamlCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
+	ref, err := n.App().ref(path)
+	if err != nil {
+		n.App().Flash().Err(err)
+		return nil
+	}
+
 	n.Stop()
 	defer n.Start()
-	ctx, cancel := context.WithTimeout(context.Background(), n.App().Conn().Config().CallTimeout())
+	ctx, cancel := context.WithTimeout(context.Background(), ref.Conn.Config().CallTimeout())
 	defer cancel()
 
-	sel := n.GetTable().GetSelectedItem()
+	sel := ref.Path
 	gvr := n.GVR().GVR()
-	dial, err := n.App().factory.Client().DynDial()
+	dial, err := ref.Factory.Client().DynDial()
 	if err != nil {
 		n.App().Flash().Err(err)
 		return nil
@@ -220,7 +235,7 @@ func (n *Node) yamlCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
-	details := NewDetails(n.App(), yamlAction, sel, contentYAML, true).Update(raw)
+	details := NewDetails(n.App(), yamlAction, displayPath(path), contentYAML, true).Update(raw)
 	if err := n.App().inject(details, false); err != nil {
 		n.App().Flash().Err(err)
 	}

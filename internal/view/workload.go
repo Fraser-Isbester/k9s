@@ -104,6 +104,8 @@ func (w *Workload) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
+// defaultContext builds the model context. The workload view is not merged
+// across clusters: it reads the primary cluster only, so it carries no fleet.
 func (w *Workload) defaultContext(gvr *client.GVR, fqn string) context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFactory, w.App().factory)
 	ctx = context.WithValue(ctx, internal.KeyGVR, gvr)

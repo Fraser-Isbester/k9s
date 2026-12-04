@@ -28,7 +28,8 @@ type PortForward struct {
 	bench *perf.Benchmark
 }
 
-// NewPortForward returns a new viewer.
+// NewPortForward returns a new viewer. Port forwards are local to this k9s
+// and made against the primary cluster only: the view is not merged.
 func NewPortForward(gvr *client.GVR) ResourceViewer {
 	p := PortForward{
 		ResourceViewer: NewBrowser(gvr),

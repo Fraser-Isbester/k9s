@@ -10,7 +10,6 @@ import (
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
-	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -57,12 +56,13 @@ func (v *OwnerExtender) ownerCmd(evt *tcell.EventKey) *tcell.EventKey {
 }
 
 func (v *OwnerExtender) findOwnerFor(path string) error {
-	res, err := dao.AccessorFor(v.App().factory, v.GVR())
+	res, ref, err := v.App().accessorFor(v.GVR(), path)
 	if err != nil {
 		return err
 	}
 
-	o, err := res.Get(v.defaultCtx(), path)
+	ctx := context.WithValue(v.defaultCtx(), internal.KeyFactory, ref.Factory)
+	o, err := res.Get(ctx, ref.Path)
 	if err != nil {
 		return err
 	}
@@ -72,10 +72,10 @@ func (v *OwnerExtender) findOwnerFor(path string) error {
 		return errors.Errorf("unsupported object type: %t", o)
 	}
 
-	ns, _ := client.Namespaced(path)
+	ns, _ := client.Namespaced(ref.Path)
 	ownerReferences := u.GetOwnerReferences()
 	if len(ownerReferences) == 1 {
-		return v.jumpOwner(ns, &ownerReferences[0])
+		return v.jumpOwner(ref.Cluster, ns, &ownerReferences[0])
 	} else if len(ownerReferences) > 1 {
 		owners := make([]string, 0, len(ownerReferences))
 		for idx, ownerRef := range ownerReferences {
@@ -85,7 +85,7 @@ func (v *OwnerExtender) findOwnerFor(path string) error {
 		d := v.App().Styles.Dialog()
 		dialog.ShowSelection(&d, v.App().Content.Pages, "Jump To", owners, func(index int) {
 			if index >= 0 {
-				err = v.jumpOwner(ns, &ownerReferences[index])
+				err = v.jumpOwner(ref.Cluster, ns, &ownerReferences[index])
 			}
 		})
 		return err
@@ -94,13 +94,13 @@ func (v *OwnerExtender) findOwnerFor(path string) error {
 	return errors.Errorf("no owner found")
 }
 
-func (v *OwnerExtender) jumpOwner(ns string, owner *metav1.OwnerReference) error {
+func (v *OwnerExtender) jumpOwner(cluster, ns string, owner *metav1.OwnerReference) error {
 	gv, err := schema.ParseGroupVersion(owner.APIVersion)
 	if err != nil {
 		return err
 	}
 
-	gvr, namespaced, found := v.App().resMeta().GVK2GVR(gv, owner.Kind)
+	gvr, namespaced, found := v.App().resMetaOf(cluster).GVK2GVR(gv, owner.Kind)
 	if !found {
 		return errors.Errorf("unsupported GVK: %s/%s", owner.APIVersion, owner.Kind)
 	}
@@ -112,12 +112,13 @@ func (v *OwnerExtender) jumpOwner(ns string, owner *metav1.OwnerReference) error
 		ownerFQN = client.FQN(client.ClusterScope, owner.Name)
 	}
 
-	v.App().gotoResource(gvr.String(), ownerFQN, false, true)
+	// The owner lives in the cluster of what it owns.
+	v.App().gotoResource(gvr.String(), client.ClusterFQN(cluster, ownerFQN), false, true)
 	return nil
 }
 
 func (v *OwnerExtender) defaultCtx() context.Context {
-	return context.WithValue(context.Background(), internal.KeyFactory, v.App().factory)
+	return v.App().fleetCtx(context.WithValue(context.Background(), internal.KeyFactory, v.App().factory))
 }
 
 func (*OwnerExtender) asUnstructuredObject(o runtime.Object) (*unstructured.Unstructured, bool) {
