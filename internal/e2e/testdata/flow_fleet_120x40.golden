@@ -1,0 +1,39 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <b>       Bars Only                         ____  __ ________
+ Primary: alpha                                    <shift-d> Drift                            |    |/  /   __   \______
+ K9s Rev: ~ver                                     <enter>   Pods                             |       /\____    /  ___/
+ CPU:     n/a                                      <r>       Poll Now                         |    \   \  /    /\___  \
+ MEM:     n/a                                      <d>       Traffic                          |____|\__ \/____//____  /
+ Metrics: ms 1 · failed 2 (alpha, bravo)                                                               \/           \/
+
+┌────────────────────────────── flow(shop/web)[3 clusters · rps · ~age window · every ~age ] ───────────────────────────────┐
+│   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │
+│ ▶ alpha     ██████████████████████░░░░░░░░░░░░░░  62%     150.0   1.0%   12ms  85ms                       ███        │
+│     2 pods  ■▪                                                                                                       │
+│   bravo     ██████████████░░░░░░░░░░░░░░░░░░░░░░  38%      92.0   0.0%   12ms  85ms                       ███        │
+│     2 pods  ▪▫                                                                                                       │
+│   charlie   no data · no prometheus source                                                                ···        │
+│      1 pod  ·                                                                                                        │
+│                                                                                                                      │
+│ FLOWS  src → dst      weight       rps                                                                               │
+│        alpha → alpha     80%     120.0                                                                               │
+│        bravo → bravo     87%      80.0                                                                               │
+│        bravo → alpha     20%      30.0  east-west                                                                    │
+│        alpha → bravo     13%      12.0  east-west                                                                    │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│ share of 2/3 clusters (partial)                                                                       ▶ alpha · prom │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <flow>
