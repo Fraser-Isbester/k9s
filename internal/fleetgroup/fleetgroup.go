@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+// Package fleetgroup folds the tables of the clusters of a fleet into one whose
+// rows stand for an object on every cluster that has it.
+//
+// It is a layer of its own: it knows rows and headers, not how they were listed
+// nor how they are shown.
+package fleetgroup
+
+import (
+	"slices"
+	"sort"
+	"sync"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/model1"
+)
+
+// Key identifies an object across clusters.
+type Key struct {
+	NS, Name string
+}
+
+// GroupID returns the ID of the row standing for an object.
+func GroupID(k Key) string {
+	return client.GroupFQN(client.FQN(k.NS, k.Name))
+}
+
+// KeyOf returns the key of the object a row ID names, whatever cluster
+// qualifies it.
+func KeyOf(rowID string) Key {
+	ns, n := client.Namespaced(rowID)
+
+	return Key{NS: ns, Name: n}
+}
+
+// PartState tells how a cluster takes part in a table.
+type PartState int
+
+const (
+	// PartListed means the cluster was listed, and its rows are current.
+	PartListed PartState = iota
+	// PartStale means the cluster could not be listed, the rows it holds are those
+	// of the last time it was.
+	PartStale
+	// PartUnknown means the cluster has no rows to show: it is not listed yet, is
+	// down, forbidden or does not know the resource.
+	PartUnknown
+)
+
+// Delta is what changed between two versions of the rows of a part.
+type Delta struct {
+	// From is the version the delta applies to.
+	From uint64
+	// Changed holds the IDs of the rows that were added or changed, and Deleted
+	// those of the rows removed.
+	Changed, Deleted []string
+}
+
+// Part is what a cluster holds of the table. The rows are never modified.
+type Part struct {
+	Cluster string
+	State   PartState
+	Header  model1.Header
+	Rows    model1.Rows
+	// Ver changes when the rows do, and HVer when the header does.
+	Ver, HVer uint64
+	// Delta, if set, tells how the rows differ from those of version Delta.From.
+	Delta *Delta
+}
+
+// AggFunc reduces what a column holds on each cluster to one cell.
+type AggFunc = model1.AggFunc
+
+// Spec tells how the parts are folded.
+type Spec struct {
+	// Aggs reduces columns by name: a column with no reducer is given
+	// model1.Default.
+	Aggs map[string]AggFunc
+	// Breakdown names a column whose value on each cluster is shown beside the
+	// name of the cluster, in the BY-CLUSTER column.
+	Breakdown string
+	// ClusterPos is where the CLUSTERS column goes, see model1.WithClusterCol.
+	ClusterPos int
+	// Aliases are what clusters are called on screen, if not by their names.
+	Aliases map[string]string
+}
+
+// Same tells if two specs fold the same way. The reducers are not looked at: they
+// follow from the resource, and a change in the columns is a change of header.
+func (s Spec) Same(o Spec) bool {
+	if s.Breakdown != o.Breakdown || s.ClusterPos != o.ClusterPos || len(s.Aliases) != len(o.Aliases) {
+		return false
+	}
+	for k, v := range s.Aliases {
+		if w, ok := o.Aliases[k]; !ok || w != v {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Output is what an update changes in the table of groups.
+type Output struct {
+	Header model1.Header
+	// Reset tells that the table is to be replaced by Upserts, as the header,
+	// or the clusters, changed.
+	Reset   bool
+	Upserts model1.Rows
+	Deleted []string
+}
+
+// MemberState tells how a cluster stands for an object.
+type MemberState int
+
+const (
+	// Present means the cluster has the object.
+	Present MemberState = iota
+	// Stale means the cluster has the object as of the last time it was listed.
+	Stale
+	// Absent means the cluster was listed and has no such object.
+	Absent
+	// Unknown means the cluster has not been listed.
+	Unknown
+)
+
+// Member is what a cluster holds of an object.
+type Member struct {
+	Cluster string
+	// ID is the cluster qualified path of the object.
+	ID    string
+	State MemberState
+	// Row is the row of the cluster, as the cluster lists it. It is blank unless
+	// the member is Present or Stale.
+	Row model1.Row
+}
+
+// stats counts the work updates did. Tests read it to tell how much was done.
+type stats struct {
+	// rebuilds counts the updates that started from scratch.
+	rebuilds int
+	// skipped counts the parts that did not change.
+	skipped int
+	// deltas counts the parts applied from the delta they came with, and diffs
+	// those compared with what was seen of them.
+	deltas, diffs int
+	// compared counts the rows looked at to tell what changed, and scanned
+	// those walked over to find the rows of a delta.
+	compared, scanned int
+	// aggregated counts the groups that were reduced again.
+	aggregated int
+}
+
+// cpart is what the grouper knows of a cluster.
+type cpart struct {
+	state     PartState
+	ver, hver uint64
+	// seen tells that rows holds the rows of a part, which may be none.
+	seen bool
+	rows map[string]*model1.Row
+}
+
+// group is an object, and what each cluster holds of it.
+type group struct {
+	// mem holds the row of each cluster, nil for those that have none.
+	mem []*model1.Row
+	n   int
+	// out is the row last given out.
+	out     model1.Row
+	emitted bool
+}
+
+// layout is how columns of the clusters are laid out in the table of groups.
+type layout struct {
+	// key lists, for every cluster that has a part to show, its header version.
+	key   []hkey
+	union model1.Header
+	// inv tells, for each cluster, where each column of the union is in its
+	// rows: -1 where it has none. It is nil for clusters with no part to show.
+	inv    [][]int
+	out    model1.Header
+	pos    int
+	outIdx []int
+	aggs   []AggFunc
+	ageCol int
+	byCol  int
+}
+
+type hkey struct {
+	cluster int
+	hver    uint64
+}
+
+// Grouper folds the parts of the clusters into rows, one per object, and keeps
+// them up to date at a cost that follows what changed.
+type Grouper struct {
+	spec Spec
+
+	mx       sync.RWMutex
+	clusters []string
+	lay      *layout
+	cs       []*cpart
+	groups   map[string]*group
+	stats    stats
+
+	// scratch space of the reductions.
+	vals    []string
+	present []bool
+}
+
+// New returns a grouper of the clusters, which are in fleet order.
+func New(spec Spec, clusters []string) *Grouper {
+	g := &Grouper{spec: spec}
+	g.setClusters(clusters)
+
+	return g
+}
+
+// Spec returns the spec the grouper folds by.
+func (g *Grouper) Spec() Spec {
+	return g.spec
+}
+
+// Len returns the number of groups.
+func (g *Grouper) Len() int {
+	g.mx.RLock()
+	defer g.mx.RUnlock()
+
+	return len(g.groups)
+}
+
+// Members returns what each cluster, in fleet order, holds of the object a
+// group stands for. It tells if there is such a group.
+func (g *Grouper) Members(id string) ([]Member, bool) {
+	g.mx.RLock()
+	defer g.mx.RUnlock()
+
+	gr, ok := g.groups[id]
+	if !ok || gr.n == 0 {
+		return nil, false
+	}
+	plain := client.PlainPath(id)
+	out := make([]Member, len(g.clusters))
+	for ci, name := range g.clusters {
+		m := Member{Cluster: name, ID: client.ClusterFQN(name, plain)}
+		c := g.cs[ci]
+		switch {
+		case !c.seen:
+			m.State = Unknown
+		case gr.mem[ci] != nil:
+			m.State, m.Row = Present, *gr.mem[ci]
+			m.ID = client.ClusterFQN(name, m.Row.ID)
+			if c.state == PartStale {
+				m.State = Stale
+			}
+		default:
+			m.State = Absent
+		}
+		out[ci] = m
+	}
+
+	return out, true
+}
+
+func (g *Grouper) setClusters(names []string) {
+	g.clusters = slices.Clone(names)
+	g.cs = make([]*cpart, len(names))
+	for i := range g.cs {
+		g.cs[i] = &cpart{state: PartUnknown}
+	}
+	g.groups = make(map[string]*group)
+	g.lay = nil
+	g.vals = make([]string, len(names))
+	g.present = make([]bool, len(names))
+}
+
+// Update takes the parts of the clusters, in fleet order, and returns what
+// changed in the table of groups since the last update.
+//
+// A part whose version did not change costs nothing. One that comes with a
+// delta to the version seen only has the rows of the delta looked at, otherwise
+// it is compared with what was seen of it. Only the groups of the rows that
+// changed are reduced again. A change of header, of the clusters, or of which of
+// them have rows to show, starts over and tells the table is to be replaced.
+// A cluster whose state changes alone changes no row.
+func (g *Grouper) Update(parts []Part) Output {
+	g.mx.Lock()
+	defer g.mx.Unlock()
+
+	names := make([]string, len(parts))
+	for i := range parts {
+		names[i] = parts[i].Cluster
+	}
+	force := g.lay == nil
+	if !slices.Equal(names, g.clusters) {
+		g.setClusters(names)
+		force = true
+	}
+	if key := keyOf(parts); force || !slices.Equal(key, g.lay.key) {
+		nl := g.buildLayout(parts, key)
+		if force || !g.compatible(nl) {
+			force = true
+		}
+		g.lay = nl
+	}
+	if force {
+		return g.rebuild(parts)
+	}
+
+	return g.incremental(parts)
+}
+
+func keyOf(parts []Part) []hkey {
+	var key []hkey
+	for i := range parts {
+		if parts[i].State != PartUnknown {
+			key = append(key, hkey{cluster: i, hver: parts[i].HVer})
+		}
+	}
+
+	return key
+}
+
+func (g *Grouper) buildLayout(parts []Part, key []hkey) *layout {
+	l := &layout{key: key, inv: make([][]int, len(parts)), ageCol: -1, byCol: -1}
+	hh := make([]model1.Header, len(key))
+	for i, k := range key {
+		hh[i] = parts[k.cluster].Header
+	}
+	if len(hh) == 0 {
+		return l
+	}
+	union, dst := model1.UnionHeaders(hh)
+	l.union = union
+	for i, k := range key {
+		inv := make([]int, len(union))
+		for j := range inv {
+			inv[j] = -1
+		}
+		for local, u := range dst[i] {
+			inv[u] = local
+		}
+		l.inv[k.cluster] = inv
+	}
+
+	// Where each column of the union goes in the table: behind the cluster
+	// column, and behind the one that breaks it down.
+	hdr, pos := model1.WithClusterCol(union, dst, hh, g.spec.ClusterPos, model1.HeaderColumn{
+		Name:  model1.ClustersColName,
+		Attrs: model1.Attrs{Clusters: true},
+	})
+	l.pos = pos
+	if bj, ok := union.IndexOf(g.spec.Breakdown, true); ok && g.spec.Breakdown != "" {
+		l.byCol = bj
+		by := model1.HeaderColumn{Name: model1.ByClusterColName, Attrs: model1.Attrs{Clusters: true}}
+		hdr = slices.Insert(hdr, pos+1, by)
+	}
+	l.out = hdr
+	l.outIdx = make([]int, len(union))
+	l.aggs = make([]AggFunc, len(union))
+	for j := range union {
+		l.outIdx[j] = j
+		if j >= pos {
+			l.outIdx[j]++
+			if l.byCol >= 0 {
+				l.outIdx[j]++
+			}
+		}
+		l.aggs[j] = model1.Default
+		if f, ok := g.spec.Aggs[union[j].Name]; ok && f != nil {
+			l.aggs[j] = f
+		}
+		if union[j].Name == "AGE" {
+			l.ageCol = j
+		}
+	}
+
+	return l
+}
+
+// compatible tells if the rows seen stay as they are when going to a layout.
+func (g *Grouper) compatible(nl *layout) bool {
+	old := g.lay
+	if old.out.Diff(nl.out) || old.pos != nl.pos {
+		return false
+	}
+	for ci := range nl.inv {
+		if old.inv[ci] != nil && nl.inv[ci] != nil && !slices.Equal(old.inv[ci], nl.inv[ci]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (g *Grouper) rebuild(parts []Part) Output {
+	g.stats.rebuilds++
+	g.groups = make(map[string]*group)
+	dirty := make(map[string]struct{})
+	for ci := range parts {
+		p := &parts[ci]
+		c := g.cs[ci]
+		*c = cpart{state: p.State}
+		if p.State == PartUnknown {
+			continue
+		}
+		c.rows = make(map[string]*model1.Row, len(p.Rows))
+		c.ver, c.hver, c.seen = p.Ver, p.HVer, true
+		for i := range p.Rows {
+			g.setRow(ci, &p.Rows[i], dirty)
+		}
+		g.stats.compared += len(p.Rows)
+	}
+	out := g.flush(dirty)
+	out.Reset = true
+
+	return out
+}
+
+func (g *Grouper) incremental(parts []Part) Output {
+	dirty := make(map[string]struct{})
+	for ci := range parts {
+		p := &parts[ci]
+		c := g.cs[ci]
+		c.state = p.State
+		if p.State == PartUnknown {
+			g.clear(ci, dirty)
+			continue
+		}
+		switch {
+		case c.seen && c.ver == p.Ver:
+			g.stats.skipped++
+		case c.seen && p.Delta != nil && p.Delta.From == c.ver:
+			g.applyDelta(ci, p, dirty)
+		default:
+			g.diffPart(ci, p, dirty)
+		}
+		c.ver, c.hver, c.seen = p.Ver, p.HVer, true
+	}
+
+	return g.flush(dirty)
+}
+
+// clear forgets the rows of a cluster.
+func (g *Grouper) clear(ci int, dirty map[string]struct{}) {
+	c := g.cs[ci]
+	for id := range c.rows {
+		g.dropRow(ci, id, dirty)
+	}
+	*c = cpart{state: c.state}
+}
+
+func (g *Grouper) applyDelta(ci int, p *Part, dirty map[string]struct{}) {
+	g.stats.deltas++
+	g.stats.compared += len(p.Delta.Changed) + len(p.Delta.Deleted)
+	for _, id := range p.Delta.Deleted {
+		g.dropRow(ci, id, dirty)
+	}
+	want := make(map[string]struct{}, len(p.Delta.Changed))
+	for _, id := range p.Delta.Changed {
+		want[id] = struct{}{}
+	}
+	for i := range p.Rows {
+		if len(want) == 0 {
+			break
+		}
+		g.stats.scanned++
+		if _, ok := want[p.Rows[i].ID]; ok {
+			delete(want, p.Rows[i].ID)
+			g.setRow(ci, &p.Rows[i], dirty)
+		}
+	}
+	// A row the delta names and the part lacks is gone.
+	for id := range want {
+		g.dropRow(ci, id, dirty)
+	}
+}
+
+func (g *Grouper) diffPart(ci int, p *Part, dirty map[string]struct{}) {
+	g.stats.diffs++
+	g.stats.compared += len(p.Rows)
+	c := g.cs[ci]
+	if c.rows == nil {
+		c.rows = make(map[string]*model1.Row, len(p.Rows))
+	}
+	next := make(map[string]*model1.Row, len(p.Rows))
+	for i := range p.Rows {
+		r := &p.Rows[i]
+		next[r.ID] = r
+	}
+	for id, r := range next {
+		if old, ok := c.rows[id]; !ok || !sameRow(old, r) {
+			g.setRow(ci, r, dirty)
+		}
+	}
+	var gone []string
+	for id := range c.rows {
+		if _, ok := next[id]; !ok {
+			gone = append(gone, id)
+		}
+	}
+	for _, id := range gone {
+		g.dropRow(ci, id, dirty)
+	}
+}
+
+func sameRow(a, b *model1.Row) bool {
+	return a.Age.Equal(b.Age) && a.Fields.Equal(b.Fields)
+}
+
+func (g *Grouper) setRow(ci int, r *model1.Row, dirty map[string]struct{}) {
+	gid := GroupID(KeyOf(r.ID))
+	gr, ok := g.groups[gid]
+	if !ok {
+		gr = &group{mem: make([]*model1.Row, len(g.clusters))}
+		g.groups[gid] = gr
+	}
+	if gr.mem[ci] == nil {
+		gr.n++
+	}
+	gr.mem[ci] = r
+	g.cs[ci].rows[r.ID] = r
+	dirty[gid] = struct{}{}
+}
+
+func (g *Grouper) dropRow(ci int, id string, dirty map[string]struct{}) {
+	c := g.cs[ci]
+	if _, ok := c.rows[id]; !ok {
+		return
+	}
+	delete(c.rows, id)
+	gid := GroupID(KeyOf(id))
+	if gr, ok := g.groups[gid]; ok && gr.mem[ci] != nil {
+		gr.mem[ci] = nil
+		gr.n--
+	}
+	dirty[gid] = struct{}{}
+}
+
+// flush reduces the dirty groups again, and returns what of them changed.
+func (g *Grouper) flush(dirty map[string]struct{}) Output {
+	out := Output{Header: g.lay.out}
+	ids := make([]string, 0, len(dirty))
+	for id := range dirty {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		gr := g.groups[id]
+		if gr == nil {
+			continue
+		}
+		if gr.n == 0 {
+			delete(g.groups, id)
+			if gr.emitted {
+				out.Deleted = append(out.Deleted, id)
+			}
+			continue
+		}
+		g.stats.aggregated++
+		row := g.aggregate(id, gr)
+		if gr.emitted && gr.out.Age.Equal(row.Age) && gr.out.Fields.Equal(row.Fields) {
+			continue
+		}
+		gr.out, gr.emitted = row, true
+		out.Upserts = append(out.Upserts, row)
+	}
+
+	return out
+}
+
+// aggregate makes the row of a group out of the rows of its members.
+func (g *Grouper) aggregate(id string, gr *group) model1.Row {
+	l := g.lay
+	fields := make(model1.Fields, len(l.out))
+	for j := range l.union {
+		for ci, m := range gr.mem {
+			g.present[ci], g.vals[ci] = false, ""
+			if m == nil || l.inv[ci] == nil || l.inv[ci][j] < 0 || l.inv[ci][j] >= len(m.Fields) {
+				continue
+			}
+			g.present[ci], g.vals[ci] = true, m.Fields[l.inv[ci][j]]
+		}
+		fields[l.outIdx[j]] = l.aggs[j](g.vals, g.present)
+	}
+
+	var (
+		oldest *model1.Row
+		oldCi  int
+		names  = make([]string, 0, gr.n)
+		by     []string
+	)
+	for ci, m := range gr.mem {
+		if m == nil {
+			continue
+		}
+		label := g.label(ci)
+		names = append(names, label)
+		if l.byCol >= 0 {
+			v := ""
+			if i := l.inv[ci][l.byCol]; i >= 0 && i < len(m.Fields) {
+				v = m.Fields[i]
+			}
+			if v == "" {
+				v = "-"
+			}
+			by = append(by, label+"("+v+")")
+		}
+		if oldest == nil || (!m.Age.IsZero() && (oldest.Age.IsZero() || m.Age.Before(oldest.Age))) {
+			oldest, oldCi = m, ci
+		}
+	}
+	if l.ageCol >= 0 && oldest != nil {
+		if i := l.inv[oldCi][l.ageCol]; i >= 0 && i < len(oldest.Fields) {
+			fields[l.outIdx[l.ageCol]] = oldest.Fields[i]
+		}
+	}
+	fields[l.pos] = join(names)
+	if l.byCol >= 0 {
+		fields[l.pos+1] = join(by)
+	}
+
+	row := model1.Row{ID: id, Fields: fields}
+	if oldest != nil {
+		row.Age = oldest.Age
+	}
+
+	return row
+}
+
+func (g *Grouper) label(ci int) string {
+	if a, ok := g.spec.Aliases[g.clusters[ci]]; ok && a != "" {
+		return a
+	}
+
+	return g.clusters[ci]
+}
+
+func join(ss []string) string {
+	n := 0
+	for _, s := range ss {
+		n += len(s) + 1
+	}
+	b := make([]byte, 0, n)
+	for i, s := range ss {
+		if i > 0 {
+			b = append(b, '|')
+		}
+		b = append(b, s...)
+	}
+
+	return string(b)
+}

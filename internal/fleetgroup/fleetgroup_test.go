@@ -1,0 +1,526 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package fleetgroup
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/model1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var testHeader = model1.Header{
+	{Name: "NAMESPACE"},
+	{Name: "NAME"},
+	{Name: "READY"},
+	{Name: "TYPE"},
+	{Name: "AGE", Attrs: model1.Attrs{Time: true}},
+}
+
+var testSpec = Spec{
+	Aggs:      map[string]AggFunc{"READY": model1.AggSumRatio, "TYPE": model1.AggSame},
+	Breakdown: "READY",
+}
+
+var epoch = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func row(ns, name, ready, typ string, ageDays int) model1.Row {
+	age := epoch.Add(-time.Duration(ageDays) * 24 * time.Hour)
+
+	return model1.Row{
+		ID:     client.FQN(ns, name),
+		Fields: model1.Fields{ns, name, ready, typ, strconv.Itoa(ageDays) + "d"},
+		Age:    age,
+	}
+}
+
+func part(cluster string, ver uint64, rows ...model1.Row) Part {
+	return Part{Cluster: cluster, State: PartListed, Header: testHeader, Rows: rows, Ver: ver, HVer: 1}
+}
+
+func byID(rr model1.Rows) map[string]model1.Row {
+	m := make(map[string]model1.Row, len(rr))
+	for _, r := range rr {
+		m[r.ID] = r
+	}
+
+	return m
+}
+
+func TestGroupsOneRowPerObject(t *testing.T) {
+	g := New(testSpec, []string{"east", "west", "north"})
+	out := g.Update([]Part{
+		part("east", 1, row("default", "web", "3/3", "ClusterIP", 10), row("default", "db", "1/1", "ClusterIP", 3)),
+		part("west", 1, row("default", "web", "2/3", "ClusterIP", 20)),
+		{Cluster: "north", State: PartUnknown},
+	})
+
+	require.True(t, out.Reset)
+	assert.Empty(t, out.Deleted)
+	assert.Equal(t, 2, g.Len())
+
+	names := make([]string, len(out.Header))
+	for i, c := range out.Header {
+		names[i] = c.Name
+	}
+	assert.Equal(t, []string{"CLUSTERS", "BY-CLUSTER", "NAMESPACE", "NAME", "READY", "TYPE", "AGE"}, names)
+	assert.True(t, out.Header[0].Clusters)
+	assert.True(t, out.Header[1].Clusters)
+
+	rows := byID(out.Upserts)
+	web := rows[GroupID(Key{NS: "default", Name: "web"})]
+	assert.Equal(t, model1.Fields{"east|west", "east(3/3)|west(2/3)", "default", "web", "5/6", "ClusterIP", "20d"}, web.Fields)
+	assert.Equal(t, epoch.Add(-20*24*time.Hour), web.Age, "oldest")
+	assert.Empty(t, web.Cluster)
+
+	db := rows[GroupID(Key{NS: "default", Name: "db"})]
+	assert.Equal(t, model1.Fields{"east", "east(1/1)", "default", "db", "1/1", "ClusterIP", "3d"}, db.Fields)
+}
+
+func TestMembers(t *testing.T) {
+	g := New(testSpec, []string{"east", "west", "north", "south"})
+	g.Update([]Part{
+		part("east", 1, row("default", "web", "3/3", "ClusterIP", 10)),
+		part("west", 1, row("default", "other", "1/1", "ClusterIP", 10)),
+		{Cluster: "north", State: PartUnknown},
+		{Cluster: "south", State: PartStale, Header: testHeader, Ver: 1, HVer: 1, Rows: model1.Rows{row("default", "web", "1/1", "ClusterIP", 1)}},
+	})
+
+	mm, ok := g.Members(GroupID(Key{NS: "default", Name: "web"}))
+	require.True(t, ok)
+	require.Len(t, mm, 4)
+	assert.Equal(t, []string{"east", "west", "north", "south"}, []string{mm[0].Cluster, mm[1].Cluster, mm[2].Cluster, mm[3].Cluster})
+	assert.Equal(t, []MemberState{Present, Absent, Unknown, Stale}, []MemberState{mm[0].State, mm[1].State, mm[2].State, mm[3].State})
+	assert.Equal(t, client.ClusterFQN("east", "default/web"), mm[0].ID)
+	assert.Equal(t, client.ClusterFQN("west", "default/web"), mm[1].ID)
+	assert.Equal(t, "3/3", mm[0].Row.Fields[2])
+
+	_, ok = g.Members(GroupID(Key{NS: "default", Name: "nope"}))
+	assert.False(t, ok)
+}
+
+func TestDefaultNeverSums(t *testing.T) {
+	h := model1.Header{{Name: "NAMESPACE"}, {Name: "NAME"}, {Name: "RESTARTS"}}
+	mk := func(c, v string) Part {
+		return Part{Cluster: c, State: PartListed, Header: h, Ver: 1, HVer: 1, Rows: model1.Rows{
+			{ID: "d/x", Fields: model1.Fields{"d", "x", v}},
+		}}
+	}
+	g := New(Spec{}, []string{"a", "b", "c"})
+	out := g.Update([]Part{mk("a", "1"), mk("b", "2"), mk("c", "2")})
+
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, model1.Fields{"a|b|c", "d", "x", "1|2|2"}, out.Upserts[0].Fields)
+}
+
+func TestUnchangedPartsCostNothing(t *testing.T) {
+	g := New(testSpec, []string{"east", "west"})
+	parts := []Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1), row("d", "b", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+	}
+	g.Update(parts)
+	g.stats = stats{}
+
+	out := g.Update(parts)
+
+	assert.False(t, out.Reset)
+	assert.Empty(t, out.Upserts)
+	assert.Empty(t, out.Deleted)
+	assert.Equal(t, stats{skipped: 2}, g.stats)
+}
+
+func TestDeltaTouchesOnlyItsRows(t *testing.T) {
+	const n = 500
+	var rows []model1.Row
+	for i := range n {
+		rows = append(rows, row("d", fmt.Sprintf("w%03d", i), "1/1", "ClusterIP", 1))
+	}
+	g := New(testSpec, []string{"east", "west"})
+	g.Update([]Part{part("east", 1, rows...), part("west", 1, rows[:10]...)})
+	g.stats = stats{}
+
+	next := slices.Clone(rows)
+	next[7] = row("d", "w007", "0/1", "ClusterIP", 1)
+	p := part("east", 2, next...)
+	p.Delta = &Delta{From: 1, Changed: []string{"d/w007"}}
+	out := g.Update([]Part{p, part("west", 1, rows[:10]...)})
+
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, GroupID(Key{NS: "d", Name: "w007"}), out.Upserts[0].ID)
+	assert.Equal(t, "east(0/1)|west(1/1)", out.Upserts[0].Fields[1])
+	assert.Empty(t, out.Deleted)
+	assert.Equal(t, 1, g.stats.deltas)
+	assert.Equal(t, 0, g.stats.diffs)
+	assert.Equal(t, 1, g.stats.compared, "one row looked at")
+	assert.Equal(t, 1, g.stats.aggregated, "one group reduced")
+	assert.Equal(t, 1, g.stats.skipped)
+
+	// A delta to another version is not trusted: the part is compared.
+	g.stats = stats{}
+	q := part("east", 3, slices.Delete(slices.Clone(next), 0, 1)...)
+	q.Delta = &Delta{From: 99, Changed: []string{"d/w001"}}
+	out = g.Update([]Part{q, part("west", 1, rows[:10]...)})
+
+	assert.Equal(t, 1, g.stats.diffs)
+	assert.Equal(t, 0, g.stats.deltas)
+	assert.Equal(t, n-1, g.stats.compared)
+	assert.Empty(t, out.Deleted, "w000 is still on west")
+	assert.Equal(t, 1, g.stats.aggregated)
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, "west", out.Upserts[0].Fields[0])
+}
+
+func TestGroupGoesWhenItsLastMemberDoes(t *testing.T) {
+	g := New(testSpec, []string{"east", "west"})
+	g.Update([]Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1), row("d", "b", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+	})
+	p := part("east", 2, row("d", "a", "1/1", "ClusterIP", 1))
+	p.Delta = &Delta{From: 1, Deleted: []string{"d/b"}}
+	out := g.Update([]Part{p, part("west", 1, row("d", "a", "1/1", "ClusterIP", 1))})
+
+	assert.Equal(t, []string{GroupID(Key{NS: "d", Name: "b"})}, out.Deleted)
+	assert.Empty(t, out.Upserts)
+	assert.Equal(t, 1, g.Len())
+}
+
+func TestClusterStateChangeTouchesNoRow(t *testing.T) {
+	g := New(testSpec, []string{"east", "west"})
+	parts := []Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+	}
+	g.Update(parts)
+	g.stats = stats{}
+
+	// West could not be listed: it keeps the rows it had.
+	parts[1].State = PartStale
+	out := g.Update(parts)
+
+	assert.False(t, out.Reset)
+	assert.Empty(t, out.Upserts)
+	assert.Empty(t, out.Deleted)
+	assert.Equal(t, 0, g.stats.aggregated)
+	mm, _ := g.Members(GroupID(Key{NS: "d", Name: "a"}))
+	assert.Equal(t, Stale, mm[1].State)
+	assert.Equal(t, Present, mm[0].State)
+}
+
+func TestClusterThatLeavesTakesItsRowsAndKeepsTheTable(t *testing.T) {
+	g := New(testSpec, []string{"east", "west"})
+	g.Update([]Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1), row("d", "w", "1/1", "ClusterIP", 1)),
+	})
+
+	out := g.Update([]Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		{Cluster: "west", State: PartUnknown},
+	})
+
+	assert.False(t, out.Reset, "same columns: the table is not replaced")
+	assert.Equal(t, []string{GroupID(Key{NS: "d", Name: "w"})}, out.Deleted)
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, "east", out.Upserts[0].Fields[0])
+}
+
+func TestHeaderChangeStartsOver(t *testing.T) {
+	g := New(testSpec, []string{"east"})
+	g.Update([]Part{part("east", 1, row("d", "a", "1/1", "ClusterIP", 1))})
+
+	p := part("east", 2, row("d", "a", "1/1", "ClusterIP", 1))
+	p.HVer = 2
+	p.Header = slices.Clone(testHeader[:4])
+	p.Rows = model1.Rows{{ID: "d/a", Fields: model1.Fields{"d", "a", "1/1", "ClusterIP"}}}
+	out := g.Update([]Part{p})
+
+	assert.True(t, out.Reset)
+	assert.Len(t, out.Upserts, 1)
+	assert.Equal(t, 2, g.stats.rebuilds)
+}
+
+func TestClusterSetChangeStartsOver(t *testing.T) {
+	g := New(testSpec, []string{"east"})
+	g.Update([]Part{part("east", 1, row("d", "a", "1/1", "ClusterIP", 1))})
+
+	out := g.Update([]Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+	})
+
+	assert.True(t, out.Reset)
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, "east|west", out.Upserts[0].Fields[0])
+}
+
+func TestAliasesNameClusters(t *testing.T) {
+	spec := testSpec
+	spec.Aliases = map[string]string{"east": "E"}
+	g := New(spec, []string{"east", "west"})
+	out := g.Update([]Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "2/2", "ClusterIP", 1)),
+	})
+
+	assert.Equal(t, "E|west", out.Upserts[0].Fields[0])
+	assert.Equal(t, "E(1/1)|west(2/2)", out.Upserts[0].Fields[1])
+	assert.False(t, spec.Same(testSpec))
+	assert.True(t, testSpec.Same(testSpec))
+}
+
+func TestMissingColumnOfACluster(t *testing.T) {
+	short := testHeader[:4]
+	g := New(Spec{}, []string{"a", "b"})
+	out := g.Update([]Part{
+		{Cluster: "a", State: PartListed, Header: testHeader, Ver: 1, HVer: 1, Rows: model1.Rows{row("d", "x", "1/1", "ClusterIP", 4)}},
+		{Cluster: "b", State: PartListed, Header: short, Ver: 1, HVer: 1, Rows: model1.Rows{{ID: "d/x", Fields: model1.Fields{"d", "x", "1/1", "ClusterIP"}}}},
+	})
+
+	require.Len(t, out.Upserts, 1)
+	// The cluster that has no AGE does not make the others differ.
+	assert.Equal(t, model1.Fields{"a|b", "d", "x", "1/1", "ClusterIP", "4d"}, out.Upserts[0].Fields)
+}
+
+func TestGroupable(t *testing.T) {
+	uu := map[string]struct {
+		gvr   *client.GVR
+		extra []string
+		e     bool
+	}{
+		"deployments": {gvr: client.DpGVR, e: true},
+		"services":    {gvr: client.SvcGVR, e: true},
+		"pods":        {gvr: client.PodGVR},
+		"nodes":       {gvr: client.NodeGVR},
+		"metrics":     {gvr: client.PmxGVR},
+		"events":      {gvr: client.EvGVR},
+		"namespaces":  {gvr: client.NsGVR},
+		"extra":       {gvr: client.DpGVR, extra: []string{"Deployments"}},
+		"extra-group": {gvr: client.DpGVR, extra: []string{"apps/deployments"}},
+		"extra-full":  {gvr: client.DpGVR, extra: []string{"apps/v1/deployments"}},
+		"extra-other": {gvr: client.DpGVR, extra: []string{"statefulsets"}, e: true},
+		"nil":         {},
+	}
+	for k := range uu {
+		u := uu[k]
+		t.Run(k, func(t *testing.T) {
+			assert.Equal(t, u.e, Groupable(u.gvr, u.extra))
+		})
+	}
+}
+
+// TestIncrementalIsRebuild feeds random events and checks that what the
+// incremental updates give out is what a grouper that starts from scratch gives
+// for the same parts.
+func TestIncrementalIsRebuild(t *testing.T) {
+	for seed := range uint64(40) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { runProperty(t, seed) })
+	}
+}
+
+func runProperty(t *testing.T, seed uint64) {
+	t.Helper()
+
+	rnd := rand.New(rand.NewPCG(seed, seed*7919+1))
+	clusters := []string{"c0", "c1", "c2", "c3"}
+	sim := make([]*simPart, len(clusters))
+	for i, c := range clusters {
+		sim[i] = &simPart{name: c, rows: map[string]model1.Row{}, state: PartListed, ver: 1, hver: 1}
+	}
+	g := New(testSpec, clusters)
+	table := map[string]model1.Row{}
+	var hdr model1.Header
+
+	for step := range 300 {
+		sp := sim[rnd.IntN(len(sim))]
+		switch r := rnd.IntN(20); {
+		case r < 11:
+			sp.upsert(rnd)
+		case r < 15:
+			sp.remove(rnd)
+		case r == 15:
+			sp.flip(rnd)
+		case r == 16:
+			sp.churn(rnd, 25)
+		case r == 17:
+			sp.dropDelta = !sp.dropDelta
+		case r == 18 && rnd.IntN(4) == 0:
+			sp.narrow = !sp.narrow
+			sp.hver++
+			sp.ver++
+			sp.delta = nil
+			sp.relayout()
+		}
+
+		parts := make([]Part, len(sim))
+		for i, s := range sim {
+			parts[i] = s.part()
+		}
+		out := g.Update(parts)
+		for _, s := range sim {
+			s.commit()
+		}
+
+		if out.Reset {
+			table = map[string]model1.Row{}
+		}
+		for _, id := range out.Deleted {
+			delete(table, id)
+		}
+		for _, r := range out.Upserts {
+			table[r.ID] = r
+		}
+		hdr = out.Header
+
+		want := New(testSpec, clusters)
+		full := want.Update(parts)
+		wantTable := byID(full.Upserts)
+		require.Equal(t, full.Header, hdr, "step %d header", step)
+		require.Len(t, table, len(wantTable), "step %d row count", step)
+		for id, w := range wantTable {
+			got, ok := table[id]
+			require.True(t, ok, "step %d: %q missing", step, id)
+			require.Equal(t, w.Fields, got.Fields, "step %d: %q", step, id)
+			require.True(t, w.Age.Equal(got.Age), "step %d: %q age", step, id)
+		}
+		require.Equal(t, want.Len(), g.Len(), "step %d", step)
+		for id := range wantTable {
+			a, _ := g.Members(id)
+			b, _ := want.Members(id)
+			require.Equal(t, b, a, "step %d members of %q", step, id)
+		}
+	}
+}
+
+// simPart plays a cluster feed: it changes its rows, and tells how.
+type simPart struct {
+	name      string
+	rows      map[string]model1.Row
+	state     PartState
+	ver, hver uint64
+	narrow    bool
+	dropDelta bool
+	// delta is what changed since the last commit.
+	delta *Delta
+	last  uint64
+}
+
+func (s *simPart) touch(id string, deleted bool) {
+	if s.delta == nil {
+		s.delta = &Delta{From: s.ver}
+		s.ver++
+	}
+	if deleted {
+		s.delta.Deleted = append(s.delta.Deleted, id)
+		return
+	}
+	s.delta.Changed = append(s.delta.Changed, id)
+}
+
+func (s *simPart) upsert(rnd *rand.Rand) {
+	if s.state == PartUnknown {
+		return
+	}
+	name := fmt.Sprintf("w%d", rnd.IntN(12))
+	ns := []string{"a", "b"}[rnd.IntN(2)]
+	r := row(ns, name, fmt.Sprintf("%d/%d", rnd.IntN(4), rnd.IntN(4)), []string{"ClusterIP", "NodePort"}[rnd.IntN(2)], rnd.IntN(50))
+	if s.narrow {
+		r.Fields = r.Fields[:4]
+	}
+	if old, ok := s.rows[r.ID]; ok && old.Fields.Equal(r.Fields) && old.Age.Equal(r.Age) {
+		return
+	}
+	s.rows[r.ID] = r
+	s.touch(r.ID, false)
+}
+
+func (s *simPart) remove(rnd *rand.Rand) {
+	for id := range s.rows {
+		if rnd.IntN(3) == 0 {
+			delete(s.rows, id)
+			s.touch(id, true)
+			return
+		}
+	}
+}
+
+// flip changes how the cluster stands: listed, stale, or out.
+func (s *simPart) flip(rnd *rand.Rand) {
+	was := s.state
+	s.state = []PartState{PartListed, PartStale, PartUnknown}[rnd.IntN(3)]
+	switch {
+	case was == PartUnknown && s.state != PartUnknown:
+		s.rows = map[string]model1.Row{}
+		s.ver++
+		s.hver++
+		s.delta = nil
+	case was != PartUnknown && s.state == PartUnknown:
+		s.rows = map[string]model1.Row{}
+		s.ver++
+		s.hver++
+		s.delta = nil
+	}
+}
+
+// churn replaces many rows at once, without a delta to tell of it.
+func (s *simPart) churn(rnd *rand.Rand, n int) {
+	if s.state == PartUnknown {
+		return
+	}
+	for range n {
+		s.upsert(rnd)
+		if rnd.IntN(3) == 0 {
+			s.remove(rnd)
+		}
+	}
+	s.delta = nil
+}
+
+func (s *simPart) relayout() {
+	for id, r := range s.rows {
+		if s.narrow && len(r.Fields) > 4 {
+			r.Fields = r.Fields[:4]
+		} else if !s.narrow && len(r.Fields) == 4 {
+			r.Fields = append(slices.Clone(r.Fields), "0d")
+		}
+		s.rows[id] = r
+	}
+}
+
+func (s *simPart) part() Part {
+	p := Part{Cluster: s.name, State: s.state, Ver: s.ver, HVer: s.hver}
+	if s.state == PartUnknown {
+		return p
+	}
+	p.Header = testHeader
+	if s.narrow {
+		p.Header = testHeader[:4]
+	}
+	ids := make([]string, 0, len(s.rows))
+	for id := range s.rows {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		p.Rows = append(p.Rows, s.rows[id])
+	}
+	if s.delta != nil && !s.dropDelta {
+		p.Delta = &Delta{From: s.delta.From, Changed: slices.Clone(s.delta.Changed), Deleted: slices.Clone(s.delta.Deleted)}
+	}
+
+	return p
+}
+
+func (s *simPart) commit() {
+	s.delta = nil
+	s.last = s.ver
+}
