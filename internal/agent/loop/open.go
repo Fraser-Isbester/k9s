@@ -55,6 +55,7 @@ func Open(_ context.Context, d agent.Deps) (agent.Conversation, error) { //nolin
 		Fleet:          d.Fleet,
 		ReadOnly:       d.ReadOnly,
 		Aliases:        d.Aliases,
+		RootNS:         d.RootNS,
 		View:           d.View,
 		Approver:       d.Approver,
 		Auditor:        aud,

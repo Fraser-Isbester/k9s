@@ -233,7 +233,7 @@ func (a *App) meshMembers() []istio.Member {
 			Context: s.Context(),
 			Display: display(s.Context()),
 			Health:  s.Health().String(),
-			Ready:   s.Health() == fleet.Ready && s.Factory() != nil,
+			Ready:   s.Readable(),
 			Primary: s == primary,
 		}
 		if s.Factory() != nil {
