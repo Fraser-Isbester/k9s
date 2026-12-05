@@ -32,6 +32,12 @@ const (
 	defaultGPUIdleWindow     = 10 * time.Minute
 	defaultGPUTempWarn       = 80
 	defaultGPUTempCritical   = 90
+
+	defaultTrafficInterval = 5 * time.Second
+	defaultTrafficWindow   = time.Minute
+	defaultTrafficTimeout  = 4 * time.Second
+	defaultTrafficLookback = time.Hour
+	defaultTrafficHistory  = 120
 )
 
 const schemeHTTP = "http"
@@ -96,6 +102,42 @@ type GPUSpec struct {
 	IdleWindow time.Duration
 	// TempWarn and TempCritical are temperatures in °C, default 80 and 90.
 	TempWarn, TempCritical float64
+}
+
+// TrafficSpec tells how often and from which series the traffic of a service is
+// sampled. It is the same for every source.
+type TrafficSpec struct {
+	// Interval is the time between two samples, default 5s.
+	Interval time.Duration
+	// Window is the window of rate(), default 1m.
+	Window time.Duration
+	// Timeout bounds a sample, default 4s.
+	Timeout time.Duration
+	// Lookback is how far back a service must have reported to count as meshed, default 1h.
+	Lookback time.Duration
+	// History is the number of samples kept, default 120.
+	History int
+	Metrics prom.TrafficMetrics
+	// Err is a misconfiguration: sampling fails visibly with it.
+	Err error
+}
+
+// Normalized returns a copy of s with every unset knob defaulted.
+func (s *TrafficSpec) Normalized() TrafficSpec {
+	n := *s
+	n.Interval = orDur(n.Interval, defaultTrafficInterval)
+	n.Window = orDur(n.Window, defaultTrafficWindow)
+	n.Timeout = orDur(n.Timeout, defaultTrafficTimeout)
+	n.Lookback = orDur(n.Lookback, defaultTrafficLookback)
+	if n.History <= 0 {
+		n.History = defaultTrafficHistory
+	}
+	d := prom.DefaultTrafficMetrics()
+	n.Metrics.Requests = orStr(n.Metrics.Requests, d.Requests)
+	n.Metrics.Duration = orStr(n.Metrics.Duration, d.Duration)
+	n.Metrics.PodLabels = orList(n.Metrics.PodLabels, d.PodLabels)
+
+	return n
 }
 
 // normalized returns a copy of s with every unset knob defaulted. Fallback is
@@ -255,6 +297,21 @@ type QueryBackend interface {
 	Query(ctx context.Context, q string) (prom.Vector, error)
 }
 
+// Answer is what a query got.
+type Answer struct {
+	Vec prom.Vector
+	// At is when the answer was fetched.
+	At time.Time
+	// Stale is the reason the answer is not a fresh one: it is the last good
+	// answer, served because the source is failing or slow.
+	Stale error
+}
+
+// answerBackend is a QueryBackend that tells how fresh its answers are.
+type answerBackend interface {
+	answer(ctx context.Context, q string, maxAge time.Duration) (Answer, error)
+}
+
 var (
 	// ErrNoQuerySource is returned when the metrics source can't run queries.
 	ErrNoQuerySource = errors.New("metrics source does not run queries")
@@ -313,6 +370,19 @@ func (m *MetricsServer) Query(ctx context.Context, q string) (prom.Vector, error
 	}
 
 	return qb.Query(ctx, q)
+}
+
+// QueryAnswer runs an instant PromQL query on the metrics source. An answer
+// older than maxAge is not served as fresh (a source TTL if maxAge is not
+// positive). It settles the status like the pods and nodes metrics do, and
+// never falls back to metrics-server: it has no answer to a query.
+func (m *MetricsServer) QueryAnswer(ctx context.Context, q string, maxAge time.Duration) (Answer, error) {
+	ab, ok := m.src.(answerBackend)
+	if !ok {
+		return Answer{}, ErrNoQuerySource
+	}
+
+	return ab.answer(ctx, q, maxAge)
 }
 
 // GPUSpec returns how to read GPU metrics. It is false when the source runs no queries.

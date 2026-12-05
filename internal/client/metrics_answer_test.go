@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package client_test
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/fakecluster"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const answerQ = `sum(rate(x[1m]))`
+
+func oneSample(string) (code int, body string) {
+	return 200, vec(fakecluster.PromSample{Value: "7"})
+}
+
+func TestQueryAnswerFresh(t *testing.T) {
+	e := newPromEnv(t, false, nil)
+	e.cluster.SetPrometheus(promNS, promSvc, oneSample)
+
+	before := time.Now()
+	a, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
+	require.NoError(t, err)
+	require.Len(t, a.Vec, 1)
+	assert.InDelta(t, 7.0, a.Vec[0].Value, 0.001)
+	require.NoError(t, a.Stale)
+	assert.False(t, a.At.Before(before))
+	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+
+	again, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
+	require.NoError(t, err)
+	assert.Equal(t, a.At, again.At, "a fresh answer is served from the cache")
+	assert.Equal(t, 1, e.proxyRequests())
+}
+
+func TestQueryAnswerMaxAgeOverridesTTL(t *testing.T) {
+	e := newPromEnv(t, false, nil) // The TTL is 15s.
+	e.cluster.SetPrometheus(promNS, promSvc, oneSample)
+	ctx := context.Background()
+
+	_, err := e.mx.QueryAnswer(ctx, answerQ, 50*time.Millisecond)
+	require.NoError(t, err)
+	_, err = e.mx.QueryAnswer(ctx, answerQ, 50*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, 1, e.proxyRequests(), "younger than maxAge")
+
+	time.Sleep(80 * time.Millisecond)
+	_, err = e.mx.QueryAnswer(ctx, answerQ, 50*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, 2, e.proxyRequests(), "older than maxAge")
+
+	_, err = e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, e.proxyRequests(), "no maxAge is the TTL")
+}
+
+func TestQueryAnswerStaleThenFailed(t *testing.T) {
+	e := newPromEnv(t, true, func(s *client.MetricsSpec) {
+		s.TTL, s.StaleAfter = 80*time.Millisecond, 500*time.Millisecond
+	})
+	var failing atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if failing.Load() {
+			return 422, fakecluster.PromError("execution", "query timed out in expression evaluation")
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	good, err := e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.NoError(t, err)
+	failing.Store(true)
+	time.Sleep(120 * time.Millisecond)
+
+	a, err := e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.NoError(t, err, "the last good answer is served")
+	require.Len(t, a.Vec, 1)
+	assert.Equal(t, good.At, a.At, "it tells when it is from")
+	require.Error(t, a.Stale)
+	assert.Contains(t, a.Stale.Error(), "query timed out")
+	st := e.mx.Status()
+	assert.Equal(t, client.MetricsStale, st.State)
+	assert.Equal(t, "prom stale", st.Short())
+
+	time.Sleep(600 * time.Millisecond)
+	_, err = e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.Error(t, err, "nothing is served past StaleAfter, nor taken from metrics-server")
+	assert.Contains(t, err.Error(), "query timed out")
+	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+
+	failing.Store(false)
+	time.Sleep(120 * time.Millisecond)
+	a, err = e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.NoError(t, err)
+	assert.NoError(t, a.Stale)
+	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+}
+
+func TestQueryAnswerPendingKeepsTheStatus(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) { s.Wait = 30 * time.Millisecond })
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		time.Sleep(300 * time.Millisecond)
+		return oneSample(q)
+	})
+
+	_, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
+	require.ErrorIs(t, err, client.ErrMetricsPending)
+	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+}
+
+func TestQueryAnswerMisconfiguredFailsVisibly(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) { s.Err = assert.AnError })
+
+	_, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+}
+
+func TestQueryAnswerNeedsAQuerySource(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "c1"})
+	conn, err := client.NewConnection(fakecluster.Config(t, fakecluster.Kubeconfig(t, c), "c1"), slog.Default())
+	require.NoError(t, err)
+
+	_, err = client.DialMetrics(conn).QueryAnswer(context.Background(), answerQ, 0)
+	require.ErrorIs(t, err, client.ErrNoQuerySource)
+}
+
+// A stale answer to Query is not presented as a fresh one any more.
+func TestQuerySettlesTheStatus(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.TTL, s.StaleAfter = 80*time.Millisecond, 500*time.Millisecond
+	})
+	var failing atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if failing.Load() {
+			return 500, "boom"
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	_, err := e.mx.Query(ctx, answerQ)
+	require.NoError(t, err)
+	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+
+	failing.Store(true)
+	time.Sleep(120 * time.Millisecond)
+	vec, err := e.mx.Query(ctx, answerQ)
+	require.NoError(t, err)
+	assert.Len(t, vec, 1)
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
+
+	time.Sleep(600 * time.Millisecond)
+	_, err = e.mx.Query(ctx, answerQ)
+	require.Error(t, err)
+	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+}
+
+func TestCheckSingleCluster(t *testing.T) {
+	clusters := func(n string) func(string) (int, string) {
+		return func(q string) (int, string) {
+			if strings.HasPrefix(q, "count(count by (cluster)") {
+				return 200, vec(fakecluster.PromSample{Value: n})
+			}
+			return 500, "unexpected " + q
+		}
+	}
+	uu := map[string]struct {
+		matchers string
+		fn       func(string) (int, string)
+		err      string
+		requests int
+	}{
+		"matchers":     {matchers: `cluster="c1"`, fn: clusters("5"), requests: 0},
+		"one cluster":  {fn: clusters("1"), requests: 1},
+		"no series":    {fn: func(string) (int, string) { return 200, vec() }, requests: 1},
+		"several":      {fn: clusters("2"), err: "matchers required: series from several clusters", requests: 1},
+		"source fails": {fn: func(string) (int, string) { return 500, "boom" }, err: "boom", requests: 1},
+	}
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			e := newPromEnv(t, false, func(s *client.MetricsSpec) { s.Matchers = u.matchers })
+			e.cluster.SetPrometheus(promNS, promSvc, u.fn)
+
+			err := e.mx.CheckSingleCluster(context.Background())
+			if u.err == "" {
+				require.NoError(t, err)
+				assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), u.err)
+				assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+			}
+			assert.Equal(t, u.requests, e.proxyRequests())
+		})
+	}
+}
+
+func TestCheckSingleClusterNeedsAQuerySource(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "c1"})
+	conn, err := client.NewConnection(fakecluster.Config(t, fakecluster.Kubeconfig(t, c), "c1"), slog.Default())
+	require.NoError(t, err)
+
+	require.ErrorIs(t, client.DialMetrics(conn).CheckSingleCluster(context.Background()), client.ErrNoQuerySource)
+}
+
+func TestTrafficSpecNormalized(t *testing.T) {
+	var zero client.TrafficSpec
+	n := zero.Normalized()
+	assert.Equal(t, 5*time.Second, n.Interval)
+	assert.Equal(t, time.Minute, n.Window)
+	assert.Equal(t, 4*time.Second, n.Timeout)
+	assert.Equal(t, time.Hour, n.Lookback)
+	assert.Equal(t, 120, n.History)
+	assert.Equal(t, "istio_requests_total", n.Metrics.Requests)
+	assert.Equal(t, "istio_request_duration_milliseconds_bucket", n.Metrics.Duration)
+	assert.Equal(t, []string{"pod", "kubernetes_pod_name", "pod_name"}, n.Metrics.PodLabels)
+
+	s := client.TrafficSpec{Interval: time.Second, History: 3}
+	s.Metrics.PodLabels = []string{"p"}
+	n = s.Normalized()
+	assert.Equal(t, time.Second, n.Interval)
+	assert.Equal(t, 3, n.History)
+	assert.Equal(t, []string{"p"}, n.Metrics.PodLabels)
+	assert.Equal(t, time.Minute, n.Window)
+}
+
+func TestGPUDevicesStaleIsReported(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.TTL, s.StaleAfter = 80*time.Millisecond, 500*time.Millisecond
+	})
+	var failing atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if failing.Load() {
+			return 500, "boom"
+		}
+		return dcgmProm(q)
+	})
+	ctx := context.Background()
+
+	dd, err := e.mx.GPUDevices(ctx)
+	require.NoError(t, err)
+	require.Len(t, dd, 2)
+	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+
+	failing.Store(true)
+	time.Sleep(120 * time.Millisecond)
+	dd, err = e.mx.GPUDevices(ctx)
+	require.NoError(t, err, "the last good devices are served")
+	assert.Len(t, dd, 2)
+	st := e.mx.Status()
+	assert.Equal(t, client.MetricsStale, st.State)
+	assert.Equal(t, "prom stale", st.Short())
+}

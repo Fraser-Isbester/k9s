@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sync"
 	"time"
@@ -114,11 +115,10 @@ func (m *MetricsServer) GPUDevices(ctx context.Context) ([]GPUDevice, error) {
 	}
 
 	var (
-		vv       [4]prom.Vector
-		ee       [4]error
-		clusters prom.Vector
-		clErr    error
-		wg       sync.WaitGroup
+		vv    [4]prom.Vector
+		ee    [4]error
+		clErr error
+		wg    sync.WaitGroup
 	)
 	for i := range qq {
 		if qq[i] == "" {
@@ -127,16 +127,17 @@ func (m *MetricsServer) GPUDevices(ctx context.Context) ([]GPUDevice, error) {
 		wg.Go(func() { vv[i], ee[i] = m.Query(ctx, qq[i]) })
 	}
 	// Without matchers, devices of several clusters would be listed as this one's.
-	mixed := matchers == ""
-	if mixed {
-		wg.Go(func() { clusters, clErr = m.Query(ctx, clustersQuery) })
-	}
+	wg.Go(func() { clErr = m.CheckSingleCluster(ctx) })
 	wg.Wait()
-	if e := firstErr(append(ee[:], clErr)...); e != nil {
+	if e := firstErr(ee[:]...); e != nil {
 		return nil, e
 	}
-	if mixed && len(clusters) > 0 && clusters[0].Value > 1 {
+	if errors.Is(clErr, errMatchersRequired) {
+		// The queries that ran along settled the status since: settle it again.
 		return nil, m.failMatchers()
+	}
+	if clErr != nil {
+		return nil, clErr
 	}
 
 	ss := prom.DeviceSamples(spec.Metrics, spec.Labels, vv[0], vv[1], vv[2], vv[3])
