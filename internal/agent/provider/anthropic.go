@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -19,9 +20,13 @@ import (
 
 const (
 	anthropicVersion = "2023-06-01"
-	emptyResult      = "(no output)"
-	kindText         = "text"
-	kindToolUse      = "tool_use"
+	// vertexAnthropicVersion is the API version Vertex wants in the body.
+	vertexAnthropicVersion = "vertex-2023-10-16"
+	emptyResult            = "(no output)"
+	kindText               = "text"
+	kindToolUse            = "tool_use"
+	kindThinking           = "thinking"
+	kindRedacted           = "redacted_thinking"
 )
 
 var emptyInput = json.RawMessage(`{}`)
@@ -38,12 +43,13 @@ func (*anthropic) Name() string { return config.AgentProviderAnthropic }
 func (a *anthropic) Model() string { return a.cfg.Model }
 
 type anthRequest struct {
-	Model     string        `json:"model"`
-	MaxTokens int           `json:"max_tokens"`
-	System    string        `json:"system,omitempty"`
-	Stream    bool          `json:"stream"`
-	Tools     []anthTool    `json:"tools,omitempty"`
-	Messages  []anthMessage `json:"messages"`
+	Model            string        `json:"model,omitempty"`
+	AnthropicVersion string        `json:"anthropic_version,omitempty"`
+	MaxTokens        int           `json:"max_tokens"`
+	System           string        `json:"system,omitempty"`
+	Stream           bool          `json:"stream"`
+	Tools            []anthTool    `json:"tools,omitempty"`
+	Messages         []anthMessage `json:"messages"`
 }
 
 type anthTool struct {
@@ -58,6 +64,8 @@ type anthMessage struct {
 }
 
 type anthBlock struct {
+	raw json.RawMessage // an opaque block, sent as it came
+
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
 	ID        string          `json:"id,omitempty"`
@@ -68,6 +76,16 @@ type anthBlock struct {
 	IsError   bool            `json:"is_error,omitempty"`
 }
 
+// MarshalJSON sends an opaque block as it came.
+func (b anthBlock) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver is what lets json marshal a []anthBlock.
+	if b.raw != nil {
+		return b.raw, nil
+	}
+	type plain anthBlock
+
+	return json.Marshal(plain(b))
+}
+
 // body builds the request body.
 func (a *anthropic) body(r *agent.Request) ([]byte, error) {
 	req := anthRequest{
@@ -75,6 +93,10 @@ func (a *anthropic) body(r *agent.Request) ([]byte, error) {
 		MaxTokens: r.MaxTokens,
 		System:    r.System,
 		Stream:    true,
+	}
+	if a.cfg.Vertex != nil {
+		// Vertex takes the model in the url and the version in the body.
+		req.Model, req.AnthropicVersion = "", vertexAnthropicVersion
 	}
 	if req.MaxTokens < 1 {
 		req.MaxTokens = a.cfg.MaxTokens
@@ -112,6 +134,11 @@ func anthMessageOf(m *agent.Message) (anthMessage, bool) {
 			if strings.TrimSpace(b.Text) != "" {
 				rest = append(rest, anthBlock{Type: kindText, Text: b.Text})
 			}
+		case agent.BlockOpaque:
+			// Thinking blocks go back unchanged, where they were.
+			if b.Provider == config.AgentProviderAnthropic && json.Valid(b.Raw) {
+				rest = append(rest, anthBlock{raw: b.Raw})
+			}
 		case agent.BlockToolUse:
 			in := b.Call.Args
 			if !json.Valid(in) || len(in) == 0 {
@@ -140,18 +167,23 @@ func (a *anthropic) Stream(ctx context.Context, r agent.Request) (agent.Stream, 
 	if err != nil {
 		return nil, fmt.Errorf("encoding request: %w", err)
 	}
+	path := "/v1/messages"
 	auth := func(h http.Header, key string) {
 		h.Set("anthropic-version", anthropicVersion)
 		switch {
 		case key == "":
 		case a.cfg.AuthHeader != "":
-			h.Set(a.cfg.AuthHeader, key)
+			h.Set(a.cfg.AuthHeader, a.credential(key))
 		default:
 			h.Set("x-api-key", key)
 		}
 	}
+	if a.cfg.Vertex != nil {
+		path = "/publishers/anthropic/models/" + url.PathEscape(a.cfg.Model) + ":streamRawPredict"
+		auth = func(h http.Header, token string) { h.Set("Authorization", "Bearer "+token) }
+	}
 
-	return a.open(ctx, "/v1/messages", payload, auth, func(s *sseReader) streamer {
+	return a.open(ctx, path, payload, auth, func(s *sseReader) streamer {
 		return &anthStream{sse: s, blocks: map[int]*anthPart{}}
 	})
 }
@@ -162,6 +194,8 @@ type anthPart struct {
 	text strings.Builder
 	call agent.ToolCall
 	args strings.Builder
+	sig  strings.Builder // signature of a thinking block
+	data string          // payload of a redacted thinking block
 }
 
 // anthStream reads the events of a Messages API response.
@@ -194,15 +228,20 @@ func (s *anthStream) handle(ev *sseEvent) ([]agent.StreamEvent, error) {
 		Type         string `json:"type"`
 		Index        int    `json:"index"`
 		ContentBlock struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Text string `json:"text"`
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			Text      string `json:"text"`
+			Thinking  string `json:"thinking"`
+			Signature string `json:"signature"`
+			Data      string `json:"data"`
 		} `json:"content_block"`
 		Delta struct {
 			Type        string `json:"type"`
 			Text        string `json:"text"`
 			PartialJSON string `json:"partial_json"`
+			Thinking    string `json:"thinking"`
+			Signature   string `json:"signature"`
 			StopReason  string `json:"stop_reason"`
 		} `json:"delta"`
 		Message struct {
@@ -232,8 +271,23 @@ func (s *anthStream) handle(ev *sseEvent) ([]agent.StreamEvent, error) {
 		s.usage.InputTokens = d.Message.Usage.InputTokens
 		s.usage.OutputTokens = d.Message.Usage.OutputTokens
 	case "content_block_start":
-		return s.start(d.Index, d.ContentBlock.Type, d.ContentBlock.ID, d.ContentBlock.Name, d.ContentBlock.Text), nil
+		cb := &d.ContentBlock
+		out := s.start(d.Index, cb.Type, cb.ID, cb.Name, cb.Text)
+		if p := s.blocks[d.Index]; p != nil {
+			p.text.WriteString(cb.Thinking)
+			p.sig.WriteString(cb.Signature)
+			p.data = cb.Data
+		}
+		return out, nil
 	case "content_block_delta":
+		if p := s.blocks[d.Index]; p != nil {
+			switch d.Delta.Type {
+			case "thinking_delta":
+				p.text.WriteString(d.Delta.Thinking)
+			case "signature_delta":
+				p.sig.WriteString(d.Delta.Signature)
+			}
+		}
 		return s.delta(d.Index, d.Delta.Type, d.Delta.Text, d.Delta.PartialJSON), nil
 	case "message_delta":
 		if d.Delta.StopReason != "" {
@@ -307,10 +361,40 @@ func (s *anthStream) message() agent.Message {
 				c.Args = emptyInput
 			}
 			m.Blocks = append(m.Blocks, agent.Block{Kind: agent.BlockToolUse, Call: c})
+		case kindThinking, kindRedacted:
+			if raw := p.raw(); raw != nil {
+				m.Blocks = append(m.Blocks, agent.Block{Kind: agent.BlockOpaque, Raw: raw, Provider: config.AgentProviderAnthropic})
+			}
 		}
 	}
 
 	return m
+}
+
+// raw rebuilds a thinking block as the API sent it, to be sent back unchanged.
+func (p *anthPart) raw() json.RawMessage {
+	var (
+		b   []byte
+		err error
+	)
+	switch p.kind {
+	case kindThinking:
+		b, err = json.Marshal(struct {
+			Type      string `json:"type"`
+			Thinking  string `json:"thinking"`
+			Signature string `json:"signature"`
+		}{kindThinking, p.text.String(), p.sig.String()})
+	case kindRedacted:
+		b, err = json.Marshal(struct {
+			Type string `json:"type"`
+			Data string `json:"data"`
+		}{kindRedacted, p.data})
+	}
+	if err != nil {
+		return nil
+	}
+
+	return b
 }
 
 func anthStop(reason string) agent.StopReason {

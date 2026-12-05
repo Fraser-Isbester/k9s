@@ -537,7 +537,8 @@ func (t *TableData) Apply(upserts Rows, deleted []string, now time.Time, hold ti
 	t.mx.Lock()
 	defer t.mx.Unlock()
 
-	if t.rowEvents.Empty() {
+	// Removal wins over an upsert of the same id, which addAll knows nothing of.
+	if t.rowEvents.Empty() && len(deleted) == 0 {
 		return t.addAll(upserts, now, hold), nil
 	}
 
@@ -577,6 +578,7 @@ func (t *TableData) Apply(upserts Rows, deleted []string, now time.Time, hold ti
 		}
 	}
 	slices.Sort(idx)
+	idx = slices.Compact(idx) // An id told of twice is removed, and reported, once.
 	for _, i := range idx {
 		removed = append(removed, t.rowEvents.events[i].Row.ID)
 	}

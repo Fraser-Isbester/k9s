@@ -20,6 +20,24 @@ type kubeResource struct {
 	meta *metav1.APIResource
 }
 
+// alwaysAsks tells whether a change to objects of this kind must be approved
+// every time, whatever was trusted: access control, credentials, and objects
+// that are not in a namespace.
+func (k kubeResource) alwaysAsks() bool {
+	if !k.meta.Namespaced {
+		return true
+	}
+	if k.gvr != nil && k.gvr.G() == "rbac.authorization.k8s.io" {
+		return true
+	}
+	switch k.meta.Kind {
+	case "Secret", "ServiceAccount", "Role", "RoleBinding":
+		return true
+	}
+
+	return false
+}
+
 func (k kubeResource) can(verb string) bool {
 	return slices.Contains(k.meta.Verbs, verb)
 }

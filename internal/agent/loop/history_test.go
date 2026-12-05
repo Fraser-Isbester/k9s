@@ -41,25 +41,27 @@ func pairs(t *testing.T, msgs []agent.Message) {
 
 	for i := range msgs {
 		uses := map[string]bool{}
-		for _, b := range msgs[i].Blocks {
-			if b.Kind == agent.BlockToolUse {
+		for j := range msgs[i].Blocks {
+			if b := &msgs[i].Blocks[j]; b.Kind == agent.BlockToolUse {
 				uses[b.Call.ID] = true
 			}
 		}
 		if len(uses) > 0 {
 			require.Less(t, i+1, len(msgs), "tool use at the end")
-			for _, b := range msgs[i+1].Blocks {
-				if b.Kind == agent.BlockToolResult {
+			for j := range msgs[i+1].Blocks {
+				if b := &msgs[i+1].Blocks[j]; b.Kind == agent.BlockToolResult {
 					delete(uses, b.Result.CallID)
 				}
 			}
 			assert.Empty(t, uses, "unanswered tool uses at message %d", i)
 		}
-		for _, b := range msgs[i].Blocks {
+		for j := range msgs[i].Blocks {
+			b := &msgs[i].Blocks[j]
 			if b.Kind == agent.BlockToolResult {
 				require.Positive(t, i, "result first")
 				found := false
-				for _, p := range msgs[i-1].Blocks {
+				for k := range msgs[i-1].Blocks {
+					p := &msgs[i-1].Blocks[k]
 					found = found || (p.Kind == agent.BlockToolUse && p.Call.ID == b.Result.CallID)
 				}
 				assert.True(t, found, "orphan result %s", b.Result.CallID)

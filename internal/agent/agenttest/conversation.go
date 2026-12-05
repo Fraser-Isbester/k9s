@@ -26,6 +26,8 @@ var _ agent.Conversation = (*Conversation)(nil)
 type Conversation struct {
 	// AutoApproveErr, if set, decides which contexts SetAutoApprove refuses.
 	AutoApproveErr func(contextName string) error
+	// AutoModeErr, if set, is what SetAutoMode(true) returns.
+	AutoModeErr error
 
 	// dmu serializes delivery so subscribers see events in order.
 	dmu sync.Mutex
@@ -353,6 +355,21 @@ func (c *Conversation) setAuto(contextName string, on bool) {
 		delete(c.auto, contextName)
 	}
 	c.info.AutoApproved = slices.Sorted(maps.Keys(c.auto))
+}
+
+// SetAutoMode implements agent.Conversation. AutoModeErr, if set, refuses it.
+func (c *Conversation) SetAutoMode(on bool) error {
+	c.mx.Lock()
+	if on && c.AutoModeErr != nil {
+		c.mx.Unlock()
+		return c.AutoModeErr
+	}
+	c.info.AutoMode = on
+	c.mx.Unlock()
+
+	c.Emit(&agent.Event{Kind: agent.EventInfoChanged})
+
+	return nil
 }
 
 // Close implements agent.Conversation.

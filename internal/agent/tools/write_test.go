@@ -526,3 +526,44 @@ func TestApprovalsAreOneAtATime(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, 1, maximum)
 }
+
+func TestAutoModeApprovesButSensitiveChangesStillAsk(t *testing.T) {
+	e := setup(t, func(o *tools.Options) {
+		o.Writes = true
+		o.ReadOnly = func(c string) bool { return c == "west" }
+	}, []string{"east", "west"})
+	e.answer = func(*agent.Approval) agent.Decision { return agent.ApproveOnce }
+
+	require.NoError(t, e.reg.SetAutoMode(true))
+	assert.True(t, e.reg.AutoMode())
+
+	res := e.call("scale", map[string]any{"cluster": "east", "resource": "deploy", "name": "api", "namespace": "default", "replicas": 3})
+	require.False(t, res.IsError, res.Text)
+	assert.Empty(t, e.asked, "auto mode runs ordinary changes without asking")
+	assert.Equal(t, tools.DecisionAuto, e.audit.last().Decision)
+
+	res = e.call("apply_manifest", map[string]any{"cluster": "east", "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: made\n  namespace: default\ndata:\n  k: v\n"})
+	require.False(t, res.IsError, res.Text)
+	assert.Empty(t, e.asked)
+
+	res = e.call("apply_manifest", map[string]any{"cluster": "east", "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: two\n  namespace: default\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n  namespace: default\nstringData:\n  k: v\n"})
+	require.False(t, res.IsError, res.Text)
+	require.Len(t, e.asked, 1, "a manifest with a Secret asks")
+	assert.False(t, e.asked[0].CanTrust)
+
+	res = e.call("delete_resource", map[string]any{"cluster": "east", "resource": "deploy", "name": "api", "namespace": "default"})
+	require.False(t, res.IsError, res.Text)
+	require.Len(t, e.asked, 2, "a delete asks")
+
+	res = e.call("scale", map[string]any{"cluster": "west", "resource": "deploy", "name": "api", "namespace": "default", "replicas": 3})
+	assert.True(t, res.IsError, "auto mode does not open read-only contexts")
+
+	require.NoError(t, e.reg.SetAutoMode(false))
+	res = e.call("apply_manifest", map[string]any{"cluster": "east", "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: three\n  namespace: default\n"})
+	require.False(t, res.IsError, res.Text)
+	require.Len(t, e.asked, 3, "off, changes ask again")
+
+	ro := setup(t, nil, []string{"east"})
+	require.Error(t, ro.reg.SetAutoMode(true), "writes are off")
+	require.NoError(t, ro.reg.SetAutoMode(false))
+}
