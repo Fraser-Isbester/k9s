@@ -82,7 +82,7 @@ func (a *App) initFleet() {
 		FailAfter:  int(a.Config.K9s.MaxConnRetry),
 		OnReady:    a.activateSession,
 	})
-	if !conn.ConnectionOK() && !a.fleetMode() {
+	if !conn.ConnectionOK() && !a.multiCluster() {
 		slog.Warn("Primary connection is not ready. Starting with an empty fleet")
 		return
 	}
@@ -97,9 +97,9 @@ func (a *App) initFleet() {
 	a.noteSeen(s.Name(), s.Health())
 }
 
-// fleetMode returns true if the app was asked to work with several clusters,
+// multiCluster returns true if the app was asked to work with several clusters,
 // whether or not they are all connected yet.
-func (a *App) fleetMode() bool {
+func (a *App) multiCluster() bool {
 	return a.Config.FleetSelection().IsFleet() || a.isFleet()
 }
 

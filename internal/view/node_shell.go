@@ -15,7 +15,7 @@ func (a *App) sessionRefs() []rowRef {
 	var rr []rowRef
 	if a.fleet != nil {
 		for _, s := range a.fleet.Sessions() {
-			if s.Conn() == nil || s.Factory() == nil || (a.fleetMode() && s.Health() == fleet.Failed) {
+			if s.Conn() == nil || s.Factory() == nil || (a.multiCluster() && s.Health() == fleet.Failed) {
 				continue
 			}
 			rr = append(rr, rowRef{

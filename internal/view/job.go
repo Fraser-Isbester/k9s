@@ -61,7 +61,7 @@ func (j *Job) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 		return nil, err
 	}
 
-	return podLogOptions(j.App(), plainOf(path), prev, &job.ObjectMeta, &job.Spec.Template.Spec), nil
+	return podLogOptions(j.App(), client.PlainPath(path), prev, &job.ObjectMeta, &job.Spec.Template.Spec), nil
 }
 
 func (j *Job) getInstance(fqn string) (*batchv1.Job, error) {

@@ -54,7 +54,7 @@ func (r *Reference) gotoCmd(evt *tcell.EventKey) *tcell.EventKey {
 	}
 
 	// The rows of a reference view are plain: they live on the cluster it is pinned to.
-	path := client.ClusterFQN(r.GetTable().Pin(), plainOf(r.GetTable().GetSelectedItem()))
+	path := client.ClusterFQN(r.GetTable().Pin(), client.PlainPath(r.GetTable().GetSelectedItem()))
 	ns, _ := client.Namespaced(path)
 	gvr := ui.TrimCell(r.GetTable().SelectTable, row, 2)
 	r.App().gotoResource(client.NewGVR(gvr).String()+" "+ns, path, false, true)
