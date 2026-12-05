@@ -210,7 +210,7 @@ func (b *Browser) SetInstance(path string) {
 // clusterTag names the cluster a view that lists one cluster only is about: the
 // one it is pinned to, else the primary.
 func (b *Browser) clusterTag() string {
-	if pin := b.Pin(); pin != "" && b.app.fleetMode() {
+	if pin := b.Pin(); pin != "" && b.app.multiCluster() {
 		return b.app.clusterLabel(pin)
 	}
 

@@ -166,7 +166,7 @@ func TestAdjustRemoveDownToOneLeavesTheFleet(t *testing.T) {
 
 	assert.Equal(t, []string{"alpha"}, names(a))
 	assert.False(t, a.isFleet())
-	assert.False(t, a.fleetMode())
+	assert.False(t, a.multiCluster())
 	assert.Equal(t, []string{"alpha"}, a.Config.FleetSelection().Contexts)
 	assert.Nil(t, a.fleetView(), "the header goes back to one cluster")
 	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
@@ -218,7 +218,7 @@ func TestAdjustRemovingThePrimaryOfAPairLeavesTheFleet(t *testing.T) {
 	assert.Equal(t, []string{"beta"}, names(a))
 	assert.Equal(t, "beta", a.Config.ActiveContextName())
 	assert.Same(t, sn.sessions["beta"], a.Fleet().Primary())
-	assert.False(t, a.fleetMode())
+	assert.False(t, a.multiCluster())
 	eventually(t, "the flash", func() bool { return hasFlash(e, direct, "Removed alpha | Using beta alone") })
 }
 
