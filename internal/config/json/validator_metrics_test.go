@@ -50,6 +50,14 @@ k9s:
       labels: {node: [node, Hostname], pod: [exported_pod, pod]}
       idle: {threshold: 5, window: 10m}
       temp: {warn: 80, critical: 90}
+    traffic:
+      interval: 5s
+      window: 1m
+      timeout: 4s
+      lookback: 1h
+      history: 120
+      metrics: {requests: istio_requests_total, duration: istio_request_duration_milliseconds_bucket}
+      labels: {pod: [pod, kubernetes_pod_name]}
   fleets:
     gpu-fleet:
       contexts: [a, b]
@@ -136,6 +144,28 @@ k9s:
   metrics:
     gpu:
       labels: {node: []}
+`},
+		"traffic extra key": {err: "Additional property pods is not allowed", yaml: `
+k9s:
+  metrics:
+    traffic: {pods: 3}
+`},
+		"traffic history": {err: "Must be greater than or equal to 1", yaml: `
+k9s:
+  metrics:
+    traffic: {history: 0}
+`},
+		"traffic metric name": {err: "Does not match pattern", yaml: `
+k9s:
+  metrics:
+    traffic:
+      metrics: {requests: 'a{b}'}
+`},
+		"traffic empty label list": {err: "Array must have at least 1 items", yaml: `
+k9s:
+  metrics:
+    traffic:
+      labels: {pod: []}
 `},
 		"idle threshold": {err: "Must be less than or equal to 100", yaml: `
 k9s:

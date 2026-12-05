@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// labelPod is the label that names a pod.
+const labelPod = "pod"
+
 // Quote returns v as a PromQL string literal.
 func Quote(v string) string {
 	return strconv.Quote(v)
