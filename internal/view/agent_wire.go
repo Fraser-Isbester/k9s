@@ -400,8 +400,8 @@ func (a *App) agentCmd(p *cmd.Interpreter) {
 		a.agentModel(args[1])
 	case args[0] == "auto" && len(args) == 1:
 		a.agentSetAuto(!a.agentAuto)
-	case args[0] == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
-		a.agentSetAuto(args[1] == "on")
+	case args[0] == "auto" && len(args) == 2 && (args[1] == wordOn || args[1] == wordOff):
+		a.agentSetAuto(args[1] == wordOn)
 	case args[0] == "trust" && len(args) == 2:
 		a.agentTrust(args[1], true)
 	case args[0] == "untrust" && len(args) == 2:
@@ -528,7 +528,7 @@ func (a *App) viewSnapshot() agent.ViewSnapshot {
 func (a *App) rowRefOf(tbl *Table, path string) agent.RowRef {
 	if client.IsGroupFQN(path) {
 		ns, name := client.Namespaced(path)
-		clusters := a.groupClusters(tbl, path)
+		clusters := groupClusters(tbl, path)
 		if clusters == nil {
 			clusters = []string{}
 		}

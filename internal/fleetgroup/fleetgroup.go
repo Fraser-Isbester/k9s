@@ -414,7 +414,7 @@ func (g *Grouper) rebuild(parts []Part) Output {
 		c.rows = make(map[string]model1.Row, len(p.Rows))
 		c.ver, c.hver, c.seen = p.Ver, p.HVer, true
 		for i := range p.Rows {
-			g.setRow(ci, p.Rows[i], dirty)
+			g.setRow(ci, &p.Rows[i], dirty)
 		}
 		g.stats.compared += len(p.Rows)
 	}
@@ -480,7 +480,7 @@ func (g *Grouper) applyDelta(ci int, p *Part, dirty map[string]struct{}) {
 		g.stats.scanned++
 		if _, ok := want[p.Rows[i].ID]; ok {
 			delete(want, p.Rows[i].ID)
-			g.setRow(ci, p.Rows[i], dirty)
+			g.setRow(ci, &p.Rows[i], dirty)
 		}
 	}
 	// A row the delta names and the part lacks is gone.
@@ -501,8 +501,8 @@ func (g *Grouper) diffPart(ci int, p *Part, dirty map[string]struct{}) {
 		next[p.Rows[i].ID] = p.Rows[i]
 	}
 	for id, r := range next {
-		if old, ok := c.rows[id]; !ok || !sameRow(old, r) {
-			g.setRow(ci, r, dirty)
+		if old, ok := c.rows[id]; !ok || !sameRow(&old, &r) {
+			g.setRow(ci, &r, dirty)
 		}
 	}
 	var gone []string
@@ -516,11 +516,11 @@ func (g *Grouper) diffPart(ci int, p *Part, dirty map[string]struct{}) {
 	}
 }
 
-func sameRow(a, b model1.Row) bool {
+func sameRow(a, b *model1.Row) bool {
 	return a.Age.Equal(b.Age) && a.Fields.Equal(b.Fields)
 }
 
-func (g *Grouper) setRow(ci int, r model1.Row, dirty map[string]struct{}) {
+func (g *Grouper) setRow(ci int, r *model1.Row, dirty map[string]struct{}) {
 	gid := GroupID(KeyOf(r.ID))
 	gr, ok := g.groups[gid]
 	if !ok {
@@ -530,8 +530,8 @@ func (g *Grouper) setRow(ci int, r model1.Row, dirty map[string]struct{}) {
 	if !gr.mem[ci].ok {
 		gr.n++
 	}
-	gr.mem[ci] = slot{row: r, ok: true}
-	g.cs[ci].rows[r.ID] = r
+	gr.mem[ci] = slot{row: *r, ok: true}
+	g.cs[ci].rows[r.ID] = *r
 	dirty[gid] = struct{}{}
 }
 
@@ -597,7 +597,7 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 				}
 				continue
 			}
-			if l.inv[ci] == nil || l.inv[ci][j] < 0 || l.inv[ci][j] >= len(m.row.Fields) {
+			if len(l.inv[ci]) == 0 || l.inv[ci][j] < 0 || l.inv[ci][j] >= len(m.row.Fields) {
 				continue
 			}
 			g.present[ci], g.vals[ci] = true, m.row.Fields[l.inv[ci][j]]

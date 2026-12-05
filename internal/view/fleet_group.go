@@ -21,6 +21,11 @@ import (
 	"github.com/derailed/tcell/v2"
 )
 
+const (
+	wordOn  = "on"
+	wordOff = "off"
+)
+
 // groupChoice is what the user chose for the session: unset until they did.
 type groupChoice struct {
 	v atomic.Int32
@@ -243,9 +248,9 @@ func (a *App) fleetMode(args []string) error {
 	}
 	var on bool
 	switch strings.ToLower(args[0]) {
-	case "on":
+	case wordOn:
 		on = true
-	case "off":
+	case wordOff:
 	default:
 		return fmt.Errorf("invalid mode %q. Use `fleet mode on` or `fleet mode off`", args[0])
 	}
@@ -262,7 +267,7 @@ func (a *App) fleetMode(args []string) error {
 }
 
 // groupClusters names the clusters that have the object a group row stands for.
-func (a *App) groupClusters(t *Table, id string) []string {
+func groupClusters(t *Table, id string) []string {
 	m, ok := t.GetModel().(interface {
 		GroupMembers(string) ([]fleetgroup.Member, bool)
 	})

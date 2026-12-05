@@ -355,7 +355,7 @@ func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 			if b, ok := v.(*Browser); ok {
 				tbl.Select(1, 0)
 				b.enterCmd(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-				assert.ErrorIs(t, told, client.ErrGroupRow, "enter was not refused")
+				require.ErrorIs(t, told, client.ErrGroupRow, "enter was not refused")
 				assert.Equal(t, pages, e.app.Content.GetPageCount(), "enter opened a page")
 			}
 		})
@@ -509,5 +509,4 @@ func TestFitGroupsActsOnGroupedViewsOnly(t *testing.T) {
 	other := groupTable(5, "READY", "AGE")
 	b.fitGroups(other, model.TableChange{Reset: true})
 	assert.Equal(t, 1, b.gfit.measured, "a pinned view lists one cluster")
-
 }
