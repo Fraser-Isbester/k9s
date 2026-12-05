@@ -197,3 +197,16 @@ func TestTableDataApplyIgnoresUnknownDeletes(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a"}, changed, "the added row settles")
 	assert.Equal(t, 1, td.RowCount())
 }
+
+// Removal wins over an upsert of the same id, in an empty table as in any other.
+func TestTableDataApplyDeleteWinsInAnEmptyTable(t *testing.T) {
+	td := applyTable()
+
+	changed, removed := td.Apply(
+		Rows{{ID: "a", Fields: Fields{"a", "1"}}, {ID: "b", Fields: Fields{"b", "2"}}},
+		[]string{"a"}, time.Time{}, 0,
+	)
+	assert.Equal(t, []string{"b"}, changed)
+	assert.Empty(t, removed)
+	assert.Equal(t, 1, td.RowCount())
+}

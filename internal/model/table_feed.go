@@ -370,6 +370,20 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 // those of prev, and the ids of the rows of prev that next lacks, in one pass.
 // The order of the rows is not looked at: a table keeps the rows where they are.
 func diffRows(prev, next model1.Rows) (changed, deleted []string) {
+	// A listing mostly returns the rows it returned before, in the same order:
+	// those are compared in place, and only what follows the first row out of
+	// place pays for an index.
+	lead := 0
+	for lead < len(prev) && lead < len(next) && prev[lead].ID == next[lead].ID {
+		if rowDiffers(&prev[lead], &next[lead]) {
+			changed = append(changed, next[lead].ID)
+		}
+		lead++
+	}
+	if lead == len(prev) && lead == len(next) {
+		return changed, nil
+	}
+
 	index := make(map[string]int, len(prev))
 	for i := range prev {
 		index[prev[i].ID] = i
@@ -383,8 +397,10 @@ func diffRows(prev, next model1.Rows) (changed, deleted []string) {
 			continue
 		}
 		seen[j] = true
-		o := &prev[j]
-		if o.Cluster != n.Cluster || !o.Age.Equal(n.Age) || !o.Fields.Equal(n.Fields) {
+		if i < lead {
+			continue // Compared in place already.
+		}
+		if rowDiffers(&prev[j], n) {
 			changed = append(changed, n.ID)
 		}
 	}
@@ -395,6 +411,11 @@ func diffRows(prev, next model1.Rows) (changed, deleted []string) {
 	}
 
 	return changed, deleted
+}
+
+// rowDiffers tells whether a table would paint n differently from o.
+func rowDiffers(o, n *model1.Row) bool {
+	return o.Cluster != n.Cluster || !o.Age.Equal(n.Age) || !o.Fields.Equal(n.Fields)
 }
 
 // take hands over the feeds. Guarded by mx.
