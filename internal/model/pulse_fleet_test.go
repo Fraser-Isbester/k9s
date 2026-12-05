@@ -317,6 +317,38 @@ func TestPulseFleetLoadAsksALateClusterAgain(t *testing.T) {
 	}
 }
 
+// A cluster that stays late is not waited for: after a few tries the sample is
+// shown without it, and it is left to the next sample.
+func TestPulseFleetLoadGivesUpOnAClusterThatStaysLate(t *testing.T) {
+	e := newPulseEnv(t)
+	var asked atomic.Int32
+	load := func(_ context.Context, s *fleet.Session, _ string) (client.ClusterMetrics, error) {
+		if s.Name() == "stage" {
+			asked.Add(1)
+			return client.ClusterMetrics{}, client.ErrMetricsPending
+		}
+
+		return client.ClusterMetrics{UsedCPU: 1000, AllocCPU: 4000}, nil
+	}
+	p := newPulse()
+	p.SetFleetTimings(0, load)
+	ctx, cancel := context.WithCancel(pulseCtx(e))
+	defer cancel()
+	hc, mc, cc, err := p.Watch(ctx)
+	require.NoError(t, err)
+	drainPulse(hc, cc)
+
+	select {
+	case s := <-mc:
+		require.Len(t, s, 1)
+		assert.Equal(t, "2", s[0].Tags[model.TagReport], "the sample is shown without the late cluster")
+		assert.Equal(t, int64(2000), s[0].Value.CurrentCPU)
+		assert.Equal(t, int32(4), asked.Load(), "asked once, and three times again")
+	case <-time.After(20 * time.Second):
+		require.FailNow(t, "a cluster that stays late held the sample back")
+	}
+}
+
 func TestPulseFleetLoadIgnoresClustersThatAreOut(t *testing.T) {
 	e := newPulseEnv(t)
 	e.cc["stage"].SetReachable(false)
