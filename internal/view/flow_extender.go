@@ -25,6 +25,9 @@ func NewFlowExtender(r ResourceViewer) ResourceViewer {
 }
 
 func (v *FlowExtender) bindKeys(aa *ui.KeyActions) {
+	if !v.App().isFleet() {
+		return
+	}
 	aa.Add(ui.KeyShiftI, ui.NewKeyAction("Inbound", v.flowCmd, true))
 }
 
