@@ -22,6 +22,8 @@ var _ agent.Conversation = (*Conversation)(nil)
 type AutoApprover interface {
 	SetAutoApprove(contextName string, on bool) error
 	AutoApproved() []string
+	SetAutoMode(on bool) error
+	AutoMode() bool
 }
 
 // Options configures a conversation.
@@ -208,6 +210,7 @@ func (c *Conversation) Info() agent.Info {
 	}
 	if c.o.Auto != nil {
 		info.AutoApproved = slices.Sorted(slices.Values(c.o.Auto.AutoApproved()))
+		info.AutoMode = c.o.Auto.AutoMode()
 	}
 
 	return info
@@ -225,6 +228,22 @@ func (c *Conversation) SetAutoApprove(contextName string, on bool) error {
 		return errors.New("this conversation has no tools that can change a cluster")
 	}
 	if err := c.o.Auto.SetAutoApprove(contextName, on); err != nil {
+		return err
+	}
+	c.NotifyInfo()
+
+	return nil
+}
+
+// SetAutoMode implements agent.Conversation.
+func (c *Conversation) SetAutoMode(on bool) error {
+	if c.o.Auto == nil {
+		if !on {
+			return nil
+		}
+		return errors.New("this conversation has no tools that can change a cluster")
+	}
+	if err := c.o.Auto.SetAutoMode(on); err != nil {
 		return err
 	}
 	c.NotifyInfo()

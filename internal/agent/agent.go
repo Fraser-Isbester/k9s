@@ -145,7 +145,10 @@ type Info struct {
 	Tools           int
 	Servers         []ServerInfo
 	AutoApproved    []string
-	WritesEnabled   bool
+	// AutoMode approves the changes of every context without asking, but for
+	// those that always ask: see SetAutoMode.
+	AutoMode      bool
+	WritesEnabled bool
 }
 
 // Conversation errors.
@@ -178,6 +181,11 @@ type Conversation interface {
 	// conversation. Only the host's user may call it: no tool can. Deletes and
 	// exec always ask. It fails for unknown or read-only contexts.
 	SetAutoApprove(contextName string, on bool) error
+	// SetAutoMode runs changes without asking, on every context that is not
+	// read-only. Deletes, exec, and changes to RBAC, Secrets or cluster-scoped
+	// objects still ask. Only the host's user may call it. It fails when writes
+	// are disabled. Reset leaves it as it is.
+	SetAutoMode(on bool) error
 	// Close ends the conversation and releases its resources.
 	Close() error
 }
