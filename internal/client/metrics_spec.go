@@ -329,6 +329,9 @@ var (
 	ErrNoQuerySource = errors.New("metrics source does not run queries")
 	// ErrNoGPUSource is returned when no source can tell about GPUs.
 	ErrNoGPUSource = errors.New("no GPU metrics source configured")
+	// errSlowAnswer marks an answer that took longer than the age asked for.
+	errSlowAnswer = errors.New("the answer took longer than the age asked for")
+
 	// ErrMetricsPending is returned when a source is still answering.
 	ErrMetricsPending = errors.New("metrics not ready yet")
 )

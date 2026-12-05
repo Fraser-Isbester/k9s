@@ -72,7 +72,9 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 		last, failed *cacheEntry
 		err          error
 	)
-	if v, ok := p.cache.Get(q); ok {
+	// The cache keeps an entry from the moment the response came in, which is
+	// later than the moment it is stamped with: its age is checked here.
+	if v, ok := p.cache.Get(q); ok && time.Since(v.(*cacheEntry).at) < p.spec.StaleAfter {
 		last = v.(*cacheEntry)
 	}
 	// A failure is forgotten on the next success, so one that is remembered is
@@ -91,7 +93,13 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 	} else {
 		var e *cacheEntry
 		if e, err = p.wait(ctx, q); err == nil {
-			return Answer{Vec: e.vec, At: e.at}, nil
+			a := Answer{Vec: e.vec, At: e.at}
+			// A response slower than the age asked for is the newest there is,
+			// and still not the fresh answer the caller wanted.
+			if time.Since(e.at) >= maxAge {
+				a.Stale = errSlowAnswer
+			}
+			return a, nil
 		}
 	}
 	if last != nil && !errors.Is(err, errMatchersRequired) {
@@ -99,28 +107,6 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 	}
 
 	return Answer{}, err
-}
-
-// checkClusters refuses series of several clusters, unless matchers pick one.
-// It is the batch that asks for it, not the cache: the same answer is fine for
-// a query that tells clusters apart itself.
-func (b *promBackend) checkClusters(vec prom.Vector) error {
-	if b.spec.Matchers != "" {
-		return nil
-	}
-	var seen string
-	for i := range vec {
-		c := vec[i].Labels["cluster"]
-		if c == "" {
-			continue
-		}
-		if seen != "" && c != seen {
-			return errMatchersRequired
-		}
-		seen = c
-	}
-
-	return nil
 }
 
 // wait joins or starts the query and waits for it within the wait budget.
@@ -172,6 +158,28 @@ type promBackend struct {
 	fallback MetricsBackend
 	status   *statusTracker
 	err      error
+}
+
+// checkClusters refuses series of several clusters, unless matchers pick one.
+// It is the batch that asks for it, not the cache: the same answer is fine for
+// a query that tells clusters apart itself.
+func (b *promBackend) checkClusters(vec prom.Vector) error {
+	if b.spec.Matchers != "" {
+		return nil
+	}
+	var seen string
+	for i := range vec {
+		c := vec[i].Labels["cluster"]
+		if c == "" {
+			continue
+		}
+		if seen != "" && c != seen {
+			return errMatchersRequired
+		}
+		seen = c
+	}
+
+	return nil
 }
 
 func newPromBackend(c Connection, spec *MetricsSpec, fallback MetricsBackend, st *statusTracker) *promBackend {

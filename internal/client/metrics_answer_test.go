@@ -212,7 +212,7 @@ func TestQueryBatchSettlesTheStatusOnce(t *testing.T) {
 	const slowQ, deadQ = `sum(slow)`, `sum(dead)`
 	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
 		s.Matchers = `cluster="c1"`
-		s.TTL, s.StaleAfter = 50*time.Millisecond, time.Minute
+		s.TTL, s.StaleAfter = 300*time.Millisecond, time.Minute
 	})
 	var dead atomic.Bool
 	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
@@ -220,8 +220,8 @@ func TestQueryBatchSettlesTheStatusOnce(t *testing.T) {
 		case strings.Contains(q, "dead") && dead.Load():
 			return 500, "boom"
 		case strings.Contains(q, "slow") && dead.Load():
-			// The fresh answer comes last.
-			time.Sleep(150 * time.Millisecond)
+			// The fresh answer comes last, and within the age asked for.
+			time.Sleep(100 * time.Millisecond)
 		}
 		return oneSample(q)
 	})
@@ -232,7 +232,7 @@ func TestQueryBatchSettlesTheStatusOnce(t *testing.T) {
 	require.Equal(t, client.MetricsOK, e.mx.Status().State)
 
 	dead.Store(true)
-	time.Sleep(80 * time.Millisecond)
+	time.Sleep(350 * time.Millisecond)
 	aa, err := e.mx.QueryBatch(ctx, client.Batch{}, slowQ, deadQ)
 	require.NoError(t, err)
 	require.NoError(t, aa[0].Stale)
@@ -403,4 +403,41 @@ func TestQueryAnswerIsStampedWhenAsked(t *testing.T) {
 	a, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
 	require.NoError(t, err)
 	assert.Less(t, a.At.Sub(before), 100*time.Millisecond)
+}
+
+func TestQueryAnswerSlowerThanMaxAgeIsStale(t *testing.T) {
+	e := newPromEnv(t, false, nil)
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		time.Sleep(120 * time.Millisecond)
+		return oneSample(q)
+	})
+
+	a, err := e.mx.QueryAnswer(context.Background(), answerQ, 50*time.Millisecond)
+	require.NoError(t, err)
+	require.Len(t, a.Vec, 1)
+	require.Error(t, a.Stale, "the answer is already older than the age asked for")
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
+}
+
+func TestQueryAnswerLastGoodExpiresByItsStamp(t *testing.T) {
+	var calls atomic.Int32
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.TTL, s.StaleAfter = 100*time.Millisecond, 250*time.Millisecond
+	})
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if calls.Add(1) > 1 {
+			return 500, "boom"
+		}
+		// The cache holds the entry from the response on: 200ms after its stamp.
+		time.Sleep(200 * time.Millisecond)
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	_, err := e.mx.QueryAnswer(ctx, answerQ, time.Second)
+	require.NoError(t, err)
+
+	time.Sleep(100 * time.Millisecond) // Stamped 300ms ago, cached 100ms ago.
+	_, err = e.mx.QueryAnswer(ctx, answerQ, time.Millisecond)
+	require.Error(t, err, "an answer older than StaleAfter is not served")
 }
