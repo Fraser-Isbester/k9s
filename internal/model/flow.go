@@ -504,6 +504,10 @@ func (l *flowLane) refresh(polling bool) bool {
 	svc := l.f.svc
 	if err := cl.Ready(); err != nil {
 		l.dropWatch()
+		// What the caches last knew of the pods is still worth showing.
+		if pods, synced, merr := cl.Membership(svc); merr == nil {
+			l.setMembers(pods, synced)
+		}
 		l.settle(flow.LaneDown, shortReason(err), polling)
 
 		return false
