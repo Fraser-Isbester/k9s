@@ -29,6 +29,14 @@ const (
 	agentSpinEvery  = 100 * time.Millisecond
 )
 
+// agentStopKey stops the turn that runs. It is not Ctrl-G, which the views use
+// to toggle the breadcrumbs.
+const agentStopKey = tcell.KeyCtrlN
+
+// agentStopHint tells how to stop a turn, for the hints, the status line and
+// the flashes.
+func agentStopHint() string { return tcell.KeyNames[agentStopKey] + " to stop" }
+
 // agentHost is what the panel needs from the application around it.
 type agentHost struct {
 	styles    *config.Styles
@@ -36,7 +44,8 @@ type agentHost struct {
 	cluster   clusterTag
 	flash     func(level model.FlashLevel, msg string)
 	queue     func(f func()) // runs f on the UI goroutine, then redraws
-	escape    func()         // Esc while idle
+	leave     func()         // Esc: give the keyboard back to the views
+	hints     func()         // the hints of the panel changed
 	preset    func()         // Ctrl-O
 	auditPath string
 	problem   string // why there is no conversation
@@ -215,7 +224,10 @@ func (p *agentPanel) setBusy(b bool) {
 	if p.conv == nil {
 		return
 	}
-	p.in.hint = "Esc to stop"
+	p.in.hint = agentStopHint()
+	if p.host.hints != nil {
+		p.host.hints()
+	}
 	if b {
 		p.startTicker()
 
@@ -279,7 +291,7 @@ func (p *agentPanel) submit(text string) {
 		return
 	}
 	if p.busy {
-		p.host.flash(model.FlashWarn, "turn in progress — Esc to stop")
+		p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
 
 		return
 	}
@@ -290,13 +302,14 @@ func (p *agentPanel) submit(text string) {
 		p.tr.ScrollEnd()
 		p.setBusy(true)
 	case errors.Is(err, agent.ErrBusy):
-		p.host.flash(model.FlashWarn, "turn in progress — Esc to stop")
+		p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
 	default:
 		p.host.flash(model.FlashErr, err.Error())
 	}
 }
 
-func (p *agentPanel) cancel() {
+// stop ends the running turn. The panel and the keyboard stay where they are.
+func (p *agentPanel) stop() {
 	if p.conv == nil || !p.busy {
 		return
 	}
@@ -304,17 +317,30 @@ func (p *agentPanel) cancel() {
 	p.conv.Cancel()
 }
 
+// leave gives the keyboard back to the views. A running turn goes on.
+func (p *agentPanel) leave() {
+	if p.host.leave != nil {
+		p.host.leave()
+	}
+}
+
 // Hints returns the keys the menu shows while the panel has the focus.
-func (*agentPanel) Hints() model.MenuHints {
-	return model.MenuHints{
+func (p *agentPanel) Hints() model.MenuHints {
+	hh := model.MenuHints{
 		{Mnemonic: "Enter", Description: "Send", Visible: true},
-		{Mnemonic: "Esc", Description: "Stop/Back", Visible: true},
+		{Mnemonic: "Esc", Description: "Back", Visible: true},
+	}
+	if p.busy && p.conv != nil {
+		hh = append(hh, model.MenuHint{Mnemonic: tcell.KeyNames[agentStopKey], Description: "Stop", Visible: true})
+	}
+
+	return append(hh, model.MenuHints{
 		{Mnemonic: "Ctrl-T", Description: "Tool Details", Visible: true},
 		{Mnemonic: "Ctrl-O", Description: "Resize", Visible: true},
 		{Mnemonic: "Ctrl-L", Description: "New Chat", Visible: true},
 		{Mnemonic: "Shift-Tab", Description: "Auto Mode", Visible: true},
 		{Mnemonic: "Ctrl-X", Description: "Hide", Visible: true},
-	}
+	}...)
 }
 
 // ------------------------------------------------------------------- input
@@ -336,14 +362,12 @@ func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive))
 	return p.WrapInputHandler(func(evt *tcell.EventKey, setFocus func(tview.Primitive)) {
 		switch evt.Key() {
 		case tcell.KeyEscape:
-			if p.busy {
-				p.cancel()
-			} else if p.host.escape != nil {
-				p.host.escape()
-			}
+			p.leave()
+		case agentStopKey:
+			p.stop()
 		case tcell.KeyEnter:
 			if p.busy && p.conv != nil {
-				p.host.flash(model.FlashWarn, "turn in progress — Esc to stop")
+				p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
 
 				return
 			}
@@ -532,6 +556,9 @@ func (p *agentPanel) drawStatus(screen tcell.Screen, x, y, w int) {
 	case p.busy:
 		left, lst = p.state()
 		left = p.frame() + " " + left
+		if !p.stopping {
+			left += "  ·  " + agentStopHint()
+		}
 	case p.HasFocus():
 		left = "Enter send  ·  Ctrl-J new line"
 	default:
