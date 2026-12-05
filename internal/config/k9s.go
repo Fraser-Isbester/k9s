@@ -114,19 +114,15 @@ func (k *K9s) resetConnection(conn client.Connection, ks data.KubeSettings) {
 // ContextProxy returns the proxy configured for a given context, or nil if
 // the context has none.
 func (k *K9s) ContextProxy(contextName string) (func(*http.Request) (*url.URL, error), error) {
-	ct, err := k.ks.GetContext(contextName)
+	ct, err := k.ContextFor(contextName)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := k.dir.Load(contextName, ct)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Context == nil || cfg.Context.Proxy == nil {
+	if ct == nil || ct.Proxy == nil {
 		return nil, nil
 	}
 
-	return proxyFunc(cfg.Context.Proxy.Address), nil
+	return proxyFunc(ct.Proxy.Address), nil
 }
 
 func proxyFunc(address string) func(*http.Request) (*url.URL, error) {
