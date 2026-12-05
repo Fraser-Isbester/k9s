@@ -61,7 +61,7 @@ func (e *panelEnv) host(mods ...func(*agentHost)) *agentHost {
 			e.flashes = append(e.flashes, msg)
 		},
 		queue:  func(func()) { e.queued.Add(1) },
-		escape: func() { e.escapes++ },
+		leave:  func() { e.escapes++ },
 		preset: func() { e.presets++ },
 	}
 	for _, m := range mods {
@@ -176,7 +176,7 @@ func TestPanelRefusesASecondTurn(t *testing.T) {
 	e.typ("two")
 	e.key(tcell.KeyEnter)
 	assert.Equal(t, []string{"one"}, e.conv.Submitted())
-	assert.Equal(t, []string{"turn in progress — Esc to stop"}, e.flashed())
+	assert.Equal(t, []string{"turn in progress — Ctrl-N to stop"}, e.flashed())
 	assert.Empty(t, e.p.in.Text(), "the input does not take text while a turn runs")
 }
 
@@ -185,7 +185,7 @@ func TestPanelFlashesWhenTheConversationSaysBusy(t *testing.T) {
 	e.conv.SetBusy(true)
 	e.typ("x")
 	e.key(tcell.KeyEnter)
-	assert.Equal(t, []string{"turn in progress — Esc to stop"}, e.flashed())
+	assert.Equal(t, []string{"turn in progress — Ctrl-N to stop"}, e.flashed())
 	assert.Equal(t, "x", e.p.in.Text(), "sent text is cleared only on success")
 
 	e.conv.SetBusy(false)
@@ -332,10 +332,59 @@ func TestPanelEscape(t *testing.T) {
 	e.key(tcell.KeyEnter)
 	require.True(t, e.p.Busy())
 	e.key(tcell.KeyEscape)
-	assert.Equal(t, 1, e.conv.Cancels(), "busy: stop the turn")
-	assert.Equal(t, 1, e.escapes)
+	assert.Equal(t, 2, e.escapes, "busy: back to the views all the same")
+	assert.Zero(t, e.conv.Cancels(), "the turn goes on")
+	assert.True(t, e.p.Busy())
+	assert.False(t, e.p.stopping)
+}
+
+func TestPanelStopKeyStopsTheTurn(t *testing.T) {
+	e := newPanelEnv(t)
+	e.typ("go")
+	e.key(tcell.KeyEnter)
+	require.True(t, e.p.Busy())
+
+	e.key(agentStopKey)
+	assert.Equal(t, 1, e.conv.Cancels())
+	assert.Zero(t, e.escapes, "the keyboard stays with the panel")
 	assert.True(t, e.p.stopping)
 	assert.Contains(t, joined(e.screen(60, 14)), "stopping…")
+}
+
+func TestPanelStopKeyWhenIdleDoesNothing(t *testing.T) {
+	e := newPanelEnv(t)
+	e.key(agentStopKey)
+	assert.Zero(t, e.conv.Cancels())
+	assert.False(t, e.p.stopping)
+	assert.Zero(t, e.escapes)
+	assert.Empty(t, e.p.in.Text())
+}
+
+// The key to stop is named where a turn can be stopped, and nowhere else.
+func TestPanelStopKeyIsShownWhileATurnRuns(t *testing.T) {
+	stop := tcell.KeyNames[agentStopKey]
+	hints := func(e *panelEnv) []string {
+		var keys []string
+		for _, h := range e.p.Hints() {
+			keys = append(keys, h.Mnemonic)
+		}
+
+		return keys
+	}
+	repins := 0
+	e := newPanelEnv(t, func(h *agentHost) { h.hints = func() { repins++ } })
+	assert.NotContains(t, hints(e), stop)
+	assert.NotContains(t, joined(e.screen(70, 16)), stop)
+
+	e.typ("go")
+	e.key(tcell.KeyEnter)
+	assert.Contains(t, hints(e), stop)
+	assert.Contains(t, joined(e.screen(70, 16)), stop+" to stop")
+	assert.Positive(t, repins, "the menu is told the hints changed")
+
+	e.emit(&agent.Event{Kind: agent.EventTurnEnded})
+	assert.NotContains(t, hints(e), stop)
+	assert.NotContains(t, joined(e.screen(70, 16)), stop)
 }
 
 func TestPanelFlashesWhenStopped(t *testing.T) {
@@ -609,7 +658,11 @@ func TestPanelStatusLine(t *testing.T) {
 		e.emit(&agent.Event{Kind: agent.EventEntryAdded, Entry: agent.Entry{Kind: agent.EntryTool, Tool: &act}})
 		assert.Contains(t, status(), want)
 	}
-	assert.Contains(t, e.screen(70, 16)[14], "Esc to stop")
+	assert.Contains(t, e.screen(70, 16)[14], "Ctrl-N to stop")
+
+	// At the narrowest the panel gets, the activity is cut short, not the key.
+	narrow := e.screen(narrowMinCols, 16)
+	assert.Contains(t, narrow[len(narrow)-3], agentStopHint())
 }
 
 func TestPanelUsageFitsTheRoom(t *testing.T) {
@@ -745,7 +798,7 @@ func TestPanelDisabledInputLooksDisabled(t *testing.T) {
 	e.typ("go")
 	e.key(tcell.KeyEnter)
 	busy := e.screen(60, 12)
-	assert.Contains(t, busy[len(busy)-2], "Esc to stop")
+	assert.Contains(t, busy[len(busy)-2], "Ctrl-N to stop")
 }
 
 func TestPanelTranscriptIsBounded(t *testing.T) {
