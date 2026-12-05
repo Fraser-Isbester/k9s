@@ -1,24 +1,24 @@
-┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |8c24c1ec
-│   us-east   ██████████████████████████████ 100%    412.3  0.4%               │ |66bdd261
-│ ▶ eu-west   down · cluster not ready: connection refused                     │ |b5f217e9
-│   ap-south  down · unreachable: timeout                                      │ |562f5ea9
-│ flows: ue→ue 86%  ew→ue 12%  ?→ue 2%                                         │ |05f4af21
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│ share of 1/3 clusters (partial)                                              │ |e481474e
-└──────────────────────────────────────────────────────────────────────────────┘ |eeb9f509
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
+│   us-east   ██████████████████████████████ 100%    412.3  0.4%               │ |ba14a78d
+│ ▶ eu-west   down · cluster not ready: connection refused                     │ |3b992760
+│   ap-south  down · unreachable: timeout                                      │ |f1ce4a29
+│ flows: ue→ue 86%  ew→ue 12%  ?→ue 2%                                         │ |241acb06
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│ share of 1/3 clusters (partial)                                              │ |bf686b49
+└──────────────────────────────────────────────────────────────────────────────┘ |797c5924

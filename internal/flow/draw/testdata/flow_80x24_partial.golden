@@ -1,24 +1,24 @@
-┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |8c24c1ec
-│ ▶ us-east   ██████████████████░░░░░░░░░░░░  61%    412.3  0.4%               │ |7c8be455
-│   eu-west   ████████████░░░░░░░░░░░░░░░░░░  39%    263.0  2.1%  stale        │ |2ce8b68e
-│   ap-south  no data · prometheus: matchers required                          │ |ac3cd508
-│ flows: ue→ue 86%  ew→ew 81%  as→ew 19%  ew→ue 12%  ?→ue 2%                   │ |05f4af21
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│ share of 2/3 clusters (partial)                                              │ |e481474e
-└──────────────────────────────────────────────────────────────────────────────┘ |eeb9f509
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
+│ ▶ us-east   ██████████████████░░░░░░░░░░░░  61%    412.3  0.4%               │ |4896b0a4
+│   eu-west   ████████████░░░░░░░░░░░░░░░░░░  39%    263.0  2.1%  stale        │ |217ae9e0
+│   ap-south  no data · prometheus: matchers required                          │ |ece56af3
+│ flows: ue→ue 86%  ew→ew 81%  as→ew 19%  ew→ue 12%  ?→ue 2%                   │ |241acb06
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│ share of 2/3 clusters (partial)                                              │ |bf686b49
+└──────────────────────────────────────────────────────────────────────────────┘ |797c5924

@@ -1,40 +1,40 @@
-┌────────────────────────── flow(bookinfo/reviews)[3 clusters · rps · 1m window · every 5s] ───────────────────────────┐ |faa17a7c
-│   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │ |bd45f63f
-│   us-east   ████████████████████████████████████ 100%     412.3   0.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |491b8be0
-│     7 pods  ▫▪■▪■▫□                                                                                                  │ |194035ef
-│ ▶ eu-west   cpu proxy                               –  cpu 1.8c      –      –     –  ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |792a0195
-│     4 pods  ■!▪▫                                                                                      cpu proxy · ms │ |f83fdcff
-│   ap-south  cpu proxy                               –  cpu 320m      –      –     –  ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |9fee1cea
-│     3 pods  □□□                                                                                       cpu proxy · ms │ |7e4ebebe
-│                                                                                                                      │ |28546bdb
-│ FLOWS  src → dst          weight       rps                                                                           │ |7604e71b
-│        us-east → us-east     86%     354.3                                                                           │ |adf0a0aa
-│        eu-west → us-east     12%      50.0  east-west                                                                │ |2f7f0268
-│        unknown → us-east      2%       8.0                                                                           │ |f9537fdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│                                                                                                                      │ |28546bdb
-│ share of all 3 clusters                                                ▶ eu-west · reviews-v2-6~c7b54-b8w3z cpu 552m │ |e46b112f
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ |9377cbff
+┌────────────────────────── flow(bookinfo/reviews)[3 clusters · rps · 1m window · every 5s] ───────────────────────────┐ |b1faaa24
+│   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │ |6d4c85fa
+│   us-east   ████████████████████████████████████ 100%     412.3   0.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |3909b8b6
+│     7 pods  ▫▪■▪■▫□                                                                                                  │ |016cf15a
+│ ▶ eu-west   cpu proxy                               –  cpu 1.8c      –      –     –  ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |1a700f00
+│     4 pods  ■!▪▫                                                                                      cpu proxy · ms │ |6f0e852c
+│   ap-south  cpu proxy                               –  cpu 320m      –      –     –  ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |455e9e67
+│     3 pods  □□□                                                                                       cpu proxy · ms │ |522662d8
+│                                                                                                                      │ |b94e6487
+│ FLOWS  src → dst          weight       rps                                                                           │ |ecd39831
+│        us-east → us-east     86%     354.3                                                                           │ |585b7370
+│        eu-west → us-east     12%      50.0  east-west                                                                │ |cd6393fa
+│        unknown → us-east      2%       8.0                                                                           │ |d1c57444
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│ share of all 3 clusters                                                ▶ eu-west · reviews-v2-6~c7b54-b8w3z cpu 552m │ |a6357499
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ |f106c13a

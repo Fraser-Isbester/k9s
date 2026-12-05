@@ -1,24 +1,24 @@
-┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |8c24c1ec
-│ ▶ us-east   idle                              –      0.0     –               │ |680c03bf
-│   eu-west   idle                              –      0.0     –               │ |8727a2c3
-│   ap-south  idle                              –      0.0     –               │ |d15ca6b2
-│ flows: none observed                                                         │ |d96aed9d
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│                                                                              │ |fa9f357e
-│ share of all 3 clusters                                                      │ |eacbfbd0
-└──────────────────────────────────────────────────────────────────────────────┘ |eeb9f509
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
+│ ▶ us-east   idle                              –      0.0     –               │ |bb2fc554
+│   eu-west   idle                              –      0.0     –               │ |2a3aa53c
+│   ap-south  idle                              –      0.0     –               │ |de823871
+│ flows: none observed                                                         │ |3677da67
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│ share of all 3 clusters                                                      │ |a3c16d71
+└──────────────────────────────────────────────────────────────────────────────┘ |797c5924

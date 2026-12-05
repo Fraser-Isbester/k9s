@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/tcell/v2"
 	"github.com/stretchr/testify/assert"
@@ -25,10 +24,27 @@ import (
 
 var sizes = []struct{ w, h int }{{80, 24}, {120, 40}, {200, 60}}
 
+// testPalette is a palette of distinct colors, so the style digests of the
+// goldens tell what is painted in which role.
 func testPalette() Palette {
-	return PaletteFrom(config.NewStyles(), map[string]string{
-		"us-east": "dodgerblue", "eu-west": "mediumpurple", "ap-south": "gold",
-	})
+	return Palette{
+		Bg:        tcell.ColorBlack,
+		Fg:        tcell.ColorWhite,
+		Dim:       tcell.NewRGBColor(128, 128, 128),
+		Header:    tcell.ColorAqua,
+		Title:     tcell.ColorFuchsia,
+		OK:        tcell.ColorPaleGreen,
+		Warn:      tcell.ColorOrange,
+		Err:       tcell.ColorOrangeRed,
+		Pending:   tcell.ColorOrange,
+		Highlight: tcell.ColorYellow,
+		Heat: [4]tcell.Color{
+			tcell.ColorPaleGreen, tcell.ColorYellowGreen, tcell.ColorGold, tcell.ColorOrangeRed,
+		},
+		Lanes: map[string]tcell.Color{
+			"us-east": tcell.ColorDodgerBlue, "eu-west": tcell.ColorMediumPurple, "ap-south": tcell.ColorGold,
+		},
+	}
 }
 
 // rows is the canvas as it reads, one string per row.
