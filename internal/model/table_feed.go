@@ -58,6 +58,17 @@ type feedPart struct {
 	epoch string
 	// ver changes when the rows of the part do, and hver when its header does.
 	ver, hver uint64
+	// delta tells how the rows differ from those of the version it applies to.
+	// It is nil when the part has no such version to speak of.
+	delta *delta
+}
+
+// delta is what changed between two versions of the rows of a feed: the rows
+// added or changed, and the ids of those removed.
+type delta struct {
+	// from is the version the delta applies to.
+	from             uint64
+	changed, deleted []string
 }
 
 // contributes returns true if the part has rows to show.
@@ -322,8 +333,13 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 		both := prev.contributes() && p.contributes()
 		switch {
 		case !prev.contributes() && !p.contributes():
-		case both && prev.epoch == p.epoch && sameRows(prev.rows, p.rows):
-			p.rows = prev.rows
+		case both && prev.epoch == p.epoch:
+			if changed, deleted := diffRows(prev.rows, p.rows); len(changed)+len(deleted) == 0 {
+				p.rows = prev.rows
+			} else {
+				p.ver++
+				p.delta = &delta{from: prev.ver, changed: changed, deleted: deleted}
+			}
 		default:
 			p.ver++
 		}
@@ -350,18 +366,35 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 	return !a.same(&b)
 }
 
-// sameRows returns true if two listings hold the same rows.
-func sameRows(a, b model1.Rows) bool {
-	if len(a) != len(b) {
-		return false
+// diffRows returns the ids of the rows of next that are new or differ from
+// those of prev, and the ids of the rows of prev that next lacks, in one pass.
+// The order of the rows is not looked at: a table keeps the rows where they are.
+func diffRows(prev, next model1.Rows) (changed, deleted []string) {
+	index := make(map[string]int, len(prev))
+	for i := range prev {
+		index[prev[i].ID] = i
 	}
-	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Cluster != b[i].Cluster || !a[i].Age.Equal(b[i].Age) || !a[i].Fields.Equal(b[i].Fields) {
-			return false
+	seen := make([]bool, len(prev))
+	for i := range next {
+		n := &next[i]
+		j, ok := index[n.ID]
+		if !ok {
+			changed = append(changed, n.ID)
+			continue
+		}
+		seen[j] = true
+		o := &prev[j]
+		if o.Cluster != n.Cluster || !o.Age.Equal(n.Age) || !o.Fields.Equal(n.Fields) {
+			changed = append(changed, n.ID)
+		}
+	}
+	for i := range prev {
+		if !seen[i] && index[prev[i].ID] == i {
+			deleted = append(deleted, prev[i].ID)
 		}
 	}
 
-	return true
+	return changed, deleted
 }
 
 // take hands over the feeds. Guarded by mx.
