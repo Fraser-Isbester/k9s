@@ -254,6 +254,7 @@ func (cc *callCtx) patchPlan(k kubeResource, ri dynamic.ResourceInterface, pt ty
 	p := &plan{
 		summary: summary,
 		detail:  diff,
+		noTrust: k.alwaysAsks(),
 		run: func(ctx context.Context) (string, error) {
 			if _, err := ri.Patch(ctx, name, pt, body, metav1.PatchOptions{FieldManager: fieldManager}); err != nil {
 				return "", err
@@ -453,6 +454,7 @@ type applyItem struct {
 	ri   dynamic.ResourceInterface
 	name string
 	body []byte
+	asks bool // see kubeResource.alwaysAsks
 }
 
 func planApply(cc *callCtx) (*plan, error) {
@@ -464,10 +466,12 @@ func planApply(cc *callCtx) (*plan, error) {
 	var (
 		detail  strings.Builder
 		changed int
+		asks    bool
 		names   = make([]string, 0, len(items))
 	)
 	for _, it := range items {
 		names = append(names, it.name)
+		asks = asks || it.asks
 		live, err := it.ri.Get(cc.ctx, it.obj.GetName(), metav1.GetOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, fmt.Errorf("reading %s: %w", it.name, err)
@@ -495,6 +499,7 @@ func planApply(cc *callCtx) (*plan, error) {
 		// The summary is never cut, so it names every object the apply touches.
 		summary: fmt.Sprintf("apply %s: %s", plural(len(items), "object"), strings.Join(names, ", ")),
 		detail:  strings.TrimRight(detail.String(), "\n"),
+		noTrust: asks,
 		run: func(ctx context.Context) (string, error) {
 			var done []string
 			for i, it := range items {
@@ -559,7 +564,7 @@ func (cc *callCtx) manifestItems() ([]applyItem, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, applyItem{obj: o, ri: ri, name: kindName(o.GetKind(), ns, o.GetName()), body: body})
+		items = append(items, applyItem{obj: o, ri: ri, name: kindName(o.GetKind(), ns, o.GetName()), body: body, asks: k.alwaysAsks()})
 	}
 	if len(items) == 0 {
 		return nil, errors.New("the manifest holds no object")

@@ -14,11 +14,25 @@ import (
 	"sync"
 	"time"
 
+	"cloud.google.com/go/auth"
+	"cloud.google.com/go/auth/credentials"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/google/shlex"
 )
 
-const keyCommandTimeout = 15 * time.Second
+const (
+	keyCommandTimeout = 15 * time.Second
+	// keyCommandTTL is how long the output of apiKeyCommand is used. Short
+	// lived tokens, such as those of ant auth, are fetched again after it.
+	keyCommandTTL = 5 * time.Minute
+
+	cloudPlatformScope = "https://www.googleapis.com/auth/cloud-platform"
+)
+
+// detectADC finds the application default credentials. Tests replace it.
+var detectADC = func() (auth.TokenProvider, error) {
+	return credentials.DetectDefault(&credentials.DetectOptions{Scopes: []string{cloudPlatformScope}})
+}
 
 // runCommand runs argv without a shell and returns its stdout. Tests replace it.
 var runCommand = func(ctx context.Context, argv []string) ([]byte, error) {
@@ -39,7 +53,9 @@ type keySource struct {
 
 	mx  sync.Mutex
 	key string
+	at  time.Time
 	ok  bool
+	adc auth.TokenProvider
 }
 
 // get returns the key, blank if none is configured. Errors name the variable
@@ -48,16 +64,37 @@ func (k *keySource) get(ctx context.Context) (string, error) {
 	k.mx.Lock()
 	defer k.mx.Unlock()
 
-	if k.ok {
+	if k.cfg.Vertex != nil {
+		return k.vertexToken(ctx)
+	}
+	if k.ok && (k.cfg.APIKeyCommand == "" || time.Since(k.at) < keyCommandTTL) {
 		return k.key, nil
 	}
 	key, err := k.resolve(ctx)
 	if err != nil {
 		return "", err
 	}
-	k.key, k.ok = key, true
+	k.key, k.at, k.ok = key, time.Now(), true
 
 	return key, nil
+}
+
+// vertexToken is an access token of the application default credentials,
+// which cache and refresh it themselves.
+func (k *keySource) vertexToken(ctx context.Context) (string, error) {
+	if k.adc == nil {
+		tp, err := detectADC()
+		if err != nil {
+			return "", fmt.Errorf("no Google application default credentials: run gcloud auth application-default login (%w)", err)
+		}
+		k.adc = tp
+	}
+	tok, err := k.adc.Token(ctx)
+	if err != nil {
+		return "", fmt.Errorf("getting a Google access token: %w", err)
+	}
+
+	return tok.Value, nil
 }
 
 func (k *keySource) resolve(ctx context.Context) (string, error) {

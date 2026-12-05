@@ -72,7 +72,9 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 		last, failed *cacheEntry
 		err          error
 	)
-	if v, ok := p.cache.Get(q); ok {
+	// The cache keeps an entry from the moment the response came in, which is
+	// later than the moment it is stamped with: its age is checked here.
+	if v, ok := p.cache.Get(q); ok && time.Since(v.(*cacheEntry).at) < p.spec.StaleAfter {
 		last = v.(*cacheEntry)
 	}
 	// A failure is forgotten on the next success, so one that is remembered is
@@ -91,7 +93,12 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 	} else {
 		var e *cacheEntry
 		if e, err = p.wait(ctx, q); err == nil {
-			return Answer{Vec: e.vec, At: e.at}, nil
+			// A response that took longer than answers are kept for is not
+			// one to serve, as the newest or as the last good one.
+			if time.Since(e.at) < p.spec.StaleAfter {
+				return Answer{Vec: e.vec, At: e.at}, nil
+			}
+			last, err = nil, errSlowAnswer
 		}
 	}
 	if last != nil && !errors.Is(err, errMatchersRequired) {
@@ -99,39 +106,6 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 	}
 
 	return Answer{}, err
-}
-
-// promBackend serves metrics out of a Prometheus compatible API.
-type promBackend struct {
-	conn     Connection
-	spec     *MetricsSpec
-	q        *promQuerier
-	disc     *discoverer
-	fallback MetricsBackend
-	status   *statusTracker
-	err      error
-}
-
-// checkClusters refuses series of several clusters, unless matchers pick one.
-// It is the batch that asks for it, not the cache: the same answer is fine for
-// a query that tells clusters apart itself.
-func (b *promBackend) checkClusters(vec prom.Vector) error {
-	if b.spec.Matchers != "" {
-		return nil
-	}
-	var seen string
-	for i := range vec {
-		c := vec[i].Labels["cluster"]
-		if c == "" {
-			continue
-		}
-		if seen != "" && c != seen {
-			return errMatchersRequired
-		}
-		seen = c
-	}
-
-	return nil
 }
 
 // wait joins or starts the query and waits for it within the wait budget.
@@ -172,6 +146,39 @@ func (p *promQuerier) wait(ctx context.Context, q string) (*cacheEntry, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// promBackend serves metrics out of a Prometheus compatible API.
+type promBackend struct {
+	conn     Connection
+	spec     *MetricsSpec
+	q        *promQuerier
+	disc     *discoverer
+	fallback MetricsBackend
+	status   *statusTracker
+	err      error
+}
+
+// checkClusters refuses series of several clusters, unless matchers pick one.
+// It is the batch that asks for it, not the cache: the same answer is fine for
+// a query that tells clusters apart itself.
+func (b *promBackend) checkClusters(vec prom.Vector) error {
+	if b.spec.Matchers != "" {
+		return nil
+	}
+	var seen string
+	for i := range vec {
+		c := vec[i].Labels["cluster"]
+		if c == "" {
+			continue
+		}
+		if seen != "" && c != seen {
+			return errMatchersRequired
+		}
+		seen = c
+	}
+
+	return nil
 }
 
 func newPromBackend(c Connection, spec *MetricsSpec, fallback MetricsBackend, st *statusTracker) *promBackend {
@@ -288,7 +295,11 @@ func (b *promBackend) batch(ctx context.Context, o Batch, qq ...string) ([]Answe
 			}
 		}
 	case errors.Is(err, ErrMetricsPending):
-		// Nothing to report yet: the status stays what it was.
+		// Nothing to hand out yet. The status stays what it was, unless one of
+		// the queries is already known to be served stale.
+		if stale != nil {
+			b.status.set(MetricsStale, b.wrap(stale))
+		}
 		return nil, b.wrap(err)
 	default:
 		err = b.wrap(err)
@@ -388,7 +399,24 @@ func (b *promBackend) run(ctx context.Context, maxAge time.Duration, guard bool,
 		})
 	}
 	wg.Wait()
+	// Ages are settled once the slowest query is in: an answer that was young
+	// enough when it was picked may have aged past what was asked for while
+	// the others were waited on, and a slow response is born that old.
+	if maxAge <= 0 {
+		maxAge = b.spec.TTL
+	}
+	for i := range answers {
+		if failure[i] == nil && stales[i] == nil && time.Since(answers[i].At) >= maxAge {
+			answers[i].Stale = errSlowAnswer
+			stales[i] = errSlowAnswer
+		}
+	}
 	if err := worstErr(failure...); err != nil {
+		// What is known of the answers that did come goes with a pending
+		// batch: the status must not stay healthy over a refresh that failed.
+		if errors.Is(err, ErrMetricsPending) {
+			return nil, firstErr(stales...), err
+		}
 		return nil, nil, err
 	}
 	if n < len(qq) && len(answers[n].Vec) > 0 && answers[n].Vec[0].Value > 1 {

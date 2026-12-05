@@ -1021,21 +1021,37 @@ In order to surface hotkeys globally please follow these steps:
 ## Agent
 
 K9s can open a chat panel beside your views, where a language model answers questions about the clusters you are looking at, and, when you allow it, changes them.
-The panel is off until `k9s.agent` is in your `config.yaml`. Without it, K9s behaves exactly as before and `ctrl-x` is not bound.
+Press `ctrl-x`. No configuration is needed: the first time the panel opens, K9s looks for model credentials where you already keep them.
+
+| Provider               | Found from                                                                                 | Model                      |
+|------------------------|--------------------------------------------------------------------------------------------|----------------------------|
+| Anthropic              | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `ant auth login` | `claude-opus-5-5`, or `ANTHROPIC_MODEL` |
+| Claude on Vertex AI    | Google application default credentials (`gcloud auth application-default login`), with a project from `GOOGLE_CLOUD_PROJECT`, the credentials or the active gcloud configuration. `CLOUD_ML_REGION` sets the region (`global` by default). | as for Anthropic |
+| Gemini on Vertex AI    | the same credentials                                                                       | the newest Gemini Pro, or `GEMINI_MODEL` |
+| OpenAI                 | `OPENAI_API_KEY` (and `OPENAI_BASE_URL`)                                                   | the newest GPT, or `OPENAI_MODEL` |
+| Gemini                 | `GEMINI_API_KEY` or `GOOGLE_API_KEY`                                                        | the newest Gemini Pro, or `GEMINI_MODEL` |
+
+With one set of credentials the panel starts at once; with several, it asks which to use; with none, it says how to set one up. The choice holds until K9s exits; `:agent use` picks again. Keys are read where they are, never copied.
+
+To fix the choice, or to use another endpoint, add `k9s.agent` to your `config.yaml`:
 
 ```yaml
 # $XDG_CONFIG_HOME/k9s/config.yaml
 k9s:
   agent:
     provider: anthropic          # anthropic (Messages API) or openai (Chat Completions API)
-    model: claude-sonnet-4-5
+    model: claude-opus-5-5
     apiKeyEnv: ANTHROPIC_API_KEY # the name of the variable holding the key, never the key
-    # apiKeyCommand: pass show anthropic   # or a command that prints it, run without a shell
+    # apiKeyCommand: pass show anthropic   # or a command that prints it, run without a shell, again every 5 minutes
+    # authScheme: Bearer         # prefix of the key in the auth header
     # baseURL: https://llm.internal.example.com/v1   # any compatible endpoint
+    # vertex:                    # Vertex AI, signed with the application default credentials: no key
+    #   project: my-project
+    #   region: global
     # writes: false              # true by default; false makes the agent read-only
 ```
 
-The key is never stored in the file. A bad `agent` section does not stop K9s: the panel opens and says what is wrong.
+With `vertex`, `provider: anthropic` runs Claude and `provider: openai` runs Gemini (give a Gemini model id). The key is never stored in the file. A bad `agent` section does not stop K9s: the panel opens and says what is wrong.
 
 ### Using the panel
 
@@ -1049,6 +1065,7 @@ The key is never stored in the file. A bad `agent` section does not stop K9s: th
 | `ctrl-t`   | Expand or collapse the details of the tool calls.                                    |
 | `ctrl-o`   | Change the width of the panel: narrow, wide, full.                                   |
 | `ctrl-l`   | Start a new conversation.                                                            |
+| `shift-tab`| Turn auto mode on or off.                                                            |
 | `ctrl-c`   | Quits K9s, as everywhere.                                                            |
 
 While the panel has the keyboard, everything you type is text for the agent, `?`, `:`, `/`, `-` and `[` included. Press `esc` to go back to the views.
@@ -1062,7 +1079,10 @@ The agent sees the view you are on, and the row under the cursor, so "why is thi
 |---------------------------|-------------------------------------------------------------------------|
 | `:agent`                  | Show the panel and focus it.                                            |
 | `:agent new`              | Drop the conversation and start another.                                |
-| `:agent trust <cluster>`  | Stop asking before writes to a cluster, until the conversation ends. Deletes and exec still ask. |
+| `:agent use [provider]`   | Pick the credentials to use: `anthropic`, `vertex-claude`, `vertex-gemini`, `openai` or `gemini`. Without one, a list of those found. |
+| `:agent model <id>`       | Switch the model, for a new conversation.                               |
+| `:agent auto [on\|off]`   | Auto mode: changes run without asking, on every cluster that is not read-only. Off by default; kept until K9s exits. |
+| `:agent trust <cluster>`  | Stop asking before writes to one cluster, until the conversation ends.  |
 | `:agent untrust <cluster>`| Ask again. `untrust all` does it for every cluster.                     |
 
 `<cluster>` is a context name or the alias you gave it in the fleet. An alias named `agent` is shadowed by the command; `agents` still works.
@@ -1081,6 +1101,7 @@ hotKeys:
 
 * What the agent reads, from your clusters or your questions, is sent to the endpoint of your configuration. The panel says which one the first time you open it. Secret values are masked before they leave your machine unless you set `revealSecrets: true`.
 * Anything that changes a cluster shows a dialog with what will change, on which cluster, and defaults to Deny. `Esc` denies.
+* Auto mode and `trust` skip that dialog, but never for deletes, exec, or changes to RBAC, Secrets, ServiceAccounts or objects outside a namespace: those always ask. The panel's title says `auto mode` while it is on.
 * Every tool call, allowed or refused, is written to an audit log (by default `agent-audit.log` next to the K9s log, `auditLog` changes it). Results are not stored in it.
 * In a read-only cluster, or with `writes: false`, the agent cannot write at all.
 
