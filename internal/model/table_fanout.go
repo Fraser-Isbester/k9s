@@ -23,10 +23,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// clusterRefName is what a resource's own CLUSTER column is called in a merged
-// table, so it can't be mistaken for the fleet's cluster column.
-const clusterRefName = "CLUSTER-REF"
-
 var (
 	errNotReady   = errors.New("cluster is not ready")
 	errNoResource = errors.New("resource not available on this cluster")
@@ -560,52 +556,20 @@ func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.R
 // seen order, topped with the cluster column (at index clusterPos if the view
 // setting named it, which pos is). A column a cluster lacks is left blank.
 func mergeHeaders(parts []clusterPart, clusterPos int) (hdr model1.Header, dst [][]int, pos int) {
-	var (
-		merged model1.Header
-		index  = make(map[string]int)
-		maps   = make([][]int, len(parts))
-	)
-	for k, p := range parts {
-		maps[k] = make([]int, len(p.header))
-		seen := make(map[string]int, len(p.header))
-		for i, c := range p.header {
-			if c.Name == model1.ClusterColName {
-				c.Name = clusterRefName
-			}
-			occ := seen[c.Name]
-			seen[c.Name]++
-			key := fmt.Sprintf("%s#%d", c.Name, occ)
-			idx, ok := index[key]
-			if !ok {
-				idx = len(merged)
-				index[key] = idx
-				merged = append(merged, c)
-			}
-			maps[k][i] = idx
-		}
-	}
-	merged, maps = ageLast(merged, maps, parts)
-
-	if clusterPos > 0 {
-		pos = min(clusterPos, len(merged))
-	}
-	if ai, ok := merged.IndexOf("AGE", true); ok && ai == len(merged)-1 && ageIsLast(parts) {
-		pos = min(pos, ai)
-	}
-	hdr = make(model1.Header, 0, len(merged)+1)
-	hdr = append(hdr, merged[:pos]...)
-	hdr = append(hdr, model1.HeaderColumn{Name: model1.ClusterColName})
-	hdr = append(hdr, merged[pos:]...)
-
-	for _, m := range maps {
-		for i, idx := range m {
-			if idx >= pos {
-				m[i] = idx + 1
-			}
-		}
-	}
+	hh := headersOf(parts)
+	merged, maps := model1.UnionHeaders(hh)
+	hdr, pos = model1.WithClusterCol(merged, maps, hh, clusterPos, model1.HeaderColumn{Name: model1.ClusterColName})
 
 	return hdr, maps, pos
+}
+
+func headersOf(parts []clusterPart) []model1.Header {
+	hh := make([]model1.Header, len(parts))
+	for i := range parts {
+		hh[i] = parts[i].header
+	}
+
+	return hh
 }
 
 // qualify returns the rows of a part as rows of the merged table, of width
@@ -700,44 +664,6 @@ func (m *merger) merge(in []mergeIn, clusterPos int) (model1.Header, model1.Rows
 	m.qual = qual
 
 	return m.hdr.Clone(), rows
-}
-
-// ageIsLast returns true if every header that has an AGE column ends with it.
-func ageIsLast(parts []clusterPart) bool {
-	for _, p := range parts {
-		if i, ok := p.header.IndexOf("AGE", true); ok && i != len(p.header)-1 {
-			return false
-		}
-	}
-
-	return true
-}
-
-// ageLast keeps AGE the last column of the union, as it is in every cluster:
-// columns only some clusters have must not end up behind it.
-func ageLast(h model1.Header, maps [][]int, parts []clusterPart) (header model1.Header, remapped [][]int) {
-	ai, ok := h.IndexOf("AGE", true)
-	if !ok || ai == len(h)-1 || !ageIsLast(parts) {
-		return h, maps
-	}
-	perm := make([]int, len(h))
-	out := make(model1.Header, 0, len(h))
-	for i, c := range h {
-		if i == ai {
-			continue
-		}
-		perm[i] = len(out)
-		out = append(out, c)
-	}
-	perm[ai] = len(out)
-	out = append(out, h[ai])
-	for _, m := range maps {
-		for i, idx := range m {
-			m[i] = perm[idx]
-		}
-	}
-
-	return out, maps
 }
 
 // ----------------------------------------------------------------------------
