@@ -43,13 +43,6 @@ func clusterOf(path string) (cluster, plain string) {
 	return client.SplitClusterFQN(path)
 }
 
-// plainOf returns the path without its cluster qualifier.
-func plainOf(path string) string {
-	_, p := clusterOf(path)
-
-	return p
-}
-
 // displayPath renders a possibly qualified path for humans, naming the cluster
 // as the user knows it: by its alias, if it has one.
 func (a *App) displayPath(path string) string {
@@ -416,7 +409,7 @@ func (a *App) perRow(action string, paths []string, f func(r rowRef, path string
 		}
 		for _, p := range g.paths {
 			r := g.ref
-			r.Path = plainOf(p)
+			r.Path = client.PlainPath(p)
 			if err := f(r, p); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", a.displayPath(p), err))
 				continue

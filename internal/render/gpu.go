@@ -269,7 +269,7 @@ func (e *GPUEntry) id() string {
 // GPUPod returns the namespace and name of the pod a device row is of, or
 // blank if it is not allocated or the path is that of a node.
 func GPUPod(path string) (ns, pod string) {
-	_, p := client.SplitClusterFQN(path)
+	p := client.PlainPath(path)
 	parts := strings.Split(p, "|")
 	if len(parts) != 3 || parts[2] == "" {
 		return "", ""
@@ -280,7 +280,7 @@ func GPUPod(path string) (ns, pod string) {
 
 // GPUNode returns the node a row path is of.
 func GPUNode(path string) string {
-	_, p := client.SplitClusterFQN(path)
+	p := client.PlainPath(path)
 	n, _, _ := strings.Cut(p, "|")
 
 	return n

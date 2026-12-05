@@ -661,7 +661,7 @@ func (b *Browser) countHiddenMarks(selections []string) int {
 		if _, ok := filtered.FindRow(sel); ok {
 			continue
 		}
-		if _, ok := filtered.FindRow(plainOf(sel)); !ok {
+		if _, ok := filtered.FindRow(client.PlainPath(sel)); !ok {
 			hidden++
 		}
 	}
@@ -951,11 +951,11 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 				b.app.Flash().Errf("Invalid nuker %T", b.accessor)
 				continue
 			}
-			if err := nuker.Delete(context.Background(), plainOf(sel), nil, dao.DefaultGrace); err != nil {
+			if err := nuker.Delete(context.Background(), client.PlainPath(sel), nil, dao.DefaultGrace); err != nil {
 				b.app.Flash().Errf("Delete failed with `%s", err)
 				continue
 			}
-			if err := b.app.factory.DeleteForwarder(plainOf(sel)); err != nil {
+			if err := b.app.factory.DeleteForwarder(client.PlainPath(sel)); err != nil {
 				b.app.Flash().Err(err)
 			}
 			b.GetTable().DeleteMark(sel)
