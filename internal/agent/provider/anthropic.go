@@ -22,9 +22,21 @@ const (
 	emptyResult      = "(no output)"
 	kindText         = "text"
 	kindToolUse      = "tool_use"
+	kindThinking     = "thinking"
+	kindRedacted     = "redacted_thinking"
 )
 
 var emptyInput = json.RawMessage(`{}`)
+
+// MarshalJSON sends an opaque block as it came.
+func (b anthBlock) MarshalJSON() ([]byte, error) {
+	if b.raw != nil {
+		return b.raw, nil
+	}
+	type plain anthBlock
+
+	return json.Marshal(plain(b))
+}
 
 // anthropic speaks the Messages API.
 type anthropic struct {
@@ -58,6 +70,8 @@ type anthMessage struct {
 }
 
 type anthBlock struct {
+	raw json.RawMessage // an opaque block, sent as it came
+
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
 	ID        string          `json:"id,omitempty"`
@@ -112,6 +126,11 @@ func anthMessageOf(m *agent.Message) (anthMessage, bool) {
 			if strings.TrimSpace(b.Text) != "" {
 				rest = append(rest, anthBlock{Type: kindText, Text: b.Text})
 			}
+		case agent.BlockOpaque:
+			// Thinking blocks go back unchanged, where they were.
+			if b.Provider == config.AgentProviderAnthropic && json.Valid(b.Raw) {
+				rest = append(rest, anthBlock{raw: b.Raw})
+			}
 		case agent.BlockToolUse:
 			in := b.Call.Args
 			if !json.Valid(in) || len(in) == 0 {
@@ -162,6 +181,8 @@ type anthPart struct {
 	text strings.Builder
 	call agent.ToolCall
 	args strings.Builder
+	sig  strings.Builder // signature of a thinking block
+	data string          // payload of a redacted thinking block
 }
 
 // anthStream reads the events of a Messages API response.
@@ -194,15 +215,20 @@ func (s *anthStream) handle(ev *sseEvent) ([]agent.StreamEvent, error) {
 		Type         string `json:"type"`
 		Index        int    `json:"index"`
 		ContentBlock struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Text string `json:"text"`
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			Text      string `json:"text"`
+			Thinking  string `json:"thinking"`
+			Signature string `json:"signature"`
+			Data      string `json:"data"`
 		} `json:"content_block"`
 		Delta struct {
 			Type        string `json:"type"`
 			Text        string `json:"text"`
 			PartialJSON string `json:"partial_json"`
+			Thinking    string `json:"thinking"`
+			Signature   string `json:"signature"`
 			StopReason  string `json:"stop_reason"`
 		} `json:"delta"`
 		Message struct {
@@ -232,8 +258,23 @@ func (s *anthStream) handle(ev *sseEvent) ([]agent.StreamEvent, error) {
 		s.usage.InputTokens = d.Message.Usage.InputTokens
 		s.usage.OutputTokens = d.Message.Usage.OutputTokens
 	case "content_block_start":
-		return s.start(d.Index, d.ContentBlock.Type, d.ContentBlock.ID, d.ContentBlock.Name, d.ContentBlock.Text), nil
+		cb := &d.ContentBlock
+		out := s.start(d.Index, cb.Type, cb.ID, cb.Name, cb.Text)
+		if p := s.blocks[d.Index]; p != nil {
+			p.text.WriteString(cb.Thinking)
+			p.sig.WriteString(cb.Signature)
+			p.data = cb.Data
+		}
+		return out, nil
 	case "content_block_delta":
+		if p := s.blocks[d.Index]; p != nil {
+			switch d.Delta.Type {
+			case "thinking_delta":
+				p.text.WriteString(d.Delta.Thinking)
+			case "signature_delta":
+				p.sig.WriteString(d.Delta.Signature)
+			}
+		}
 		return s.delta(d.Index, d.Delta.Type, d.Delta.Text, d.Delta.PartialJSON), nil
 	case "message_delta":
 		if d.Delta.StopReason != "" {
@@ -307,10 +348,40 @@ func (s *anthStream) message() agent.Message {
 				c.Args = emptyInput
 			}
 			m.Blocks = append(m.Blocks, agent.Block{Kind: agent.BlockToolUse, Call: c})
+		case kindThinking, kindRedacted:
+			if raw := p.raw(); raw != nil {
+				m.Blocks = append(m.Blocks, agent.Block{Kind: agent.BlockOpaque, Raw: raw, Provider: config.AgentProviderAnthropic})
+			}
 		}
 	}
 
 	return m
+}
+
+// raw rebuilds a thinking block as the API sent it, to be sent back unchanged.
+func (p *anthPart) raw() json.RawMessage {
+	var (
+		b   []byte
+		err error
+	)
+	switch p.kind {
+	case kindThinking:
+		b, err = json.Marshal(struct {
+			Type      string `json:"type"`
+			Thinking  string `json:"thinking"`
+			Signature string `json:"signature"`
+		}{kindThinking, p.text.String(), p.sig.String()})
+	case kindRedacted:
+		b, err = json.Marshal(struct {
+			Type string `json:"type"`
+			Data string `json:"data"`
+		}{kindRedacted, p.data})
+	}
+	if err != nil {
+		return nil
+	}
+
+	return b
 }
 
 func anthStop(reason string) agent.StopReason {

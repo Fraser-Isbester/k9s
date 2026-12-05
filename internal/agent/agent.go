@@ -273,6 +273,9 @@ const (
 	BlockText BlockKind = iota
 	BlockToolUse
 	BlockToolResult
+	// BlockOpaque is a block only its provider understands, such as a thinking
+	// block. It is sent back as it came, to the provider that wrote it.
+	BlockOpaque
 )
 
 // ToolCall is a request of the model to run a tool.
@@ -290,12 +293,16 @@ type ToolResult struct {
 	Truncated bool
 }
 
-// Block is a part of a message. Kind says which of Text, Call and Result is set.
+// Block is a part of a message. Kind says which of Text, Call, Result and Raw is set.
 type Block struct {
 	Kind   BlockKind
 	Text   string
 	Call   ToolCall
 	Result ToolResult
+	// Raw is the block of an opaque kind, as the provider sent it.
+	Raw json.RawMessage
+	// Provider names who wrote an opaque block; no other provider is sent it.
+	Provider string
 }
 
 // Message is a turn of the history sent to a provider.
