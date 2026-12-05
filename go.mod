@@ -3,6 +3,7 @@ module github.com/derailed/k9s
 go 1.26.10
 
 require (
+	cloud.google.com/go/auth v0.23.3
 	github.com/adrg/xdg v0.5.3
 	github.com/anchore/clio v0.1.2
 	github.com/anchore/grype v0.122.1
@@ -49,7 +50,6 @@ require (
 require (
 	cel.dev/expr v0.25.2 // indirect
 	cloud.google.com/go v0.123.0 // indirect
-	cloud.google.com/go/auth v0.23.3 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
 	cloud.google.com/go/compute/metadata v0.9.1 // indirect
 	cloud.google.com/go/iam v1.12.0 // indirect

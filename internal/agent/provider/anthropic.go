@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -19,11 +20,13 @@ import (
 
 const (
 	anthropicVersion = "2023-06-01"
-	emptyResult      = "(no output)"
-	kindText         = "text"
-	kindToolUse      = "tool_use"
-	kindThinking     = "thinking"
-	kindRedacted     = "redacted_thinking"
+	// vertexAnthropicVersion is the API version Vertex wants in the body.
+	vertexAnthropicVersion = "vertex-2023-10-16"
+	emptyResult            = "(no output)"
+	kindText               = "text"
+	kindToolUse            = "tool_use"
+	kindThinking           = "thinking"
+	kindRedacted           = "redacted_thinking"
 )
 
 var emptyInput = json.RawMessage(`{}`)
@@ -50,12 +53,13 @@ func (*anthropic) Name() string { return config.AgentProviderAnthropic }
 func (a *anthropic) Model() string { return a.cfg.Model }
 
 type anthRequest struct {
-	Model     string        `json:"model"`
-	MaxTokens int           `json:"max_tokens"`
-	System    string        `json:"system,omitempty"`
-	Stream    bool          `json:"stream"`
-	Tools     []anthTool    `json:"tools,omitempty"`
-	Messages  []anthMessage `json:"messages"`
+	Model            string        `json:"model,omitempty"`
+	AnthropicVersion string        `json:"anthropic_version,omitempty"`
+	MaxTokens        int           `json:"max_tokens"`
+	System           string        `json:"system,omitempty"`
+	Stream           bool          `json:"stream"`
+	Tools            []anthTool    `json:"tools,omitempty"`
+	Messages         []anthMessage `json:"messages"`
 }
 
 type anthTool struct {
@@ -89,6 +93,10 @@ func (a *anthropic) body(r *agent.Request) ([]byte, error) {
 		MaxTokens: r.MaxTokens,
 		System:    r.System,
 		Stream:    true,
+	}
+	if a.cfg.Vertex != nil {
+		// Vertex takes the model in the url and the version in the body.
+		req.Model, req.AnthropicVersion = "", vertexAnthropicVersion
 	}
 	if req.MaxTokens < 1 {
 		req.MaxTokens = a.cfg.MaxTokens
@@ -159,18 +167,23 @@ func (a *anthropic) Stream(ctx context.Context, r agent.Request) (agent.Stream, 
 	if err != nil {
 		return nil, fmt.Errorf("encoding request: %w", err)
 	}
+	path := "/v1/messages"
 	auth := func(h http.Header, key string) {
 		h.Set("anthropic-version", anthropicVersion)
 		switch {
 		case key == "":
 		case a.cfg.AuthHeader != "":
-			h.Set(a.cfg.AuthHeader, key)
+			h.Set(a.cfg.AuthHeader, a.credential(key))
 		default:
 			h.Set("x-api-key", key)
 		}
 	}
+	if a.cfg.Vertex != nil {
+		path = "/publishers/anthropic/models/" + url.PathEscape(a.cfg.Model) + ":streamRawPredict"
+		auth = func(h http.Header, token string) { h.Set("Authorization", "Bearer "+token) }
+	}
 
-	return a.open(ctx, "/v1/messages", payload, auth, func(s *sseReader) streamer {
+	return a.open(ctx, path, payload, auth, func(s *sseReader) streamer {
 		return &anthStream{sse: s, blocks: map[int]*anthPart{}}
 	})
 }
