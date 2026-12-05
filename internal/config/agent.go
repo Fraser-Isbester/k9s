@@ -27,7 +27,8 @@ const (
 
 // Agent defaults.
 const (
-	DefaultAgentMaxTokens      = 4096
+	// DefaultAgentMaxTokens leaves room for thinking, which counts as output.
+	DefaultAgentMaxTokens      = 32000
 	DefaultAgentMaxSteps       = 16
 	DefaultAgentContextBudget  = 60000
 	DefaultAgentRequestTimeout = 120 * time.Second
@@ -59,10 +60,15 @@ type Agent struct {
 	// APIKeyEnv names the environment variable holding the key.
 	APIKeyEnv string `json:"apiKeyEnv,omitempty" yaml:"apiKeyEnv,omitempty"`
 	// APIKeyCommand is run without a shell and prints the key on stdout.
-	APIKeyCommand string            `json:"apiKeyCommand,omitempty" yaml:"apiKeyCommand,omitempty"`
-	AuthHeader    string            `json:"authHeader,omitempty" yaml:"authHeader,omitempty"`
-	Headers       map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
-	QueryParams   map[string]string `json:"queryParams,omitempty" yaml:"queryParams,omitempty"`
+	APIKeyCommand string `json:"apiKeyCommand,omitempty" yaml:"apiKeyCommand,omitempty"`
+	AuthHeader    string `json:"authHeader,omitempty" yaml:"authHeader,omitempty"`
+	// AuthScheme prefixes the key in the auth header, e.g. Bearer.
+	AuthScheme string `json:"authScheme,omitempty" yaml:"authScheme,omitempty"`
+	// Vertex sends the requests to Google Vertex AI, signed with the
+	// application default credentials: no key is needed.
+	Vertex      *AgentVertex      `json:"vertex,omitempty" yaml:"vertex,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+	QueryParams map[string]string `json:"queryParams,omitempty" yaml:"queryParams,omitempty"`
 	// MaxTokensParam is the openai request field carrying the output limit:
 	// max_tokens or max_completion_tokens.
 	MaxTokensParam string      `json:"maxTokensParam,omitempty" yaml:"maxTokensParam,omitempty"`
@@ -76,6 +82,26 @@ type Agent struct {
 	MaxResultBytes int         `json:"maxResultBytes,omitempty" yaml:"maxResultBytes,omitempty"`
 	AuditLog       string      `json:"auditLog,omitempty" yaml:"auditLog,omitempty"`
 	MCPServers     []MCPServer `json:"mcpServers,omitempty" yaml:"mcpServers,omitempty"`
+}
+
+// AgentVertex is where on Vertex AI the model runs.
+type AgentVertex struct {
+	Project string `json:"project" yaml:"project"`
+	// Region is a Vertex location; global by default.
+	Region string `json:"region,omitempty" yaml:"region,omitempty"`
+}
+
+// VertexGlobal is the location that routes to any region.
+const VertexGlobal = "global"
+
+// BaseURL is the Vertex endpoint of the project and region.
+func (v *AgentVertex) BaseURL() string {
+	host := "aiplatform.googleapis.com"
+	if v.Region != VertexGlobal {
+		host = v.Region + "-" + host
+	}
+
+	return fmt.Sprintf("https://%s/v1/projects/%s/locations/%s", host, url.PathEscape(v.Project), url.PathEscape(v.Region))
 }
 
 // MCPServer is an external tool server started as a subprocess.
@@ -128,6 +154,20 @@ func (a *Agent) validateAuth() []error {
 	// A pasted key is not a valid variable name, and must not be echoed back.
 	if a.APIKeyEnv != "" && !envNameRX.MatchString(a.APIKeyEnv) {
 		errs = append(errs, errors.New("agent: apiKeyEnv must be the name of an environment variable, not a key"))
+	}
+	if a.Vertex != nil {
+		if strings.TrimSpace(a.Vertex.Project) == "" {
+			errs = append(errs, errors.New("agent: vertex.project is required"))
+		}
+		if a.Vertex.Region == "" {
+			a.Vertex.Region = VertexGlobal
+		}
+		if a.APIKeyEnv != "" || a.APIKeyCommand != "" || a.AuthHeader != "" {
+			errs = append(errs, errors.New("agent: vertex signs requests with the application default credentials: drop apiKeyEnv, apiKeyCommand and authHeader"))
+		}
+		if a.BaseURL == "" && a.Vertex.Project != "" {
+			a.BaseURL = a.Vertex.BaseURL()
+		}
 	}
 
 	return errs

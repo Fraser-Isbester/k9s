@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/derailed/k9s/internal/e2e"
 	"github.com/stretchr/testify/assert"
@@ -77,31 +76,25 @@ func TestDriftKeys(t *testing.T) {
 
 // Without a k9s.agent section nothing of the agent shows: not in the menu, the
 // help, nor behind its key or its command.
-func TestNoAgentWithoutConfig(t *testing.T) {
-	h := startFleet(t, e2e.Options{})
+// Without k9s.agent the panel still opens: it looks for model credentials,
+// and without any says how to set one up.
+func TestAgentWithoutConfigOrCredentials(t *testing.T) {
+	noCreds := map[string]string{}
+	for _, k := range []string{
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+		"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CONFIG", "CLOUDSDK_CORE_PROJECT",
+	} {
+		noCreds[k] = ""
+	}
+	h := startFleet(t, e2e.Options{Env: noCreds})
 	allReady(h)
 
 	s := h.Screen()
-	assert.NotContains(t, strings.ToLower(s), "agent")
+	assert.NotContains(t, strings.ToLower(s), "agent", "nothing is shown before it is asked for")
 
-	h.Press("?")
-	s = h.WaitFor("GENERAL")
-	assert.NotContains(t, strings.ToLower(s), "agent", "the help lists no agent key")
-	h.Press("Esc")
-	h.WaitFor("CLUSTER")
-
-	before := h.Screen()
 	h.Press("Ctrl-X")
-	h.Never("the agent key did something", func() bool {
-		return normalizedDiffers(h, before)
-	}, 1500*time.Millisecond)
-
-	h.Type(":agent\n")
-	h.WaitFlash("agent not configured")
-}
-
-func normalizedDiffers(h *e2e.Harness, before string) bool {
-	return e2e.Normalize(h.Screen()) != e2e.Normalize(before)
+	h.WaitFor("No model credentials were found")
+	h.WaitFor("ANTHROPIC_API_KEY")
 }
 
 // The look of the fleet on a light skin: the same screens, in the colors of
