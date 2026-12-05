@@ -515,11 +515,13 @@ func (c *ClusterInfo) settling(v *FleetView) bool {
 func (c *ClusterInfo) fetchMember(ctx context.Context, m *FleetRef, round uint64) {
 	if m.Load != nil && m.Health == fleet.Ready {
 		mx, err := m.Load(ctx)
+		// Judged once: the deadline may pass between two looks at it.
+		told := err == nil || ctx.Err() == nil
 		c.mx.Lock()
 		// An answer that comes after a later round has told better is dropped;
 		// one that comes late and finds nothing newer stands.
-		if c.loadRound.take(m.Name, round, err == nil || ctx.Err() == nil) {
-			if err == nil || ctx.Err() == nil {
+		if c.loadRound.take(m.Name, round, told) {
+			if told {
 				// Not having answered in time is not an answer; a usage that
 				// came late is.
 				c.answered[m.Name] = struct{}{}
@@ -527,7 +529,7 @@ func (c *ClusterInfo) fetchMember(ctx context.Context, m *FleetRef, round uint64
 			switch {
 			case err == nil:
 				c.loads[m.Name] = mx
-			case ctx.Err() == nil:
+			case told:
 				// The member says it has no usage to tell.
 				delete(c.loads, m.Name)
 			default:
@@ -556,15 +558,16 @@ func (c *ClusterInfo) fetchGPU(ctx context.Context, m *FleetRef, round uint64) {
 		return
 	}
 	sum, err := m.GPU(ctx)
+	told := err == nil || ctx.Err() == nil
 	c.mx.Lock()
 	defer c.mx.Unlock()
-	if !c.gpuRound.take(m.Name, round, err == nil || ctx.Err() == nil) {
+	if !c.gpuRound.take(m.Name, round, told) {
 		return
 	}
 	switch {
 	case err == nil:
 		c.gpus[m.Name] = sum
-	case ctx.Err() == nil:
+	case told:
 		delete(c.gpus, m.Name)
 	default:
 		// Not answering in time tells nothing: what an earlier round told
