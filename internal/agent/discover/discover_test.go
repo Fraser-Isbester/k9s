@@ -39,8 +39,8 @@ func fakeEnv(t *testing.T, vars map[string]string, antStatus string) *Env {
 
 func ids(cc []Candidate) []string {
 	out := make([]string, 0, len(cc))
-	for _, c := range cc {
-		out = append(out, c.ID)
+	for i := range cc {
+		out = append(out, cc[i].ID)
 	}
 	return out
 }
@@ -65,7 +65,7 @@ func TestFindKeys(t *testing.T) {
 	cc := Find(context.Background(), e)
 	require.Equal(t, []string{Anthropic, OpenAI, Gemini}, ids(cc))
 
-	assert.Equal(t, config.Agent{Provider: config.AgentProviderAnthropic, Model: DefaultClaudeModel, APIKeyEnv: "ANTHROPIC_API_KEY"}, cc[0].Config)
+	assert.Equal(t, config.Agent{Provider: config.AgentProviderAnthropic, Model: DefaultClaudeModel, APIKeyEnv: "ANTHROPIC_API_KEY"}, cc[0].Config) //nolint:gosec // env var name, not a credential.
 	assert.Equal(t, "gpt-x", cc[1].Config.Model)
 	assert.Equal(t, "GOOGLE_API_KEY", cc[2].Config.APIKeyEnv)
 	assert.Equal(t, geminiBaseURL, cc[2].Config.BaseURL)
@@ -245,7 +245,7 @@ func TestResolve(t *testing.T) {
 	defer srv.Close()
 
 	e := fakeEnv(t, map[string]string{"GEMINI_API_KEY": "secret"}, "")
-	c := Candidate{ID: Gemini, Label: "Gemini", Config: config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "GEMINI_API_KEY", BaseURL: srv.URL + "/v1/"}}
+	c := Candidate{ID: Gemini, Label: "Gemini", Config: config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "GEMINI_API_KEY", BaseURL: srv.URL + "/v1/"}} //nolint:gosec // env var name, not a credential.
 	require.NoError(t, Resolve(context.Background(), e, &c))
 	assert.Equal(t, "gemini-3-pro", c.Config.Model)
 	assert.Equal(t, "Bearer secret", auth)
@@ -254,13 +254,13 @@ func TestResolve(t *testing.T) {
 	require.NoError(t, Resolve(context.Background(), e, &set))
 	assert.Equal(t, "kept", set.Config.Model)
 
-	bad := Candidate{ID: OpenAI, Label: "OpenAI", Config: config.Agent{APIKeyEnv: "OPENAI_API_KEY", BaseURL: srv.URL + "/nope"}}
+	bad := Candidate{ID: OpenAI, Label: "OpenAI", Config: config.Agent{APIKeyEnv: "OPENAI_API_KEY", BaseURL: srv.URL + "/nope"}} //nolint:gosec // env var name, not a credential.
 	err := Resolve(context.Background(), e, &bad)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
 	assert.NotContains(t, err.Error(), "secret")
 
-	empty := Candidate{ID: OpenAI, Label: "OpenAI", Config: config.Agent{APIKeyEnv: "OPENAI_API_KEY", BaseURL: srv.URL + "/v1"}}
+	empty := Candidate{ID: OpenAI, Label: "OpenAI", Config: config.Agent{APIKeyEnv: "OPENAI_API_KEY", BaseURL: srv.URL + "/v1"}} //nolint:gosec // env var name, not a credential.
 	require.ErrorIs(t, Resolve(context.Background(), e, &empty), ErrNoModel)
 }
 

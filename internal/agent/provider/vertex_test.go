@@ -103,7 +103,7 @@ func TestVertexConfig(t *testing.T) {
 func TestAuthScheme(t *testing.T) {
 	t.Setenv("K9S_TEST_TOKEN", "tok")
 	rp := newReplay(t, fixture("anthropic_text.sse"))
-	c := &config.Agent{
+	c := &config.Agent{ //nolint:gosec // env var name, not a credential.
 		Provider: config.AgentProviderAnthropic, Model: "m", BaseURL: rp.srv.URL,
 		APIKeyEnv: "K9S_TEST_TOKEN", AuthHeader: "Authorization", AuthScheme: "Bearer",
 	}
@@ -124,7 +124,7 @@ func TestKeyCommandRefreshes(t *testing.T) {
 	}
 	t.Cleanup(func() { runCommand = old })
 
-	ks := &keySource{cfg: &config.Agent{APIKeyCommand: "ant auth print-credentials --access-token"}}
+	ks := &keySource{cfg: &config.Agent{APIKeyCommand: "ant auth print-credentials --access-token"}} //nolint:gosec // APIKeyCommand is a command line, not a credential.
 	_, err := ks.get(t.Context())
 	require.NoError(t, err)
 	ks.at = time.Now().Add(-keyCommandTTL - time.Second)

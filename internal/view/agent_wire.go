@@ -31,7 +31,7 @@ const (
 	dialogPage          = "dialog"
 	agentResolveTimeout = 30 * time.Second
 
-	agentNoCredentials = "No model credentials were found."
+	agentNoCredentials = "No model credentials were found." //nolint:gosec // a message shown to the user, not a credential.
 	agentHowToSetUp    = "Set one of ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY,\n" +
 		"sign in with `ant auth login`, or with `gcloud auth application-default login`\n" +
 		"and a project in GOOGLE_CLOUD_PROJECT for Vertex AI.\n" +

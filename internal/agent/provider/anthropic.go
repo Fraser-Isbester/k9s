@@ -31,14 +31,27 @@ const (
 
 var emptyInput = json.RawMessage(`{}`)
 
+type anthBlock struct {
+	raw json.RawMessage // an opaque block, sent as it came
+
+	Type      string          `json:"type"`
+	Text      string          `json:"text,omitempty"`
+	ID        string          `json:"id,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	ToolUseID string          `json:"tool_use_id,omitempty"`
+	Content   []anthBlock     `json:"content,omitempty"`
+	IsError   bool            `json:"is_error,omitempty"`
+}
+
 // MarshalJSON sends an opaque block as it came.
-func (b anthBlock) MarshalJSON() ([]byte, error) {
+func (b *anthBlock) MarshalJSON() ([]byte, error) {
 	if b.raw != nil {
 		return b.raw, nil
 	}
 	type plain anthBlock
 
-	return json.Marshal(plain(b))
+	return json.Marshal(plain(*b))
 }
 
 // anthropic speaks the Messages API.
@@ -71,19 +84,6 @@ type anthTool struct {
 type anthMessage struct {
 	Role    string      `json:"role"`
 	Content []anthBlock `json:"content"`
-}
-
-type anthBlock struct {
-	raw json.RawMessage // an opaque block, sent as it came
-
-	Type      string          `json:"type"`
-	Text      string          `json:"text,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   []anthBlock     `json:"content,omitempty"`
-	IsError   bool            `json:"is_error,omitempty"`
 }
 
 // body builds the request body.
