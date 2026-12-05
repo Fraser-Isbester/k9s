@@ -19,10 +19,12 @@ func Spark(vals []float64, present []bool, top float64) []rune {
 		switch {
 		case gated && (i >= len(present) || !present[i]), math.IsNaN(v), math.IsInf(v, 0):
 			out[i] = gap
-		case top <= 0 || v <= 0:
+		case !(top > 0) || v <= 0:
+			// !(top > 0) also catches a top that is not a number.
 			out[i] = sparks[0]
 		default:
-			out[i] = sparks[min(int(math.Round(v/top*float64(len(sparks)-1))), len(sparks)-1)]
+			// Clamped before the conversion: a huge ratio does not fit an int.
+			out[i] = sparks[int(math.Round(min(v/top, 1)*float64(len(sparks)-1)))]
 		}
 	}
 

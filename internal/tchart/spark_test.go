@@ -51,3 +51,10 @@ func TestMakeBlockKeepsItsGlyphs(t *testing.T) {
 	assert.Equal(t, block{}, s.makeBlock(-4, 1))
 	assert.Equal(t, block{}, s.makeBlock(0, 0), "no scale, nothing to draw")
 }
+
+func TestSparkScalesThatDoNotFitAnInt(t *testing.T) {
+	for _, top := range []float64{1e-300, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		assert.NotPanics(t, func() { Spark([]float64{1, 1e300}, nil, top) }, "top %v", top)
+	}
+	assert.Equal(t, string(sparks[len(sparks)-1]), string(Spark([]float64{1}, nil, 1e-300)))
+}

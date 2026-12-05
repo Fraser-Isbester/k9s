@@ -56,8 +56,11 @@ func (e *IstioExporter) Answer(q string) (status int, body string) {
 	case q == "vector(1)":
 		return http.StatusOK, PromVector(now, PromSample{Value: "1"})
 	case strings.HasPrefix(q, "count(count by (cluster)"):
+		e.mx.Lock()
+		multi := e.MultiCluster
+		e.mx.Unlock()
 		n := "1"
-		if e.MultiCluster {
+		if multi {
 			n = "2"
 		}
 
