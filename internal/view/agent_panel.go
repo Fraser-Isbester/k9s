@@ -555,10 +555,12 @@ func (p *agentPanel) drawStatus(screen tcell.Screen, x, y, w int) {
 	case p.conv == nil:
 	case p.busy:
 		left, lst = p.state()
-		left = p.frame() + " " + left
+		// The key comes first: a long activity is cut short by the panel's
+		// width, and the way to stop must not be what is cut.
 		if !p.stopping {
-			left += "  ·  " + agentStopHint()
+			left = agentStopHint() + "  ·  " + left
 		}
+		left = p.frame() + " " + left
 	case p.HasFocus():
 		left = "Enter send  ·  Ctrl-J new line"
 	default:

@@ -659,6 +659,10 @@ func TestPanelStatusLine(t *testing.T) {
 		assert.Contains(t, status(), want)
 	}
 	assert.Contains(t, e.screen(70, 16)[14], "Ctrl-N to stop")
+
+	// At the narrowest the panel gets, the activity is cut short, not the key.
+	narrow := e.screen(narrowMinCols, 16)
+	assert.Contains(t, narrow[len(narrow)-3], agentStopHint())
 }
 
 func TestPanelUsageFitsTheRoom(t *testing.T) {
