@@ -3,6 +3,8 @@
 
 package render
 
+import "github.com/derailed/k9s/internal/model1"
+
 const (
 	// NonResource represents a custom resource.
 	NonResource = "*"
@@ -39,7 +41,7 @@ const (
 	MissingValue = "<none>"
 
 	// NAValue indicates a value that does not pertain.
-	NAValue = "n/a"
+	NAValue = model1.NotApplicable
 
 	// UnknownValue represents an unknown.
 	UnknownValue = "<unknown>"

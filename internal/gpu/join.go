@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/gpu/count"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/fvbommel/sortorder"
 )
@@ -87,11 +88,17 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 		}
 	}
 
+	names := make([]string, len(nodes))
+	for i := range nodes {
+		names[i] = nodes[i].Name
+	}
+	idx := count.NewIndex(names)
+
 	out := make([]Device, 0, len(devs))
 	seen := make(map[string]int, len(nodes))
 	held := make(map[string]int)
 	for i := range devs {
-		d := Device{GPUDevice: devs[i], NodeName: matchNode(devs[i].Node, nodes)}
+		d := Device{GPUDevice: devs[i], NodeName: idx.Match(devs[i].Node)}
 		if d.NodeName != "" {
 			seen[d.NodeName]++
 		}
@@ -190,25 +197,6 @@ func sortedPods(pp []*Pod) []*Pod {
 	slices.SortFunc(pp, func(a, b *Pod) int { return strings.Compare(a.FQN(), b.FQN()) })
 
 	return pp
-}
-
-// matchNode returns the node an exporter's name for it stands for: the node
-// itself, or the one whose fully qualified name starts with the short one.
-func matchNode(name string, nodes []Node) string {
-	if name == "" {
-		return ""
-	}
-	var short string
-	for i := range nodes {
-		switch n := nodes[i].Name; {
-		case n == name:
-			return n
-		case strings.HasPrefix(n, name+".") && short == "":
-			short = n
-		}
-	}
-
-	return short
 }
 
 // IsIdle tells if a device does nothing for a pod that holds it. It does if
