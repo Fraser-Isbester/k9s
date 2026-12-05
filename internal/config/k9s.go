@@ -403,8 +403,10 @@ func (k *K9s) Reload() error {
 	if err != nil {
 		return err
 	}
+	// Validated before it is published: validation may fill in the context,
+	// which readers of the published configuration look at unlocked.
+	cfg.Validate(k.conn, ctxName, ct.Cluster)
 	k.setActiveConfig(ctxName, cfg)
-	k.getActiveConfig().Validate(k.conn, k.getActiveContextName(), ct.Cluster)
 
 	return nil
 }
