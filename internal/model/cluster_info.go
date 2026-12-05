@@ -421,8 +421,7 @@ func (c *ClusterInfo) setLoad(v *FleetView, meta *FleetMeta) {
 	// mean of its clusters' percentages: big clusters weigh more.
 	var mx client.ClusterMetrics
 	for _, l := range c.loads {
-		mx.UsedCPU, mx.AllocCPU = mx.UsedCPU+l.UsedCPU, mx.AllocCPU+l.AllocCPU
-		mx.UsedMEM, mx.AllocMEM = mx.UsedMEM+l.UsedMEM, mx.AllocMEM+l.AllocMEM
+		mx.Add(&l)
 	}
 	meta.Measured = len(c.loads)
 	meta.Cpu, meta.Mem = client.ToPercentage(mx.UsedCPU, mx.AllocCPU), client.ToPercentage(mx.UsedMEM, mx.AllocMEM)
