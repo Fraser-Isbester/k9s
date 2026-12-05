@@ -1,0 +1,122 @@
+# The fake GPU stack of hack/gpu-kind.sh: a DCGM-like exporter on every node
+# that advertises nvidia.com/gpu, and a Prometheus that scrapes it, and the
+# kubelets' cAdvisor, the way kube-prometheus does.
+apiVersion: v1
+kind: Namespace
+metadata: {name: gpu-operator}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: monitoring}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: nvidia-dcgm-exporter, namespace: gpu-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: fake-dcgm-exporter}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: fake-dcgm-exporter}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fake-dcgm-exporter}
+subjects: [{kind: ServiceAccount, name: nvidia-dcgm-exporter, namespace: gpu-operator}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: nvidia-dcgm-exporter, namespace: gpu-operator}
+spec:
+  selector: {matchLabels: {app: nvidia-dcgm-exporter}}
+  template:
+    metadata: {labels: {app: nvidia-dcgm-exporter}}
+    spec:
+      serviceAccountName: nvidia-dcgm-exporter
+      nodeSelector: {nvidia.com/gpu.present: "true"}
+      tolerations: [{operator: Exists}]
+      containers:
+      - name: exporter
+        image: python:3.13-alpine
+        command: [python, -u, /app/exporter.py]
+        env:
+        - name: NODE_NAME
+          valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+        - {name: GPU_COUNT, value: "__GPUS__"}
+        ports: [{name: metrics, containerPort: 9400}]
+        volumeMounts: [{name: app, mountPath: /app}]
+        resources: {requests: {cpu: 10m, memory: 32Mi}}
+      volumes:
+      - name: app
+        configMap: {name: fake-dcgm-exporter}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: fake-gpu-prometheus}
+rules:
+- {apiGroups: [""], resources: [nodes, pods, services, endpoints], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [nodes/metrics], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: fake-gpu-prometheus}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fake-gpu-prometheus}
+subjects: [{kind: ServiceAccount, name: prometheus, namespace: monitoring}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus, namespace: monitoring}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 5s, evaluation_interval: 5s}
+    scrape_configs:
+    # As the GPU operator's ServiceMonitor does: the exporter's own pod and
+    # namespace become target labels, so the workload's are exported_*.
+    - job_name: gpu-metrics
+      kubernetes_sd_configs: [{role: pod, namespaces: {names: [gpu-operator]}}]
+      relabel_configs:
+      - {source_labels: [__meta_kubernetes_pod_label_app], regex: nvidia-dcgm-exporter, action: keep}
+      - {source_labels: [__meta_kubernetes_pod_container_port_name], regex: metrics, action: keep}
+      - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+      - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+      - {source_labels: [__meta_kubernetes_pod_node_name], target_label: kubernetes_node}
+    - job_name: kubelet
+      scheme: https
+      metrics_path: /metrics/cadvisor
+      kubernetes_sd_configs: [{role: node}]
+      tls_config: {ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt, insecure_skip_verify: true}
+      authorization: {credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token}
+      relabel_configs:
+      - {source_labels: [__meta_kubernetes_node_name], target_label: node}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: monitoring}
+spec:
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata: {labels: {app: prometheus}}
+    spec:
+      serviceAccountName: prometheus
+      containers:
+      - name: prometheus
+        image: prom/prometheus:v3.5.0
+        args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=2h]
+        ports: [{name: web, containerPort: 9090}]
+        volumeMounts: [{name: config, mountPath: /etc/prometheus}]
+        resources: {requests: {cpu: 50m, memory: 128Mi}}
+      volumes:
+      - name: config
+        configMap: {name: prometheus}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus-operated, namespace: monitoring, labels: {app.kubernetes.io/name: prometheus}}
+spec:
+  selector: {app: prometheus}
+  ports: [{name: web, port: 9090, targetPort: web}]
