@@ -41,16 +41,16 @@ func TestIstioSample(t *testing.T) {
 	assert.Empty(t, q.unwanted, "only the queries of the builders are made")
 }
 
-func TestIstioSampleAsksForFreshAnswers(t *testing.T) {
+func TestIstioSampleIsOneBatchOfFreshAnswers(t *testing.T) {
 	tg := target()
 	q := meshed(&tg)
 
 	newIstio(q).Sample(context.Background(), tg)
 
-	require.Len(t, q.ages, 4)
-	for _, a := range q.ages {
-		assert.Equal(t, spec.Interval/2, a, "a poller wants answers fresher than the source's TTL")
-	}
+	require.Len(t, q.batches, 1, "the status of the source is settled once")
+	assert.Equal(t, spec.Interval/2, q.batches[0].MaxAge, "a poller wants answers fresher than the source's TTL")
+	assert.True(t, q.batches[0].MixedClusters, "the mesh ID in the selector tells the clusters apart")
+	assert.Len(t, q.queries, 4)
 }
 
 func TestIstioIdleServiceIsAnObservedZero(t *testing.T) {
@@ -113,21 +113,16 @@ func TestIstioFailureIsNoDataWithItsReason(t *testing.T) {
 	assert.Nil(t, s.Inbound, "nothing is said of the traffic")
 }
 
-func TestIstioFailedPartsStayUnknown(t *testing.T) {
+func TestIstioOneFailedQueryFailsTheSample(t *testing.T) {
 	tg := target()
 	q := meshed(&tg)
-	s := sel(&tg)
-	q.on(prom.TrafficErrors(spec.Metrics, s, spec.Window), reply{err: errors.New("boom")})
-	q.on(prom.TrafficLatency(spec.Metrics, s, spec.Window), reply{err: errors.New("boom")})
-	q.on(prom.TrafficPods(spec.Metrics, s, spec.Window), reply{err: errors.New("boom")})
+	q.on(prom.TrafficErrors(spec.Metrics, sel(&tg), spec.Window), reply{err: errors.New("boom")})
 
-	smp := newIstio(q).Sample(context.Background(), tg)
+	s := newIstio(q).Sample(context.Background(), tg)
 
-	assert.Equal(t, flow.LaneLive, smp.State)
-	assert.NotNil(t, smp.Inbound)
-	assert.Nil(t, smp.Errors, "an error rate that could not be read is not zero")
-	assert.Nil(t, smp.PerPod)
-	assert.False(t, smp.P99.Known())
+	assert.Equal(t, flow.LaneNoData, s.State)
+	assert.Equal(t, "prometheus: boom", s.Reason)
+	assert.Nil(t, s.Inbound, "nothing is said of a lane that is half read")
 }
 
 func TestIstioProbe(t *testing.T) {
@@ -135,8 +130,8 @@ func TestIstioProbe(t *testing.T) {
 	present := prom.TrafficPresent(spec.Metrics, sel(&tg0), spec.Lookback)
 
 	uu := map[string]struct {
-		q      func() *fakeQuerier
-		t      func(source.Target) source.Target
+		q   func() *fakeQuerier
+		t   func(source.Target) source.Target
 		ok  bool
 		why string
 		err string
@@ -183,31 +178,34 @@ func TestIstioProbe(t *testing.T) {
 	}
 }
 
-func TestIstioProbeNeedsNoCheckWhenTheMeshIDTellsTheClusters(t *testing.T) {
+func TestIstioProbeTellsClustersApartByTheMeshID(t *testing.T) {
 	tg := target()
 	tg.Matchers = ""
 	q := newQuerier().on(prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback), reply{vec: prom.Vector{sample(1)}})
+	q.several = errors.New("matchers required")
 
 	ok, why, err := newIstio(q).Probe(context.Background(), tg)
 
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Empty(t, why)
-	assert.Zero(t, q.checks)
+	assert.True(t, q.batches[0].MixedClusters)
 }
 
-func TestIstioProbeChecksForSeveralClusters(t *testing.T) {
+func TestIstioWithoutMeshIDRefusesASourceOfSeveralClusters(t *testing.T) {
 	tg := target()
 	tg.Matchers, tg.Cluster.MeshID = "", ""
 	q := newQuerier()
-	q.single = errors.New("metrics source prometheus: matchers required: series from several clusters")
+	q.several = errors.New("metrics source prometheus: matchers required: series from several clusters")
 
 	ok, _, err := newIstio(q).Probe(context.Background(), tg)
-
 	require.Error(t, err)
 	assert.False(t, ok)
-	assert.Equal(t, 1, q.checks)
-	assert.Zero(t, q.count(), "no traffic query is made against series that can't be told apart")
+
+	s := newIstio(q).Sample(context.Background(), tg)
+	assert.Equal(t, flow.LaneNoData, s.State)
+	assert.Contains(t, s.Reason, "matchers required")
+	assert.False(t, q.batches[0].MixedClusters)
 }
 
 func TestIstioProbeFailsVisiblyOnABadSpec(t *testing.T) {

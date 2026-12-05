@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/flow"
@@ -19,11 +18,8 @@ import (
 // Querier runs the queries of one cluster's metrics source. It is implemented
 // by client.MetricsServer.
 type Querier interface {
-	// QueryAnswer runs an instant query, serving an answer no older than maxAge.
-	QueryAnswer(ctx context.Context, q string, maxAge time.Duration) (client.Answer, error)
-	// CheckSingleCluster refuses a source that holds the series of several
-	// clusters, when nothing tells them apart.
-	CheckSingleCluster(ctx context.Context) error
+	// QueryBatch runs the queries together, one answer for each, in order.
+	QueryBatch(ctx context.Context, o client.Batch, qq ...string) ([]client.Answer, error)
 }
 
 // Target is what a source is asked about: one service on one cluster.

@@ -46,15 +46,16 @@ type reply struct {
 	err   error
 }
 
-// fakeQuerier answers the exact strings the prom builders make, and fails the
-// test's reading of any other.
+// fakeQuerier answers the exact strings the prom builders make, and fails on
+// any other. Like the metrics source, it fails a whole batch for one failure,
+// and refuses a source of several clusters to a batch that does not tell them
+// apart.
 type fakeQuerier struct {
 	mx       sync.Mutex
 	replies  map[string]reply
+	batches  []client.Batch
 	queries  []string
-	ages     []time.Duration
-	single   error
-	checks   int
+	several  error
 	unwanted []string
 }
 
@@ -66,30 +67,29 @@ func (f *fakeQuerier) on(q string, r reply) *fakeQuerier {
 	return f
 }
 
-func (f *fakeQuerier) QueryAnswer(_ context.Context, q string, maxAge time.Duration) (client.Answer, error) {
+func (f *fakeQuerier) QueryBatch(_ context.Context, o client.Batch, qq ...string) ([]client.Answer, error) {
 	f.mx.Lock()
 	defer f.mx.Unlock()
 
-	f.queries = append(f.queries, q)
-	f.ages = append(f.ages, maxAge)
-	r, ok := f.replies[q]
-	if !ok {
-		f.unwanted = append(f.unwanted, q)
-		return client.Answer{}, errors.New("unexpected query: " + q)
+	f.batches = append(f.batches, o)
+	f.queries = append(f.queries, qq...)
+	if f.several != nil && !o.MixedClusters {
+		return nil, f.several
 	}
-	if r.err != nil {
-		return client.Answer{}, r.err
+	out := make([]client.Answer, len(qq))
+	for i, q := range qq {
+		r, ok := f.replies[q]
+		if !ok {
+			f.unwanted = append(f.unwanted, q)
+			return nil, errors.New("unexpected query: " + q)
+		}
+		if r.err != nil {
+			return nil, r.err
+		}
+		out[i] = client.Answer{Vec: r.vec, At: at, Stale: r.stale}
 	}
 
-	return client.Answer{Vec: r.vec, At: at, Stale: r.stale}, nil
-}
-
-func (f *fakeQuerier) CheckSingleCluster(context.Context) error {
-	f.mx.Lock()
-	defer f.mx.Unlock()
-	f.checks++
-
-	return f.single
+	return out, nil
 }
 
 func (f *fakeQuerier) count() int {

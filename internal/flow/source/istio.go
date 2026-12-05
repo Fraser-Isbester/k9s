@@ -6,7 +6,6 @@ package source
 import (
 	"context"
 	"errors"
-	"sync"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/client/prom"
@@ -64,59 +63,45 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 	if !t.HasProm || i.Q == nil {
 		return false, noSource, nil
 	}
-	if t.Matchers == "" && t.Cluster.MeshID == "" {
-		// Nothing tells this cluster's series from another's.
-		if err := i.Q.CheckSingleCluster(ctx); err != nil {
-			return false, "", err
-		}
-	}
-
 	spec := i.Spec.Normalized()
-	a, err := i.Q.QueryAnswer(ctx, prom.TrafficPresent(spec.Metrics, i.sel(&t), spec.Lookback), 0)
+	// A Prometheus that holds several clusters is refused unless the series
+	// are told apart by the selector itself, which the mesh ID does.
+	o := client.Batch{MixedClusters: t.Cluster.MeshID != ""}
+	aa, err := i.Q.QueryBatch(ctx, o, prom.TrafficPresent(spec.Metrics, i.sel(&t), spec.Lookback))
 	switch {
 	case errors.Is(err, client.ErrNoQuerySource):
 		return false, noSource, nil
 	case err != nil:
 		return false, "", err
-	case len(a.Vec) == 0:
+	case len(aa) != 1 || len(aa[0].Vec) == 0:
 		return false, "no " + spec.Metrics.Requests + " for this service", nil
 	}
 
 	return true, "", nil
 }
 
-// answers are the four readings of a sample.
-type answers struct {
-	inbound, errs, pods, latency client.Answer
-	errIn, errErrs, errPods, errLat error
-}
-
-// Sample implements Source.
+// Sample implements Source. The four readings are one batch, so that the
+// status of the source is settled once for all of them.
 func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample {
 	spec := i.Spec.Normalized()
 	sel := i.sel(&t)
-	maxAge := spec.Interval / 2
+	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: t.Cluster.MeshID != ""}
 
-	var (
-		a  answers
-		wg sync.WaitGroup
+	aa, err := i.Q.QueryBatch(ctx, o,
+		prom.TrafficInbound(spec.Metrics, sel, spec.Window),
+		prom.TrafficErrors(spec.Metrics, sel, spec.Window),
+		prom.TrafficPods(spec.Metrics, sel, spec.Window),
+		prom.TrafficLatency(spec.Metrics, sel, spec.Window),
 	)
-	run := func(q string, out *client.Answer, err *error) {
-		wg.Go(func() { *out, *err = i.Q.QueryAnswer(ctx, q, maxAge) })
-	}
-	run(prom.TrafficInbound(spec.Metrics, sel, spec.Window), &a.inbound, &a.errIn)
-	run(prom.TrafficErrors(spec.Metrics, sel, spec.Window), &a.errs, &a.errErrs)
-	run(prom.TrafficPods(spec.Metrics, sel, spec.Window), &a.pods, &a.errPods)
-	run(prom.TrafficLatency(spec.Metrics, sel, spec.Window), &a.latency, &a.errLat)
-	wg.Wait()
-
 	src := i.source()
 	switch {
-	case errors.Is(a.errIn, client.ErrMetricsPending):
+	case errors.Is(err, client.ErrMetricsPending):
 		// Not an answer yet: the caller may still hold a good one.
 		return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LanePending, Reason: slow, Source: src}
-	case a.errIn != nil:
-		return noData(&t, flow.BasisRequests, src, reasonOf(a.errIn))
+	case err != nil:
+		return noData(&t, flow.BasisRequests, src, reasonOf(err))
+	case len(aa) != 4:
+		return noData(&t, flow.BasisRequests, src, "prometheus: incomplete answer")
 	}
 
 	s := flow.Sample{
@@ -124,22 +109,15 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample {
 		Basis:   flow.BasisRequests,
 		State:   flow.LaneLive,
 		Source:  src,
-		At:      a.inbound.At,
-		Inbound: bySource(a.inbound.Vec),
+		At:      aa[0].At,
+		Inbound: bySource(aa[0].Vec),
+		Errors:  bySource(aa[1].Vec),
+		PerPod:  i.byPod(&spec, aa[2].Vec),
 	}
-	if a.errErrs == nil {
-		s.Errors = bySource(a.errs.Vec)
-	}
-	if a.errPods == nil {
-		s.PerPod = i.byPod(&spec, a.pods.Vec)
-	}
-	if a.errLat == nil {
-		s.P50, s.P99 = latencies(a.latency.Vec)
-	}
-
-	for _, st := range []error{a.inbound.Stale, a.errs.Stale, a.pods.Stale, a.latency.Stale} {
-		if st != nil {
-			s.State, s.Reason = flow.LaneStale, reasonOf(st)
+	s.P50, s.P99 = latencies(aa[3].Vec)
+	for k := range aa {
+		if aa[k].Stale != nil {
+			s.State, s.Reason = flow.LaneStale, reasonOf(aa[k].Stale)
 			break
 		}
 	}
