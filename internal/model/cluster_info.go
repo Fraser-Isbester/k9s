@@ -82,6 +82,8 @@ type GPUMeta struct {
 	IdleKnown bool
 	// Reporting is the number of clusters that told what their GPUs are.
 	Reporting int
+	// Late is how many of them did not answer the last time they were asked.
+	Late int
 }
 
 // newGPUMeta returns what a sum of GPUs tells, nil if there are none.
@@ -139,6 +141,9 @@ type FleetMeta struct {
 	Cpu, Mem int
 	// Measured counts the members that reported their usage.
 	Measured int
+	// Late counts those of them that did not answer the last time they were
+	// asked: their figures are from before.
+	Late int
 	// GPU tells what the GPUs of the members add up to. It is nil if they have
 	// none.
 	GPU *GPUMeta
@@ -170,7 +175,7 @@ func fleetDiffers(a, b *FleetMeta) bool {
 		return a != b
 	}
 
-	return a.Name != b.Name || !slices.Equal(a.Members, b.Members) || gpuDiffers(a.GPU, b.GPU)
+	return a.Name != b.Name || a.Late != b.Late || !slices.Equal(a.Members, b.Members) || gpuDiffers(a.GPU, b.GPU)
 }
 
 // FleetRef is a cluster of the fleet, as the header fetches its details.
@@ -283,6 +288,19 @@ func (r rounds) take(name string, round uint64, final bool) bool {
 	}
 
 	return true
+}
+
+// late counts the figures that the current round did not tell: they are what
+// an earlier one did, kept for want of an answer.
+func late[V any](r rounds, held map[string]V, round uint64) int {
+	n := 0
+	for name := range held {
+		if r[name] < round {
+			n++
+		}
+	}
+
+	return n
 }
 
 // refreshWait is a refresh that callers queued behind a running one wait for.
@@ -430,29 +448,32 @@ wait:
 		})
 	}
 
-	c.setLoad(v, meta)
+	c.setLoad(v, meta, round)
 
 	sum := c.gpuTotal()
 	meta.GPU = newGPUMeta(sum, len(c.gpus))
+	if meta.GPU != nil {
+		meta.GPU.Late = late(c.gpuRound, c.gpus, round)
+	}
 
 	return meta
 }
 
 // setLoad tells the load of the fleet in its meta. The lock is held.
-func (c *ClusterInfo) setLoad(v *FleetView, meta *FleetMeta) {
+func (c *ClusterInfo) setLoad(v *FleetView, meta *FleetMeta, round uint64) {
 	// The load of a fleet is its total usage over its total capacity, not the
 	// mean of its clusters' percentages: big clusters weigh more.
 	var mx client.ClusterMetrics
 	for _, l := range c.loads {
 		mx.Add(&l)
 	}
-	meta.Measured = len(c.loads)
+	meta.Measured, meta.Late = len(c.loads), late(c.loadRound, c.loads, round)
 	meta.Cpu, meta.Mem = client.ToPercentage(mx.UsedCPU, mx.AllocCPU), client.ToPercentage(mx.UsedMEM, mx.AllocMEM)
 	if c.settling(v) {
 		// A figure over the members that answered first is not the fleet's.
-		meta.Measured, meta.Cpu, meta.Mem = 0, 0, 0
+		meta.Measured, meta.Late, meta.Cpu, meta.Mem = 0, 0, 0, 0
 		if p := c.prevFleet(); p != nil {
-			meta.Measured, meta.Cpu, meta.Mem = p.Measured, p.Cpu, p.Mem
+			meta.Measured, meta.Late, meta.Cpu, meta.Mem = p.Measured, p.Late, p.Cpu, p.Mem
 		}
 	}
 }
@@ -498,14 +519,20 @@ func (c *ClusterInfo) fetchMember(ctx context.Context, m *FleetRef, round uint64
 		// An answer that comes after a later round has told better is dropped;
 		// one that comes late and finds nothing newer stands.
 		if c.loadRound.take(m.Name, round, err == nil || ctx.Err() == nil) {
-			if ctx.Err() == nil {
-				// Not having answered in time is not an answer.
+			if err == nil || ctx.Err() == nil {
+				// Not having answered in time is not an answer; a usage that
+				// came late is.
 				c.answered[m.Name] = struct{}{}
 			}
-			if err != nil {
-				delete(c.loads, m.Name)
-			} else {
+			switch {
+			case err == nil:
 				c.loads[m.Name] = mx
+			case ctx.Err() == nil:
+				// The member says it has no usage to tell.
+				delete(c.loads, m.Name)
+			default:
+				// It did not answer in time, which tells nothing: the figure
+				// of an earlier round stays, and is shown as late.
 			}
 		}
 		c.mx.Unlock()
@@ -534,11 +561,15 @@ func (c *ClusterInfo) fetchGPU(ctx context.Context, m *FleetRef, round uint64) {
 	if !c.gpuRound.take(m.Name, round, err == nil || ctx.Err() == nil) {
 		return
 	}
-	if err != nil {
+	switch {
+	case err == nil:
+		c.gpus[m.Name] = sum
+	case ctx.Err() == nil:
 		delete(c.gpus, m.Name)
-		return
+	default:
+		// Not answering in time tells nothing: what an earlier round told
+		// stays, and is shown as late.
 	}
-	c.gpus[m.Name] = sum
 }
 
 // gpuTotal adds up the GPUs of the members. The lock is held.

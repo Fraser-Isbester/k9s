@@ -91,6 +91,102 @@ func TestFleetMetaLateAnswerStandsWhenNothingNewer(t *testing.T) {
 	assert.Equal(t, 1, c.fleetMeta(view).Measured)
 }
 
+// A member that stops answering keeps its last figures, told as late, until
+// it answers again.
+func TestFleetMetaTimeoutKeepsTheFigureAsLate(t *testing.T) {
+	c := newFleetInfo(50 * time.Millisecond)
+	var hung atomic.Bool
+	wait := func(ctx context.Context) error {
+		if !hung.Load() {
+			return nil
+		}
+		<-ctx.Done()
+
+		return ctx.Err()
+	}
+	view := &FleetView{Members: []FleetRef{{
+		Name: "m", Health: fleet.Ready, Version: ver("v1"),
+		Load: func(ctx context.Context) (client.ClusterMetrics, error) {
+			return cpuLoad(100), wait(ctx)
+		},
+		GPU: func(ctx context.Context) (gpu.Summary, error) {
+			return gpu.Summary{Alloc: 2, Total: 4}, wait(ctx)
+		},
+	}}}
+
+	meta := c.fleetMeta(view)
+	require.Equal(t, 1, meta.Measured)
+	require.Zero(t, meta.Late)
+	require.Zero(t, meta.GPU.Late)
+
+	hung.Store(true)
+	meta = c.fleetMeta(view)
+	c.stragglers.Wait()
+	assert.Equal(t, 1, meta.Measured, "the figure stays")
+	assert.Equal(t, 10, meta.Cpu)
+	assert.Equal(t, 1, meta.Late)
+	require.NotNil(t, meta.GPU)
+	assert.Equal(t, 4, meta.GPU.Total)
+	assert.Equal(t, 1, meta.GPU.Late)
+
+	hung.Store(false)
+	meta = c.fleetMeta(view)
+	assert.Equal(t, 1, meta.Measured)
+	assert.Zero(t, meta.Late, "an answer clears the mark")
+	assert.Zero(t, meta.GPU.Late)
+}
+
+// The answer of round N that came during round N+1 is not round N+1's: when
+// that one times out too the figure stays, as late.
+func TestFleetMetaLateAnswerThenTimeoutIsLate(t *testing.T) {
+	c := newFleetInfo(50 * time.Millisecond)
+	gate := make(chan struct{})
+	slow := &FleetView{Members: []FleetRef{{
+		Name: "m", Health: fleet.Ready, Version: ver("v1"),
+		Load: func(context.Context) (client.ClusterMetrics, error) {
+			<-gate
+			return cpuLoad(100), nil
+		},
+	}}}
+	hung := &FleetView{Members: []FleetRef{{
+		Name: "m", Health: fleet.Ready, Version: ver("v1"),
+		Load: func(ctx context.Context) (client.ClusterMetrics, error) {
+			<-ctx.Done()
+			return client.ClusterMetrics{}, ctx.Err()
+		},
+	}}}
+
+	c.fleetMeta(slow)
+	close(gate)
+	c.stragglers.Wait()
+
+	meta := c.fleetMeta(hung)
+	assert.Equal(t, 1, meta.Measured)
+	assert.Equal(t, 1, meta.Late)
+}
+
+// A member that says it has nothing to tell is believed: no figure stays.
+func TestFleetMetaFailureDropsTheFigure(t *testing.T) {
+	c := newFleetInfo(time.Second)
+	var failing atomic.Bool
+	view := &FleetView{Members: []FleetRef{{
+		Name: "m", Health: fleet.Ready, Version: ver("v1"),
+		Load: func(context.Context) (client.ClusterMetrics, error) {
+			if failing.Load() {
+				return client.ClusterMetrics{}, errors.New("no metrics")
+			}
+
+			return cpuLoad(100), nil
+		},
+	}}}
+
+	require.Equal(t, 1, c.fleetMeta(view).Measured)
+	failing.Store(true)
+	meta := c.fleetMeta(view)
+	assert.Zero(t, meta.Measured)
+	assert.Zero(t, meta.Late)
+}
+
 func TestRefreshCoalescesCallers(t *testing.T) {
 	c := newFleetInfo(time.Second)
 	var rounds atomic.Int32
