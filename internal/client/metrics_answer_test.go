@@ -347,3 +347,60 @@ func TestQueryAnswerSeesTheSourceRecoverWithinMaxAge(t *testing.T) {
 	require.NoError(t, a.Stale)
 	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
 }
+
+// MixedClusters is for queries that tell clusters apart themselves: their
+// answers may well carry several.
+func TestQueryBatchMixedClustersTakesSeriesOfSeveral(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) { s.Matchers = "" })
+	e.cluster.SetPrometheus(promNS, promSvc, func(string) (int, string) {
+		return 200, vec(
+			fakecluster.PromSample{Labels: map[string]string{"cluster": "a"}, Value: "1"},
+			fakecluster.PromSample{Labels: map[string]string{"cluster": "b"}, Value: "2"},
+		)
+	})
+	ctx := context.Background()
+
+	aa, err := e.mx.QueryBatch(ctx, client.Batch{MixedClusters: true}, answerQ)
+	require.NoError(t, err)
+	assert.Len(t, aa[0].Vec, 2)
+
+	// The same cached answer is still refused to a batch that needs one cluster.
+	_, err = e.mx.QueryBatch(ctx, client.Batch{}, answerQ)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "matchers required")
+}
+
+// What is known to be broken is not hidden by a query that is only slow.
+func TestQueryBatchFailureOutranksPending(t *testing.T) {
+	const slowQ, deadQ = `sum(slow)`, `sum(dead)`
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.Matchers = `cluster="c1"`
+		s.Wait = 30 * time.Millisecond
+	})
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if strings.Contains(q, "dead") {
+			return 500, "boom"
+		}
+		time.Sleep(300 * time.Millisecond)
+		return oneSample(q)
+	})
+
+	_, err := e.mx.QueryBatch(context.Background(), client.Batch{}, slowQ, deadQ)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, client.ErrMetricsPending)
+	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+}
+
+// An answer is as old as its request, however long the response took.
+func TestQueryAnswerIsStampedWhenAsked(t *testing.T) {
+	e := newPromEnv(t, false, nil)
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		time.Sleep(150 * time.Millisecond)
+		return oneSample(q)
+	})
+
+	before := time.Now()
+	a, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
+	require.NoError(t, err)
+	assert.Less(t, a.At.Sub(before), 100*time.Millisecond)
+}
