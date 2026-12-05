@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/flow"
+	"github.com/derailed/k9s/internal/flow/source"
+	"github.com/derailed/k9s/internal/istio"
+	"github.com/derailed/k9s/internal/model"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+)
+
+// factoryGen identifies the informers a subscription was made on.
+type factoryGen struct {
+	f any
+	n uint64
+}
+
+// flowSubscriber is what a factory offers to be woken by changes of the objects
+// it watches, see watch.Factory.
+type flowSubscriber interface {
+	Subscribe(gvr *client.GVR, ns string, fn func(key string)) (cancel func(), err error)
+	// Generation changes when the factory drops its informers, and the
+	// subscriptions with them.
+	Generation() uint64
+}
+
+// flowSynced is what a factory tells of its caches.
+type flowSynced interface {
+	HasSynced(gvr *client.GVR, ns string) (bool, error)
+}
+
+// meshFlowCluster is a member of the mesh as the flow model reads it: its pods
+// and service come from the informers of its session, its traffic from its own
+// metrics source. Nothing else is read, and no secret is.
+type meshFlowCluster struct {
+	member istio.Member
+	ref    flow.ClusterRef
+	rootNS string
+	cache  *istio.Cache
+}
+
+var _ model.FlowCluster = (*meshFlowCluster)(nil)
+
+// newMeshFlowCluster returns a member of the mesh as a cluster to follow a
+// service on. ref names it; its mesh ID is found out through the cache.
+func newMeshFlowCluster(m *istio.Member, ref flow.ClusterRef, rootNS string, cache *istio.Cache) *meshFlowCluster {
+	return &meshFlowCluster{member: *m, ref: ref, rootNS: rootNS, cache: cache}
+}
+
+// Ref implements model.FlowCluster.
+func (c *meshFlowCluster) Ref() flow.ClusterRef { return c.ref }
+
+// Ready implements model.FlowCluster.
+func (c *meshFlowCluster) Ready() error {
+	switch {
+	case c.member.Factory == nil:
+		return errors.New("not connected")
+	case !c.member.Ready:
+		return fmt.Errorf("cluster %s", c.member.Health)
+	}
+
+	return nil
+}
+
+// Generation implements model.FlowCluster.
+func (c *meshFlowCluster) Generation() any {
+	g := factoryGen{f: c.member.Factory}
+	if s, ok := c.member.Factory.(flowSubscriber); ok {
+		g.n = s.Generation()
+	}
+
+	return g
+}
+
+// Watch implements model.FlowCluster.
+func (c *meshFlowCluster) Watch(svc flow.ServiceRef, fn func()) (cancel func(), err error) {
+	sub, ok := c.member.Factory.(flowSubscriber)
+	if !ok {
+		return nil, errors.New("the cluster does not tell of changes")
+	}
+	var cancels []func()
+	undo := func() {
+		for _, c := range cancels {
+			c()
+		}
+	}
+	for _, gvr := range []*client.GVR{client.PodGVR, client.SvcGVR} {
+		cn, err := sub.Subscribe(gvr, svc.Namespace, func(string) { fn() })
+		if err != nil {
+			undo()
+			return nil, fmt.Errorf("%s: %w", gvr.R(), err)
+		}
+		cancels = append(cancels, cn)
+	}
+
+	return undo, nil
+}
+
+// Membership implements model.FlowCluster. It reads the caches only, and says
+// they are not synced rather than asking the cluster. Why they can't be read
+// is an error, not a lack of pods.
+func (c *meshFlowCluster) Membership(svc flow.ServiceRef) (pods []flow.PodInfo, ok bool, err error) {
+	f := c.member.Factory
+	if f == nil {
+		return nil, false, errors.New("not connected")
+	}
+	if s, has := f.(flowSynced); has {
+		for _, gvr := range []*client.GVR{client.SvcGVR, client.PodGVR} {
+			synced, herr := s.HasSynced(gvr, svc.Namespace)
+			if herr != nil {
+				return nil, false, fmt.Errorf("%s: %w", gvr.R(), herr)
+			}
+			if !synced {
+				return nil, false, nil
+			}
+		}
+	}
+
+	o, err := f.Get(client.SvcGVR, client.FQN(svc.Namespace, svc.Name), false, nil)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, true, &model.FlowNoService{Service: svc}
+		}
+
+		return nil, true, err
+	}
+	u, isU := o.(*unstructured.Unstructured)
+	if !isU {
+		return nil, true, fmt.Errorf("unexpected service object %T", o)
+	}
+	sel, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
+	if len(sel) == 0 {
+		return nil, true, nil
+	}
+
+	oo, err := f.List(client.PodGVR, svc.Namespace, false, labels.SelectorFromSet(sel))
+	if err != nil {
+		return nil, true, err
+	}
+	for _, o := range oo {
+		if p, isU := o.(*unstructured.Unstructured); isU && podCounts(p) {
+			pods = append(pods, flow.PodInfo{Name: p.GetName(), Ready: podReady(p)})
+		}
+	}
+	slices.SortFunc(pods, func(a, b flow.PodInfo) int { return strings.Compare(a.Name, b.Name) })
+
+	return pods, true, nil
+}
+
+// podCounts is false for the pods that are done: they take no traffic.
+func podCounts(p *unstructured.Unstructured) bool {
+	phase, _, _ := unstructured.NestedString(p.Object, "status", "phase")
+
+	return phase != "Succeeded" && phase != "Failed"
+}
+
+func podReady(p *unstructured.Unstructured) bool {
+	cc, _, _ := unstructured.NestedSlice(p.Object, "status", "conditions")
+	for _, c := range cc {
+		m, ok := c.(map[string]any)
+		if ok && m["type"] == "Ready" {
+			return m["status"] == "True"
+		}
+	}
+
+	return false
+}
+
+// MeshID implements model.FlowCluster.
+func (c *meshFlowCluster) MeshID(ctx context.Context) string {
+	if c.cache == nil || c.member.Factory == nil {
+		return ""
+	}
+	id, err := c.cache.Identify(ctx, c.member.Name, c.member.Factory, c.rootNS)
+	if err != nil {
+		return ""
+	}
+
+	return id.ClusterID
+}
+
+// metrics is the metrics source of the cluster, or nil if it is not connected.
+func (c *meshFlowCluster) metrics() *client.MetricsServer {
+	if c.member.Factory == nil {
+		return nil
+	}
+	cl := c.member.Factory.Client()
+	if cl == nil {
+		return nil
+	}
+
+	return client.DialMetrics(cl)
+}
+
+// Target implements model.FlowCluster.
+func (c *meshFlowCluster) Target(svc flow.ServiceRef) source.Target {
+	t := source.Target{Cluster: c.ref, Service: svc}
+	if ms := c.metrics(); ms != nil {
+		if sp := ms.Spec(); sp != nil {
+			t.HasProm, t.Matchers, t.StaleAfter = true, sp.Matchers, sp.StaleWindow()
+		}
+	}
+
+	return t
+}
+
+// notConnected reads nothing, and says so.
+type notConnected struct{}
+
+func (notConnected) Sample(_ context.Context, t source.Target) flow.Sample { //nolint:gocritic // the interface passes a value.
+	return flow.Sample{Cluster: t.Cluster, State: flow.LaneDown, Reason: "not connected"}
+}
+
+// Sampler implements model.FlowCluster. It reads the metrics source of this
+// cluster and no other.
+func (c *meshFlowCluster) Sampler(spec client.TrafficSpec) model.FlowSampler { //nolint:gocritic // the spec is a value, as the config gives it.
+	ms := c.metrics()
+	if ms == nil {
+		return notConnected{}
+	}
+
+	return &source.Strategy{Tiers: []source.Source{&source.Istio{Q: ms, Spec: spec, Status: ms.Status}}}
+}

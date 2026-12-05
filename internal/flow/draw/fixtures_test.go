@@ -14,7 +14,7 @@ var (
 	now = time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	svc = flow.ServiceRef{Namespace: "bookinfo", Name: "reviews"}
 
-	fixtureNames = []string{"live", "partial", "down", "cpuproxy", "idle"}
+	fixtureNames = []string{"live", "partial", "down", "cpuproxy", "idle", "failed", "shared"}
 	laneNames    = []string{"us-east", "eu-west", "ap-south"}
 	podSuffixes  = []string{"x7k2p", "m4t9q", "b8w3z", "h2n6c", "d5r1v", "f9j4s", "k3l8y"}
 	podCounts    = map[string]int{"us-east": 7, "eu-west": 4, "ap-south": 3}
@@ -104,6 +104,10 @@ func histories() map[string]*flow.Ring {
 
 // fixture is one of the situations the goldens capture.
 func fixture(kind string) (flow.Snapshot, Cursor) {
+	mm := members()
+	if kind == "shared" {
+		mm[0].Ref.MeshID, mm[1].Ref.MeshID = "Kubernetes", "Kubernetes"
+	}
 	samples := map[string]flow.Sample{}
 	cur := Cursor{Lane: 0, Pod: -1}
 	switch kind {
@@ -135,6 +139,22 @@ func fixture(kind string) (flow.Snapshot, Cursor) {
 			At: now.Add(-2 * time.Second), CPU: flow.Some(320), PerPod: perPod("ap-south", 320),
 		}
 		cur = Cursor{Lane: 1, Pod: 0}
+	case "failed":
+		samples["us-east"], samples["ap-south"] = usEast(), apSouth()
+		samples["eu-west"] = flow.Sample{
+			Cluster: cluster("eu-west"), Basis: flow.BasisRequests, State: flow.LaneFailed,
+			Reason: "prometheus: forbidden", Source: "prom",
+		}
+		cur = Cursor{Lane: 1, Pod: -1}
+	case "shared":
+		// Two clusters that Istio left with its default ID, and one that has its own.
+		samples["us-east"], samples["eu-west"], samples["ap-south"] = usEast(), euWest(), apSouth()
+		for _, n := range []string{"us-east", "eu-west"} {
+			s := samples[n]
+			s.Inbound = map[string]float64{"Kubernetes": 100, "ap-south": 20}
+			samples[n] = s
+		}
+		cur = Cursor{Lane: 2, Pod: -1}
 	case "idle":
 		for _, n := range laneNames {
 			samples[n] = liveSample(n, map[string]float64{}, map[string]float64{}, 0, 0, 0)
@@ -144,5 +164,5 @@ func fixture(kind string) (flow.Snapshot, Cursor) {
 		}
 	}
 
-	return flow.Assemble(svc, now, 5*time.Second, time.Minute, members(), samples, histories()), cur
+	return flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, samples, histories()), cur
 }

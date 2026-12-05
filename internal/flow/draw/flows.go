@@ -55,7 +55,7 @@ func (r *renderer) flowList(y, h int) {
 	st, dim := r.fg(r.p.Header), r.fg(r.p.Dim)
 	fw := 3
 	for _, f := range r.s.Flows {
-		fw = max(fw, len([]rune(r.name(f.From))), len([]rune(r.name(f.To))))
+		fw = max(fw, width(r.name(f.From)), width(r.name(f.To)))
 	}
 	fw = min(fw, 16)
 	x := r.x0 + flowIndent
@@ -79,8 +79,19 @@ func (r *renderer) flowList(y, h int) {
 		r.fit(x+fw+3, row, fw, r.name(f.To), r.fg(r.p.lane(f.To)))
 		r.right(wx, row, weightW, percent(f.Weight), r.fg(r.p.Fg))
 		r.right(rx, row, rpsW, rate(f.RPS), r.fg(r.p.Fg))
+		note := ""
 		if f.From != f.To && r.isLane(f.From) {
-			r.text(rx+rpsW+2, row, "east-west", dim)
+			note = "east-west"
+		}
+		if f.Stale {
+			note = strings.TrimPrefix(note+" · stale", " · ")
+		}
+		if note != "" {
+			st := dim
+			if f.Stale {
+				st = r.fg(r.p.Pending)
+			}
+			r.fit(rx+rpsW+2, row, r.end-(rx+rpsW+2), note, st)
 		}
 	}
 	if more := len(r.s.Flows) - len(shown); more > 0 && rows > 0 {
@@ -124,14 +135,14 @@ func (r *renderer) matrix(y, h int) {
 	srcs := r.sources()
 	fw := 4
 	for _, s := range srcs {
-		fw = max(fw, len([]rune(r.name(s))))
+		fw = max(fw, width(r.name(s)))
 	}
 	fw = min(fw, 16)
 	x := r.x0 + flowIndent
 
-	weights := map[[2]string]float64{}
+	weights := map[[2]string]flow.Flow{}
 	for _, f := range r.s.Flows {
-		weights[[2]string{f.From, f.To}] = f.Weight
+		weights[[2]string{f.From, f.To}] = f
 	}
 
 	r.text(r.x0, y, "FLOWS", st)
@@ -140,7 +151,7 @@ func (r *renderer) matrix(y, h int) {
 	widths := make([]int, len(r.s.Lanes))
 	for j := range r.s.Lanes {
 		name := r.name(r.s.Lanes[j].Cluster.Name)
-		widths[j] = max(len([]rune(name))+2, 5) + 2
+		widths[j] = max(width(name)+2, 5) + 2
 		r.right(cx, y, widths[j], "→ "+name, st)
 		cx += widths[j]
 	}
@@ -156,9 +167,13 @@ func (r *renderer) matrix(y, h int) {
 		for j := range r.s.Lanes {
 			dst := &r.s.Lanes[j]
 			text, style := none, dim
-			switch w, ok := weights[[2]string{s, dst.Cluster.Name}]; {
+			switch f, ok := weights[[2]string{s, dst.Cluster.Name}]; {
 			case ok:
-				text, style = percent(w), r.fg(r.p.Fg)
+				text, style = percent(f.Weight), r.fg(r.p.Fg)
+				if f.Stale {
+					// A flow of a lane that is not read now: what it was.
+					text, style = "~"+text, r.fg(r.p.Pending)
+				}
 			case !hasInbound(dst):
 				text = "n/a"
 			}
@@ -189,7 +204,11 @@ func (r *renderer) flowLine(y int) {
 	short := shortNames(names)
 	var parts []string
 	for _, f := range r.s.Flows {
-		parts = append(parts, short[r.name(f.From)]+"→"+short[r.name(f.To)]+" "+percent(f.Weight))
+		w := percent(f.Weight)
+		if f.Stale {
+			w = "~" + w
+		}
+		parts = append(parts, short[r.name(f.From)]+"→"+short[r.name(f.To)]+" "+w)
 	}
 	r.fit(x, y, r.end-x, strings.Join(parts, "  "), r.fg(r.p.Fg))
 }

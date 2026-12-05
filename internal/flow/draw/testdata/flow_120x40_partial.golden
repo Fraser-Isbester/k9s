@@ -1,17 +1,17 @@
 ┌────────────────────────── flow(bookinfo/reviews)[3 clusters · rps · 1m window · every 5s] ───────────────────────────┐ |b1faaa24
 │   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │ |6d4c85fa
-│ ▶ us-east   ██████████████████████░░░░░░░░░░░░░░  61%     412.3   0.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |46fa3c03
+│ ▶ us-east   ████████████████████████████████████ 100%     412.3   0.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |4213a840
 │     7 pods  ▫▪■▪■▫□                                                                                                  │ |365fd804
-│   eu-west   ██████████████░░░░░░░░░░░░░░░░░░░░░░  39%     263.0   2.1%   15ms 1.40s  ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |1ba935dc
+│   eu-west   stale                                   –     263.0   2.1%   15ms 1.40s  ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |7bc259be
 │     4 pods  ■!▪▫                                                                                  stale · slow (>2s) │ |cc97488a
 │   ap-south  no data · prometheus: matchers required                                  ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |1e2d5bbd
 │     3 pods  ···                                                                                                      │ |0ebc058c
 │                                                                                                                      │ |b94e6487
 │ FLOWS  src → dst            weight       rps                                                                         │ |ed8521f5
 │        us-east  → us-east      86%     354.3                                                                         │ |e5656617
-│        eu-west  → eu-west      81%     213.0                                                                         │ |8ec07c99
-│        ap-south → eu-west      19%      50.0  east-west                                                              │ |ddb10ccd
-│        eu-west  → us-east      12%      50.0  east-west                                                              │ |ae7390ec
+│        eu-west  → eu-west      81%     213.0  stale                                                                  │ |e0abfde9
+│        ap-south → eu-west      19%      50.0  east-west · stale                                                      │ |b790dd01
+│        eu-west  → us-east      12%      50.0  east-west · stale                                                      │ |f7ba4f62
 │        unknown  → us-east       2%       8.0                                                                         │ |79aaa4ea
 │                                                                                                                      │ |b94e6487
 │                                                                                                                      │ |b94e6487
@@ -36,5 +36,5 @@
 │                                                                                                                      │ |b94e6487
 │                                                                                                                      │ |b94e6487
 │                                                                                                                      │ |b94e6487
-│ share of 2/3 clusters (partial)                                        ▶ us-east · reviews-v1-6~c7b54-f9j4s 88.4 rps │ |96a6e21d
+│ share of 1/3 clusters · 1 stale · 1 no data                            ▶ us-east · reviews-v1-6~c7b54-f9j4s 88.4 rps │ |e06c40c7
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ |f106c13a

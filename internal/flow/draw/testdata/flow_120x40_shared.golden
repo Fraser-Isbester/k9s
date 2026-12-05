@@ -1,0 +1,40 @@
+┌────────────────────────── flow(bookinfo/reviews)[3 clusters · rps · 1m window · every 5s] ───────────────────────────┐ |b1faaa24
+│   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │ |6d4c85fa
+│   us-east   █████████████░░░░░░░░░░░░░░░░░░░░░░░  36%     120.0   1.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |c46d0ad2
+│     7 pods  ▫▪■▪■▫□                                                                                                  │ |016cf15a
+│   eu-west   █████████████░░░░░░░░░░░░░░░░░░░░░░░  36%     120.0   4.6%   15ms 1.40s  ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |0f0672e5
+│     4 pods  ■!▪▫                                                                                                     │ |6aad22e5
+│ ▶ ap-south  ██████████░░░░░░░░░░░░░░░░░░░░░░░░░░  27%      90.5   0.0%   31ms 210ms  ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |94d5c152
+│     3 pods  ▫▫□                                                                                                      │ |fb6f86f2
+│                                                                                                                      │ |b94e6487
+│ FLOWS  src → dst                weight       rps                                                                     │ |af13ceb2
+│        Kubernetes → eu-west        83%     100.0                                                                     │ |62df79d8
+│        Kubernetes → us-east        83%     100.0                                                                     │ |219a4b15
+│        ap-south   → ap-south      100%      90.5                                                                     │ |ed735eeb
+│        ap-south   → eu-west        17%      20.0  east-west                                                          │ |0f7b9499
+│        ap-south   → us-east        17%      20.0  east-west                                                          │ |ce5505cf
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│                                                                                                                      │ |b94e6487
+│ mesh ID "Kubernetes" shared by eu-west, us-east: not attributed                                                      │ |b1716354
+│ share of all 3 clusters                                                                            ▶ ap-south · prom │ |7e5c89e6
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ |f106c13a

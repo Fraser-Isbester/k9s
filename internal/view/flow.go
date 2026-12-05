@@ -141,6 +141,10 @@ func (f *Flow) Draw(screen tcell.Screen) {
 	for cy := range c.H {
 		for cx := range c.W {
 			cell := c.At(cx, cy)
+			if cell.R == 0 {
+				// The second cell of a wide rune: the screen has it already.
+				continue
+			}
 			screen.SetContent(x+cx, y+cy, cell.R, nil, cell.S)
 		}
 	}
@@ -174,7 +178,12 @@ func (s *flowSink) FlowFailed(err error) {
 	})
 }
 
+// setSnapshot shows a snapshot, unless a newer one was shown: the changes are
+// queued from the goroutines of the model, and may arrive out of order.
 func (f *Flow) setSnapshot(s *flow.Snapshot) {
+	if f.snap != nil && s.Seq != 0 && s.Seq <= f.snap.Seq {
+		return
+	}
 	f.snap = s
 	f.cur = clampCursor(f.cur, s)
 }
@@ -268,7 +277,8 @@ func (f *Flow) enterCmd(evt *tcell.EventKey) *tcell.EventKey {
 		}
 	}
 
-	f.Stop()
+	// The view is not stopped here: the page stack does it when something is
+	// pushed over it, and what is shown may be nothing but a flash.
 	if f.cur.Pod >= 0 && f.cur.Pod < len(l.Pods) {
 		f.showPod(cluster, l.Pods[f.cur.Pod].Name)
 		return nil
@@ -308,7 +318,6 @@ func exactFilter(name string) string {
 
 // trafficCmd shows the static configuration of the service in every cluster.
 func (f *Flow) trafficCmd(*tcell.EventKey) *tcell.EventKey {
-	f.Stop()
 	f.app.gotoResource(fmt.Sprintf("%s %s", client.TrafficGVR, trafficFilter(client.FQN(f.svc.Namespace, f.svc.Name))), "", false, true)
 
 	return nil
@@ -325,7 +334,6 @@ func (f *Flow) driftCmd(evt *tcell.EventKey) *tcell.EventKey {
 	d := newDrift(client.DriftGVR, []string{"Deployment"})
 	d.SetFilter(exactFilter(workloadOf(l.Pods[f.cur.Pod].Name)), true)
 
-	f.Stop()
 	if err := f.app.inject(d, false); err != nil {
 		f.app.Flash().Err(err)
 	}
@@ -358,7 +366,8 @@ func (f *Flow) Start() {
 	f.model.Start(context.Background())
 }
 
-// Stop ends the model, which returns once its goroutines ended.
+// Stop ends the model. It does not wait for its goroutines: it is called on
+// the thread of the screen.
 func (f *Flow) Stop() {
 	if f.sink == nil {
 		return

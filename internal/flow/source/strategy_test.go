@@ -63,11 +63,28 @@ func TestStrategyDoesNotFallBackOnAProbeError(t *testing.T) {
 
 	got := s.Sample(context.Background(), target())
 
-	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.Equal(t, flow.LaneFailed, got.State)
 	assert.Equal(t, "prometheus: connection refused", got.Reason)
 	assert.Equal(t, flow.BasisRequests, got.Basis, "the lane keeps the meaning it has")
 	assert.Zero(t, second.probes, "a lane whose probe failed must not turn into another kind of lane")
 	assert.Zero(t, second.samples)
+}
+
+// A probe that is still being answered says nothing about the service: the lane
+// is pending, so that whoever holds a good sample may go on showing it.
+func TestStrategyProbeStillPendingIsPendingNotNoData(t *testing.T) {
+	first := &tier{basis: flow.BasisRequests, err: client.ErrMetricsPending}
+	s := &source.Strategy{Tiers: []source.Source{first}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LanePending, got.State)
+	assert.Equal(t, flow.BasisRequests, got.Basis)
+	assert.Contains(t, got.Reason, "slow")
+	assert.Zero(t, first.samples)
+
+	first.err, first.ok = nil, true
+	assert.Equal(t, flow.LaneLive, s.Sample(context.Background(), target()).State, "it is asked again")
 }
 
 func TestStrategyAsksAgainAfterAProbeError(t *testing.T) {

@@ -8,8 +8,8 @@ package source
 
 import (
 	"context"
-	"errors"
 	"strings"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/flow"
@@ -31,6 +31,9 @@ type Target struct {
 	Matchers string
 	// HasProm is true if the cluster's metrics source can run queries.
 	HasProm bool
+	// StaleAfter is how long the source serves its last good answer when it
+	// fails or is slow. Past it, nothing it said holds.
+	StaleAfter time.Duration
 }
 
 // Source measures the traffic of a service from one kind of data.
@@ -46,31 +49,14 @@ type Source interface {
 	Sample(ctx context.Context, t Target) flow.Sample
 }
 
-// maxReason bounds a reason, which is shown on one line of a lane.
-const maxReason = 80
+// slow is the reason of a sample that is still being answered.
+const slow = "slow: prometheus is still answering"
 
-// reasonOf words an error for a lane: the most specific message of its chain,
-// which says what failed without repeating how the call got there.
+// reasonOf words an error of the metrics source for a lane.
 func reasonOf(err error) string {
-	switch {
-	case err == nil:
-		return ""
-	case errors.Is(err, context.DeadlineExceeded):
-		return "prometheus: timeout"
-	case errors.Is(err, context.Canceled):
-		return "prometheus: canceled"
-	}
-
-	inner := err
-	for u := errors.Unwrap(inner); u != nil; u = errors.Unwrap(inner) {
-		inner = u
-	}
-	msg := strings.Join(strings.Fields(inner.Error()), " ")
-	if !strings.HasPrefix(msg, "prometheus") {
+	msg := flow.Reason(err)
+	if msg != "" && !strings.HasPrefix(msg, "prometheus") {
 		msg = "prometheus: " + msg
-	}
-	if r := []rune(msg); len(r) > maxReason {
-		msg = string(r[:maxReason-1]) + "…"
 	}
 
 	return msg
@@ -79,4 +65,16 @@ func reasonOf(err error) string {
 // noData is the sample of a cluster that has nothing to tell of the service.
 func noData(t *Target, b flow.Basis, source, why string) flow.Sample {
 	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LaneNoData, Reason: why, Source: source}
+}
+
+// failed is the sample of a cluster whose source could not be read: it is not
+// the same as having nothing to say.
+func failed(t *Target, b flow.Basis, source string, err error) flow.Sample {
+	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LaneFailed, Reason: reasonOf(err), Source: source}
+}
+
+// pending is the sample of a source that has not answered yet: whoever holds a
+// good one may keep showing it.
+func pending(t *Target, b flow.Basis, source string) flow.Sample {
+	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LanePending, Reason: slow, Source: source}
 }

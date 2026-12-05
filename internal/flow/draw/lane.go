@@ -60,7 +60,7 @@ func (r *renderer) lane(y, i int, plan podPlan) {
 	if r.mode == Compact {
 		room := r.end - c.right - 2
 		note := staleNote(l)
-		if len([]rune(note)) > room {
+		if width(note) > room {
 			note = cut(strings.SplitN(note, " ", 2)[0], room)
 		}
 		r.text(c.right+2, y, note, r.fg(r.p.Pending))
@@ -90,15 +90,6 @@ func load(l *flow.Lane) string {
 	}
 
 	return known(l.RPS, rate)
-}
-
-// loadOf is the figure a lane is ranked by on its own basis.
-func loadOf(l *flow.Lane) flow.Measure {
-	if l.Basis == flow.BasisCPU {
-		return l.CPU
-	}
-
-	return l.RPS
 }
 
 func (r *renderer) errStyle(l *flow.Lane, num tcell.Style) tcell.Style {
@@ -140,7 +131,10 @@ func (r *renderer) share(y int, l *flow.Lane) {
 
 // noShare is what takes the place of a bar the lane cannot have.
 func (r *renderer) noShare(l *flow.Lane) string {
-	if v, ok := loadOf(l).Get(); ok && v == 0 {
+	if l.State == flow.LaneStale {
+		return "stale"
+	}
+	if v, ok := l.Load().Get(); ok && v == 0 {
 		return "idle"
 	}
 	if l.Basis != r.s.ShareBasis {
@@ -164,6 +158,8 @@ func (r *renderer) unavailable(y int, l *flow.Lane) {
 		word, st = "down", r.fg(r.p.Err)
 	case flow.LaneNoData:
 		word = "no data"
+	case flow.LaneFailed:
+		word, st = "failed", r.fg(r.p.Err)
 	default:
 	}
 	text := word
@@ -257,7 +253,7 @@ func (r *renderer) planPods(i int) podPlan {
 	room := r.end - r.cols.podsFrom
 	p := podPlan{restW: room, firstW: room, rows: 1, note: r.note(l)}
 	if p.note != "" {
-		if first := room - len([]rune(p.note)) - noteGap; first >= 4 {
+		if first := room - width(p.note) - noteGap; first >= 4 {
 			p.firstW = first
 		} else {
 			p.note = ""
@@ -313,7 +309,7 @@ func (r *renderer) pods(y, i int, p podPlan) {
 		r.text(x+1, row, fmt.Sprintf("+%d", p.hidden), dim)
 	}
 	if p.note != "" {
-		r.right(r.end-len([]rune(p.note)), y, len([]rune(p.note)), p.note, r.fg(r.p.Pending))
+		r.right(r.end-width(p.note), y, width(p.note), p.note, r.fg(r.p.Pending))
 	}
 }
 

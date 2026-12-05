@@ -339,3 +339,90 @@ func TestFlowNeedsAService(t *testing.T) {
 
 	require.ErrorIs(t, err, errFlowNeedsService)
 }
+
+// A key that shows nothing but a flash leaves the view as it was: running. It
+// is the page stack that stops a view, when another one is put over it.
+func TestFlowKeepsFollowingWhenWhereItGoesToFailsToShow(t *testing.T) {
+	e := flowApp(t)
+	a := e.app
+	ext := fakecluster.NewObject("v1", "Service", "shop", "ext")
+	ext.Object["spec"] = map[string]any{"type": "ExternalName", "externalName": "x.example.com"}
+	e.clusters["alpha"].Add(ext)
+
+	f := flowView(t, e)
+	f.Start()
+	defer f.Stop()
+	require.NotNil(t, f.sink)
+	f.svc = flow.ServiceRef{Namespace: "shop", Name: "ext"}
+	f.setSnapshot(snapshotOf())
+
+	t.Run("enter on a lane whose service has no pods", func(t *testing.T) {
+		f.cur = draw.Cursor{Lane: 0, Pod: -1}
+		before := a.Content.Top()
+
+		f.enterCmd(nil)
+
+		assert.Equal(t, before, a.Content.Top())
+		assert.Contains(t, nextFlash(t, a).Text, "external service")
+		assert.NotNil(t, f.sink, "the view goes on following")
+	})
+
+	t.Run("d where the traffic can't be shown", func(t *testing.T) {
+		f.trafficCmd(nil)
+
+		assert.NotNil(t, f.sink)
+	})
+
+	t.Run("shift-d on a lane with no pod", func(t *testing.T) {
+		f.cur = draw.Cursor{Lane: 0, Pod: -1}
+
+		f.driftCmd(nil)
+
+		assert.NotNil(t, f.sink)
+	})
+}
+
+// What the model tells may reach the screen out of order: an older picture does
+// not replace a newer one.
+func TestFlowDropsASnapshotOlderThanTheOneShown(t *testing.T) {
+	e := flowApp(t)
+	f := flowView(t, e)
+
+	newer, older := snapshotOf(), snapshotOf()
+	newer.Seq, older.Seq = 7, 6
+	f.setSnapshot(newer)
+	f.setSnapshot(older)
+	assert.Same(t, newer, f.snap)
+
+	later := snapshotOf()
+	later.Seq = 8
+	f.setSnapshot(later)
+	assert.Same(t, later, f.snap)
+}
+
+// Names that take two cells a character keep the frame where it is.
+func TestFlowDrawsWideNamesWithoutBreakingTheFrame(t *testing.T) {
+	e := flowApp(t)
+	f := flowView(t, e)
+	s := snapshotOf()
+	s.Lanes[0].Cluster.Name = "東京リージョン"
+	s.Lanes[0].Cluster.Display = "東京リージョン"
+	f.setSnapshot(s)
+
+	scr := tcell.NewSimulationScreen("")
+	require.NoError(t, scr.Init())
+	defer scr.Fini()
+	for _, w := range []int{80, 120} {
+		scr.SetSize(w, 40)
+		f.SetRect(0, 0, w, 40)
+		f.Draw(scr)
+		scr.Show()
+
+		cells, cw, h := scr.GetContents()
+		for y := 1; y < h-1; y++ {
+			c := cells[y*cw+cw-1].Runes
+			require.NotEmpty(t, c, "row %d at %d columns", y, w)
+			assert.Equal(t, '│', c[0], "right edge of row %d at %d columns", y, w)
+		}
+	}
+}

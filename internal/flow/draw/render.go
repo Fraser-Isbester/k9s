@@ -6,6 +6,7 @@ package draw
 import (
 	"fmt"
 	"image"
+	"strings"
 
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/tcell/v2"
@@ -106,10 +107,10 @@ func (r *renderer) frame() {
 	r.put(w-1, h-1, '┘', st)
 
 	title := r.title(w - 6)
-	left := (w - 2 - len([]rune(title)) - 2) / 2
+	left := (w - 2 - width(title) - 2) / 2
 	r.text(1+left, 0, " ", st)
 	r.text(2+left, 0, title, r.fg(r.p.Title))
-	r.text(2+left+len([]rune(title)), 0, " ", st)
+	r.text(2+left+width(title), 0, " ", st)
 }
 
 // title is the house format name(scope)[counts], the longest form that fits.
@@ -140,7 +141,7 @@ func (r *renderer) title(room int) string {
 		cands = []string{short + "]", head}
 	}
 	for _, c := range cands {
-		if len([]rune(c)) <= room {
+		if width(c) <= room {
 			return c
 		}
 	}
@@ -155,7 +156,13 @@ func (r *renderer) body() {
 		y++
 	}
 	statusY := r.c.H - 2
-	avail := statusY - y
+	// A shared mesh ID is told on a row of its own, where it can't be missed.
+	bottom := statusY
+	if warn := r.ambiguity(); warn != "" && statusY-y > len(r.s.Lanes)+1 {
+		bottom--
+		r.fit(r.x0, bottom, r.end-r.x0, warn, r.fg(r.p.Warn))
+	}
+	avail := bottom - y
 	plans := make([]podPlan, len(r.s.Lanes))
 	heights := make([]int, len(r.s.Lanes))
 	total := 0
@@ -232,26 +239,57 @@ func (r *renderer) status(y int) {
 	if detail == "" {
 		return
 	}
-	room := r.end - r.x0 - len([]rune(r.coverage())) - 3
+	room := r.end - r.x0 - width(r.coverage()) - 3
 	if room < 8 {
 		return
 	}
 	detail = cut(detail, room)
-	r.text(r.end-len([]rune(detail)), y, detail, r.fg(r.p.Title))
+	r.text(r.end-width(detail), y, detail, r.fg(r.p.Title))
 }
 
+// coverage says what the shares are over, and what the clusters that are not
+// in them are: every cluster is counted in exactly one place.
 func (r *renderer) coverage() string {
 	c := r.s.Coverage
+	var head string
 	switch {
 	case c.Total == 0:
 		return "no clusters"
-	case c.WithData == 0:
-		return "no cluster has data"
-	case c.WithData == c.Total:
+	case c.Live == c.Total:
 		return "share of all " + plural(c.Total, "cluster")
+	case c.Live == 0:
+		head = "no cluster is live"
+	default:
+		head = fmt.Sprintf("share of %d/%d clusters", c.Live, c.Total)
 	}
 
-	return fmt.Sprintf("share of %d/%d clusters (partial)", c.WithData, c.Total)
+	parts := []string{head}
+	for _, p := range []struct {
+		n    int
+		what string
+	}{
+		{c.Stale, "stale"}, {c.OtherBasis, "other basis"}, {c.NoData, "no data"},
+		{c.Failed, "failed"}, {c.Down, "down"}, {c.Pending, "pending"},
+	} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
+		}
+	}
+
+	return strings.Join(parts, " · ")
+}
+
+// ambiguity words the mesh IDs that several clusters claim, or is blank.
+func (r *renderer) ambiguity() string {
+	var parts []string
+	for _, a := range r.s.Ambiguous {
+		parts = append(parts, fmt.Sprintf("mesh ID %q shared by %s", a.MeshID, strings.Join(a.Clusters, ", ")))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+
+	return strings.Join(parts, "; ") + ": not attributed"
 }
 
 // selection describes what the cursor is on.

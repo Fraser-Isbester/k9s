@@ -100,7 +100,7 @@ func TestIstioPendingIsNotAnAnswer(t *testing.T) {
 	assert.Nil(t, s.Inbound)
 }
 
-func TestIstioFailureIsNoDataWithItsReason(t *testing.T) {
+func TestIstioFailureIsFailedWithItsReason(t *testing.T) {
 	tg := target()
 	q := meshed(&tg)
 	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window),
@@ -108,7 +108,7 @@ func TestIstioFailureIsNoDataWithItsReason(t *testing.T) {
 
 	s := newIstio(q).Sample(context.Background(), tg)
 
-	assert.Equal(t, flow.LaneNoData, s.State)
+	assert.Equal(t, flow.LaneFailed, s.State)
 	assert.Equal(t, "prometheus: execution: injected failure", s.Reason)
 	assert.Nil(t, s.Inbound, "nothing is said of the traffic")
 }
@@ -120,7 +120,7 @@ func TestIstioOneFailedQueryFailsTheSample(t *testing.T) {
 
 	s := newIstio(q).Sample(context.Background(), tg)
 
-	assert.Equal(t, flow.LaneNoData, s.State)
+	assert.Equal(t, flow.LaneFailed, s.State)
 	assert.Equal(t, "prometheus: boom", s.Reason)
 	assert.Nil(t, s.Inbound, "nothing is said of a lane that is half read")
 }
@@ -203,7 +203,7 @@ func TestIstioWithoutMeshIDRefusesASourceOfSeveralClusters(t *testing.T) {
 	assert.False(t, ok)
 
 	s := newIstio(q).Sample(context.Background(), tg)
-	assert.Equal(t, flow.LaneNoData, s.State)
+	assert.Equal(t, flow.LaneFailed, s.State)
 	assert.Contains(t, s.Reason, "matchers required")
 	assert.False(t, q.batches[0].MixedClusters)
 }

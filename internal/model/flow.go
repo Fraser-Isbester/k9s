@@ -6,6 +6,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -22,6 +23,15 @@ import (
 const flowDebounce = 100 * time.Millisecond
 
 var errNoFlowClusters = errors.New("no cluster to read")
+
+// FlowNoService is the error of a cluster that has no such service: there is
+// nothing to follow there, which is not a failure to read the cluster.
+type FlowNoService struct{ Service flow.ServiceRef }
+
+// Error implements error.
+func (e *FlowNoService) Error() string {
+	return fmt.Sprintf("no service %s/%s on this cluster", e.Service.Namespace, e.Service.Name)
+}
 
 // FlowListener is told of what the traffic of a service looks like.
 type FlowListener interface {
@@ -50,7 +60,9 @@ type FlowCluster interface {
 	// made through Watch are gone with the informers they were made on.
 	Generation() any
 	// Membership reads the pods of the service from the caches: no query goes
-	// to the cluster. synced is false while they are still filling.
+	// to the cluster. synced is false while they are still filling. An error is
+	// the cause of why the pods can't be told, such as a forbidden list, and is
+	// shown as it is; a *FlowNoService says the service is not there.
 	Membership(svc flow.ServiceRef) (pods []flow.PodInfo, synced bool, err error)
 	// MeshID returns the mesh's own name of the cluster, blank if it can't tell.
 	MeshID(ctx context.Context) string
@@ -93,7 +105,9 @@ type FlowEnv struct {
 //
 // It owns every goroutine it starts: a lane for each cluster, which watches
 // the pods of the service and polls the cluster's metrics, and a coordinator
-// that assembles what the lanes hold. Stop ends them all, and waits.
+// that assembles what the lanes hold. Stop ends them all, but does not wait
+// for it: a lane may sit in a call that takes its time, and Stop is called on
+// the thread of the screen. Wait is for who must know they are gone.
 type Flow struct {
 	env  FlowEnv
 	svc  flow.ServiceRef
@@ -101,6 +115,8 @@ type Flow struct {
 	clk  FlowClock
 	// sig wakes the coordinator: a lane has something new.
 	sig chan struct{}
+	// runs counts the runs that did not end yet.
+	runs sync.WaitGroup
 
 	mx        sync.Mutex
 	lanes     map[string]*flowLane
@@ -108,8 +124,10 @@ type Flow struct {
 	hist      map[string]*flow.Ring
 	listeners []FlowListener
 	cancel    context.CancelFunc
+	// done is closed when the last run that was started ended.
 	done      chan struct{}
 	last      *flow.Snapshot
+	seq       uint64
 	noCluster bool
 }
 
@@ -151,30 +169,60 @@ func (f *Flow) RemoveListener(l FlowListener) {
 }
 
 // Start has the model follow the service until ctx ends or Stop is called. It
-// does nothing if it already does. A listener must not call Stop from the call
-// that tells it of a snapshot.
+// does nothing if it already does. It does not wait for a run that was stopped
+// to end: the new run does, before it starts anything. A listener must not
+// call Stop from the call that tells it of a snapshot.
 func (f *Flow) Start(ctx context.Context) {
 	f.mx.Lock()
 	defer f.mx.Unlock()
 
-	if f.done != nil {
+	if f.cancel != nil {
 		return
 	}
 	rctx, cancel := context.WithCancel(ctx)
-	f.cancel, f.done, f.last = cancel, make(chan struct{}), nil
-	go f.coordinate(rctx, f.done)
+	prev, done := f.done, make(chan struct{})
+	f.cancel, f.done, f.last = cancel, done, nil
+
+	f.runs.Add(1)
+	go func() {
+		defer f.runs.Done()
+		defer close(done)
+
+		if prev != nil {
+			<-prev
+			// What the lanes saw before is not joined to what they will see.
+			f.breakHistory()
+		}
+		f.coordinate(rctx)
+	}()
 }
 
-// Stop ends the model, and returns when every goroutine it started did.
+// Stop ends the model: its goroutines are told to end, and end in their own
+// time. It does not block.
 func (f *Flow) Stop() {
 	f.mx.Lock()
-	cancel, done := f.cancel, f.done
-	f.cancel, f.done = nil, nil
+	cancel := f.cancel
+	f.cancel = nil
 	f.mx.Unlock()
 
 	if cancel != nil {
 		cancel()
-		<-done
+	}
+}
+
+// Wait returns when every goroutine that was started has ended. Nothing in the
+// model calls it: it is for whoever needs to know that Stop is done.
+func (f *Flow) Wait() { f.runs.Wait() }
+
+// breakHistory leaves a gap in every history, as a run begins again.
+func (f *Flow) breakHistory() {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+
+	for _, r := range f.hist {
+		if r.Len() > 0 {
+			r.Push(flow.Measure{})
+		}
 	}
 }
 
@@ -198,8 +246,7 @@ func nudge(c chan struct{}) {
 // signal tells the coordinator that there is something new to assemble.
 func (f *Flow) signal() { nudge(f.sig) }
 
-func (f *Flow) coordinate(ctx context.Context, done chan struct{}) {
-	defer close(done)
+func (f *Flow) coordinate(ctx context.Context) {
 	defer f.stopLanes()
 
 	f.syncLanes(ctx)
@@ -350,7 +397,8 @@ func (f *Flow) assemble() flow.Snapshot {
 }
 
 // publish tells the listeners of what the lanes hold, if it is not what they
-// were told last.
+// were told last. The snapshots are numbered, so that one that is told late can
+// be told from a newer one.
 func (f *Flow) publish() {
 	snap := f.assemble()
 
@@ -359,6 +407,8 @@ func (f *Flow) publish() {
 		f.mx.Unlock()
 		return
 	}
+	f.seq++
+	snap.Seq = f.seq
 	f.last = &snap
 	ll := slices.Clone(f.listeners)
 	f.mx.Unlock()
@@ -368,10 +418,12 @@ func (f *Flow) publish() {
 	}
 }
 
-// sameSnapshot compares two snapshots but for the time they were made at.
+// sameSnapshot compares two snapshots but for the time they were made at and
+// their number.
 func sameSnapshot(a, b *flow.Snapshot) bool {
 	x, y := *a, *b
 	x.At, y.At = time.Time{}, time.Time{}
+	x.Seq, y.Seq = 0, 0
 
 	return reflect.DeepEqual(x, y)
 }
@@ -411,6 +463,9 @@ type flowLane struct {
 	mesh       string
 	pods       []flow.PodInfo
 	synced     bool
+	// epoch changes whenever the lane settles on a state of its own, such as
+	// down: a sample that began before it is not about the lane any more.
+	epoch uint64
 	// shown is what the lane tells, and good the last live sample it has.
 	shown flow.Sample
 	have  bool
@@ -459,9 +514,7 @@ func (l *flowLane) wake() { nudge(l.kick) }
 
 func (l *flowLane) run(ctx context.Context) {
 	tick, stop := l.f.clk.After(l.f.spec.Interval)
-	if l.refresh(true) {
-		l.poll(ctx)
-	}
+	l.pollNow(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -469,18 +522,23 @@ func (l *flowLane) run(ctx context.Context) {
 			l.release()
 			return
 		case <-l.kick:
-			l.refresh(false)
+			l.refresh(l.cluster(), false)
 		case <-l.poke:
-			if l.refresh(true) {
-				l.poll(ctx)
-			}
+			l.pollNow(ctx)
 		case <-tick:
-			if l.refresh(true) {
-				l.poll(ctx)
-			}
+			l.pollNow(ctx)
 			stop()
 			tick, stop = l.f.clk.After(l.f.spec.Interval)
 		}
+	}
+}
+
+// pollNow reads the cluster that was checked, and no other: what the lane is
+// handed may change meanwhile.
+func (l *flowLane) pollNow(ctx context.Context) {
+	cl := l.cluster()
+	if l.refresh(cl, true) {
+		l.poll(ctx, cl)
 	}
 }
 
@@ -499,8 +557,7 @@ func (l *flowLane) release() {
 // no query is made. It returns false if there is nothing to ask the cluster, and
 // then the lane says why instead. polling is true when the lane is about to take
 // a sample: a gap is kept in its history for the one that is not taken.
-func (l *flowLane) refresh(polling bool) bool {
-	cl := l.cluster()
+func (l *flowLane) refresh(cl FlowCluster, polling bool) bool {
 	svc := l.f.svc
 	if err := cl.Ready(); err != nil {
 		l.dropWatch()
@@ -508,22 +565,32 @@ func (l *flowLane) refresh(polling bool) bool {
 		if pods, synced, merr := cl.Membership(svc); merr == nil {
 			l.setMembers(pods, synced)
 		}
-		l.settle(flow.LaneDown, shortReason(err), polling)
+		l.settle(flow.LaneDown, flow.Reason(err), polling)
 
 		return false
 	}
 
 	// Subscribed before reading, so that what changes meanwhile is not missed.
-	// A subscription that fails is tried again with the next poll.
+	// A subscription that fails is tried again with the next poll, and is told
+	// as what it is: a lane that can't follow its pods says why.
 	if gen := cl.Generation(); !l.watching || gen != l.watchGen {
 		l.dropWatch()
-		if cancel, err := cl.Watch(svc, l.wake); err == nil {
-			l.unwatch, l.watching, l.watchGen = cancel, true, gen
+		cancel, err := cl.Watch(svc, l.wake)
+		if err != nil {
+			l.settle(flow.LaneFailed, "pods and service: "+flow.Reason(err), polling)
+
+			return false
 		}
+		l.unwatch, l.watching, l.watchGen = cancel, true, gen
 	}
 	pods, synced, err := cl.Membership(svc)
 	if err != nil {
-		l.settle(flow.LaneNoData, shortReason(err), polling)
+		state := flow.LaneFailed
+		var none *FlowNoService
+		if errors.As(err, &none) {
+			state = flow.LaneNoData
+		}
+		l.settle(state, flow.Reason(err), polling)
 
 		return false
 	}
@@ -554,12 +621,14 @@ func (l *flowLane) setMembers(pods []flow.PodInfo, synced bool) {
 
 // settle makes the lane tell that nothing can be said of the service on its
 // cluster, and why. The last good sample is not kept: it is not what the
-// cluster says now.
+// cluster says now. A sample that was being read is not for the lane as it is
+// now either.
 func (l *flowLane) settle(state flow.LaneState, reason string, gap bool) {
 	l.mx.Lock()
 	s := flow.Sample{Cluster: l.refLocked(l.cl), State: state, Reason: reason}
 	changed := !l.have || !reflect.DeepEqual(l.shown, s)
 	l.shown, l.have, l.good = s, true, nil
+	l.epoch++
 	if gap {
 		l.ring.Push(flow.Measure{})
 	}
@@ -577,15 +646,14 @@ func (l *flowLane) refLocked(cl FlowCluster) flow.ClusterRef {
 	return ref
 }
 
-// poll starts reading a sample, unless one is being read.
-func (l *flowLane) poll(ctx context.Context) {
+// poll starts reading a sample from cl, unless one is being read.
+func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 	if !l.inflight.CompareAndSwap(false, true) {
 		return
 	}
-	cl := l.cluster()
 
 	l.mx.Lock()
-	gen := cl.Generation()
+	gen, epoch := cl.Generation(), l.epoch
 	if l.sampler == nil || l.samplerGen != gen {
 		l.sampler, l.samplerGen = cl.Sampler(l.f.spec), gen
 	}
@@ -596,13 +664,13 @@ func (l *flowLane) poll(ctx context.Context) {
 	go func() {
 		defer l.samplers.Done()
 		defer l.inflight.Store(false)
-		l.sample(ctx, cl, sampler)
+		l.sample(ctx, cl, sampler, epoch)
 	}()
 }
 
 // sample reads the cluster within the timeout of the model, and keeps what it
 // found.
-func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSampler) {
+func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSampler, epoch uint64) {
 	ctx, cancel := context.WithTimeout(parent, l.f.spec.Timeout)
 	defer cancel()
 
@@ -615,31 +683,39 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 		// The model was stopped: what was read is not for anyone.
 		return
 	}
-	l.apply(cl, mesh, &s)
+	l.apply(cl, mesh, &s, epoch, t.StaleAfter)
 }
 
-// apply keeps a sample. One that is still being answered does not replace the
-// last good sample: that keeps showing, as stale. Whatever is not a good sample
-// leaves a gap in the history.
-func (l *flowLane) apply(cl FlowCluster, mesh string, s *flow.Sample) {
+// apply keeps a sample, unless the lane settled on something else since it
+// was asked for. One that is still being answered does not replace the last
+// good sample: that keeps showing, as stale, for as long as the source would
+// serve it. Whatever is not a good sample leaves a gap in the history.
+func (l *flowLane) apply(cl FlowCluster, mesh string, s *flow.Sample, epoch uint64, staleAfter time.Duration) {
 	l.mx.Lock()
+	if epoch != l.epoch {
+		l.mx.Unlock()
+		return
+	}
 	l.mesh = mesh
 	s.Cluster = l.refLocked(cl)
+	now := l.f.clk.Now()
 	if s.State == flow.LaneLive && s.At.IsZero() {
-		s.At = l.f.clk.Now()
+		s.At = now
+	}
+	if staleAfter <= 0 {
+		staleAfter = 4 * l.f.spec.Interval
 	}
 
 	shown, point := *s, flow.Measure{}
 	switch s.State {
 	case flow.LaneLive:
 		g := *s
-		l.good, point = &g, flowLoad(s)
+		l.good, point = &g, s.Load()
 	case flow.LanePending:
-		if l.good != nil {
-			shown = *l.good
-			shown.State, shown.Reason = flow.LaneStale, s.Reason
-		}
+		shown = l.pendingLocked(s, now, staleAfter)
 	case flow.LaneStale:
+		g := *s
+		l.good = &g
 	default:
 		l.good = nil
 	}
@@ -648,6 +724,28 @@ func (l *flowLane) apply(cl FlowCluster, mesh string, s *flow.Sample) {
 	l.mx.Unlock()
 
 	l.f.signal()
+}
+
+// pendingLocked is what a lane shows while the source is still answering: its
+// last good sample as stale while that is within the bound the source itself
+// keeps, and else what has become of it.
+func (l *flowLane) pendingLocked(s *flow.Sample, now time.Time, bound time.Duration) flow.Sample {
+	g := l.good
+	if g == nil {
+		return *s
+	}
+	if age := now.Sub(g.At); age >= bound {
+		l.good = nil
+
+		return flow.Sample{
+			Cluster: s.Cluster, Basis: s.Basis, State: flow.LaneFailed, Source: s.Source,
+			Reason: fmt.Sprintf("no answer for %s: %s", age.Round(time.Second), s.Reason),
+		}
+	}
+	shown := *g
+	shown.State, shown.Reason = flow.LaneStale, s.Reason
+
+	return shown
 }
 
 // view takes what the lane holds. The history is a copy.
@@ -666,32 +764,4 @@ func (l *flowLane) view() laneView {
 	}
 
 	return v
-}
-
-// flowLoad is the figure a sample is charted by.
-func flowLoad(s *flow.Sample) flow.Measure {
-	switch {
-	case s.Basis == flow.BasisCPU:
-		return s.CPU
-	case s.Inbound == nil:
-		return flow.Measure{}
-	}
-	var total float64
-	for _, v := range s.Inbound {
-		if v > 0 {
-			total += v
-		}
-	}
-
-	return flow.Some(total)
-}
-
-// shortReason words an error for a lane, on one line.
-func shortReason(err error) string {
-	msg := err.Error()
-	if r := []rune(msg); len(r) > 80 {
-		msg = string(r[:79]) + "…"
-	}
-
-	return msg
 }

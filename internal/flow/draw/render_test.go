@@ -53,7 +53,9 @@ func rows(c *Canvas) []string {
 	for y := range c.H {
 		var sb strings.Builder
 		for x := range c.W {
-			sb.WriteRune(c.At(x, y).R)
+			if r := c.At(x, y).R; r != 0 {
+				sb.WriteRune(r)
+			}
 		}
 		out[y] = sb.String()
 	}

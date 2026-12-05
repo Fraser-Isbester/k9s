@@ -35,13 +35,8 @@ func Assemble(svc ServiceRef, at time.Time, iv, win time.Duration,
 	}
 	applyShares(&s)
 	applyHeat(&s)
-	s.Flows = flows(lanes, inbound)
-	for i := range lanes {
-		if hasData(&lanes[i]) {
-			s.Coverage.WithData++
-		}
-	}
-	s.Coverage.Total = len(lanes)
+	s.Flows, s.Ambiguous = flows(lanes, inbound)
+	s.Coverage = coverage(&s)
 
 	return s
 }
@@ -78,6 +73,32 @@ func newLane(m *Member, samples map[string]Sample, hist map[string]*Ring) (l Lan
 	l.Pods = podCells(m.Pods, smp.PerPod)
 
 	return l, smp.Inbound
+}
+
+// coverage counts each lane once, by what it can tell.
+func coverage(s *Snapshot) Coverage {
+	c := Coverage{Total: len(s.Lanes)}
+	for i := range s.Lanes {
+		l := &s.Lanes[i]
+		switch {
+		case l.State == LaneLive && hasData(l) && l.Basis == s.ShareBasis:
+			c.Live++
+		case l.State == LaneLive:
+			c.OtherBasis++
+		case l.State == LaneStale:
+			c.Stale++
+		case l.State == LaneNoData:
+			c.NoData++
+		case l.State == LaneFailed:
+			c.Failed++
+		case l.State == LaneDown:
+			c.Down++
+		default:
+			c.Pending++
+		}
+	}
+
+	return c
 }
 
 func requestRates(s *Sample) (rps, errRate Measure) {
@@ -121,25 +142,20 @@ func podCells(pods []PodInfo, usage map[string]float64) []PodCell {
 	return cells
 }
 
-// load is the figure a lane is ranked by, on its own basis.
-func load(l *Lane) Measure {
-	if l.Basis == BasisCPU {
-		return l.CPU
-	}
-
-	return l.RPS
-}
-
 func hasData(l *Lane) bool {
-	return l.State.HasData() && l.Basis != BasisNone && load(l).Known()
+	return l.State.HasData() && l.Basis != BasisNone && l.Load().Known()
 }
+
+// isLive is a lane that is read now, with a figure to rank it by.
+func isLive(l *Lane) bool { return l.State == LaneLive && hasData(l) }
 
 // shareBasis picks the one basis shares are computed on: requests when any
-// lane has them, then ingress, then CPU.
+// live lane has them, then ingress, then CPU. A lane that shows its last
+// figures does not say what the traffic is now.
 func shareBasis(lanes []Lane) Basis {
 	var seen [BasisCPU + 1]bool
 	for i := range lanes {
-		if hasData(&lanes[i]) {
+		if isLive(&lanes[i]) {
 			seen[lanes[i].Basis] = true
 		}
 	}
@@ -152,25 +168,23 @@ func shareBasis(lanes []Lane) Basis {
 	return BasisNone
 }
 
+// applyShares gives the live lanes of the share basis their part of the
+// total of those lanes: no other lane is in the denominator.
 func applyShares(s *Snapshot) {
 	var total float64
-	partial := false
 	for i := range s.Lanes {
 		l := &s.Lanes[i]
-		if hasData(l) && l.Basis == s.ShareBasis {
-			v, _ := load(l).Get()
+		if isLive(l) && l.Basis == s.ShareBasis {
+			v, _ := l.Load().Get()
 			total += v
-			continue
 		}
-		partial = true
 	}
 	for i := range s.Lanes {
 		l := &s.Lanes[i]
-		l.Share.Partial = partial
-		if !hasData(l) || l.Basis != s.ShareBasis || total <= 0 {
+		if !isLive(l) || l.Basis != s.ShareBasis || total <= 0 {
 			continue
 		}
-		v, _ := load(l).Get()
+		v, _ := l.Load().Get()
 		l.Share.Frac = Some(v / total)
 	}
 }
@@ -208,12 +222,29 @@ func heat(v, peak float64) Measure {
 type edge struct{ from, to string }
 
 // flows turns each lane's inbound-by-source map into edges between members.
-func flows(lanes []Lane, inbound []map[string]float64) []Flow {
+// A mesh ID that several members report, as Istio's default does, can not say
+// which of them sent the traffic: that traffic is attributed to none, and the
+// IDs are returned.
+func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []SharedID) {
 	names := map[string]string{} // mesh ID -> member name
+	owners := map[string][]string{}
 	for i := range lanes {
 		if id := lanes[i].Cluster.MeshID; id != "" {
 			names[id] = lanes[i].Cluster.Name
+			owners[id] = append(owners[id], lanes[i].Cluster.Name)
 		}
+	}
+	for id, cc := range owners {
+		if len(cc) > 1 {
+			delete(names, id)
+			sort.Strings(cc)
+			shared = append(shared, SharedID{MeshID: id, Clusters: cc})
+		}
+	}
+	sort.Slice(shared, func(i, j int) bool { return shared[i].MeshID < shared[j].MeshID })
+	stale := map[string]bool{}
+	for i := range lanes {
+		stale[lanes[i].Cluster.Name] = lanes[i].State == LaneStale
 	}
 
 	rps := map[edge]float64{}
@@ -236,9 +267,9 @@ func flows(lanes []Lane, inbound []map[string]float64) []Flow {
 		}
 	}
 
-	out := make([]Flow, 0, len(rps))
+	out = make([]Flow, 0, len(rps))
 	for e, v := range rps {
-		out = append(out, Flow{From: e.from, To: e.to, RPS: v, Weight: v / totals[e.to]})
+		out = append(out, Flow{From: e.from, To: e.to, RPS: v, Weight: v / totals[e.to], Stale: stale[e.from] || stale[e.to]})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -252,5 +283,5 @@ func flows(lanes []Lane, inbound []map[string]float64) []Flow {
 		}
 	})
 
-	return out
+	return out, shared
 }

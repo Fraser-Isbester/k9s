@@ -116,8 +116,15 @@ type fakeFlowCluster struct {
 	cancels atomic.Int64
 	subs    atomic.Int64
 	mesh    string
+	// memErr and watchErr make the cluster fail to tell its pods, and to
+	// follow them; staleAfter is what its source serves a good answer for.
+	memErr, watchErr error
+	staleAfter       time.Duration
+	// onReady runs, unlocked, as the cluster is asked if it is ready.
+	onReady func()
 
 	samples atomic.Int64
+	refs    atomic.Int64
 	sample  func(ctx context.Context, t source.Target) flow.Sample
 	targets chan source.Target
 }
@@ -139,19 +146,30 @@ func liveSample(t *source.Target, rps float64) flow.Sample {
 	}
 }
 
-func (c *fakeFlowCluster) Ref() flow.ClusterRef { return flow.ClusterRef{Name: c.name} }
+func (c *fakeFlowCluster) Ref() flow.ClusterRef {
+	c.refs.Add(1)
+
+	return flow.ClusterRef{Name: c.name}
+}
 
 func (c *fakeFlowCluster) Ready() error {
 	c.mx.Lock()
-	defer c.mx.Unlock()
+	hook, err := c.onReady, c.ready
+	c.mx.Unlock()
+	if hook != nil {
+		hook()
+	}
 
-	return c.ready
+	return err
 }
 
 func (c *fakeFlowCluster) Watch(_ flow.ServiceRef, fn func()) (func(), error) {
 	c.mx.Lock()
 	defer c.mx.Unlock()
 
+	if c.watchErr != nil {
+		return nil, c.watchErr
+	}
 	c.watches = append(c.watches, fn)
 	c.subs.Add(1)
 
@@ -169,13 +187,16 @@ func (c *fakeFlowCluster) Membership(flow.ServiceRef) ([]flow.PodInfo, bool, err
 	c.mx.Lock()
 	defer c.mx.Unlock()
 
-	return slices.Clone(c.pods), c.synced, nil
+	return slices.Clone(c.pods), c.synced, c.memErr
 }
 
 func (c *fakeFlowCluster) MeshID(context.Context) string { return c.mesh }
 
-func (*fakeFlowCluster) Target(svc flow.ServiceRef) source.Target {
-	return source.Target{Service: svc, HasProm: true}
+func (c *fakeFlowCluster) Target(svc flow.ServiceRef) source.Target {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	return source.Target{Service: svc, HasProm: true, StaleAfter: c.staleAfter}
 }
 
 func (c *fakeFlowCluster) Sampler(client.TrafficSpec) model.FlowSampler { return c }
@@ -252,7 +273,10 @@ func newFlowEnv(t *testing.T, cc ...*fakeFlowCluster) *flowEnv {
 	}
 	e.model = model.NewFlow(env, flowSvc)
 	e.model.AddListener(e)
-	t.Cleanup(e.model.Stop)
+	t.Cleanup(func() {
+		e.model.Stop()
+		e.model.Wait()
+	})
 
 	return e
 }
@@ -322,7 +346,7 @@ func TestFlowPublishesEveryLane(t *testing.T) {
 	assert.Equal(t, "alpha-mesh", s.Lanes[0].Cluster.MeshID)
 	assert.Len(t, s.Lanes[0].Pods, 2)
 	assert.Equal(t, flow.Some(10), s.Lanes[0].RPS)
-	assert.Equal(t, 2, s.Coverage.WithData)
+	assert.Equal(t, 2, s.Coverage.Live)
 	tg := <-a.targets
 	assert.Equal(t, "alpha-mesh", tg.Cluster.MeshID, "the sample is asked for with the mesh ID of its own cluster")
 	assert.Equal(t, "alpha", tg.Cluster.Name)
@@ -441,7 +465,7 @@ func TestFlowDownLaneIsNeverQueriedNorZero(t *testing.T) {
 	assert.False(t, lb.RPS.Known())
 	assert.Zero(t, b.samples.Load(), "a cluster that is down is not queried")
 	assert.Len(t, lb.Pods, 1)
-	assert.Equal(t, 1, s.Coverage.WithData)
+	assert.Equal(t, 1, s.Coverage.Live)
 }
 
 func TestFlowSlowAnswerKeepsTheLastGoodOneAsStale(t *testing.T) {
@@ -522,15 +546,14 @@ func TestFlowStopLeavesNothingBehind(t *testing.T) {
 		runtime.Gosched()
 	}
 
-	stopped := make(chan struct{})
-	go func() {
-		e.model.Stop()
-		close(stopped)
-	}()
-	close(block)
-	<-stopped
+	// Stop is called on the thread of the screen: it must not wait for a sample
+	// that is stuck, which here is held until after it returned.
+	e.model.Stop()
+	assert.False(t, finished.Load(), "Stop does not wait for the samples in flight")
 
-	assert.True(t, finished.Load(), "Stop waits for the samples in flight")
+	close(block)
+	e.model.Wait()
+	assert.True(t, finished.Load())
 	assert.EqualValues(t, 1, a.cancels.Load())
 	waitGoroutines(t, base)
 	e.model.Stop()
@@ -544,9 +567,21 @@ func TestFlowRestartsAfterStop(t *testing.T) {
 	e.model.Stop()
 
 	e.model.Start(context.Background())
-	s := e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+	s := e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.State == flow.LaneLive && len(l.History) >= 3
+	})
 
-	assert.GreaterOrEqual(t, len(lane(&s, "alpha").History), 2, "the history survives a restart")
+	h := lane(&s, "alpha").History
+	assert.True(t, h[0].Known(), "the history survives a restart")
+	var joined bool
+	for i := 1; i < len(h); i++ {
+		if h[i].Known() && h[i-1].Known() && i == 1 {
+			joined = true
+		}
+	}
+	assert.False(t, joined, "what was seen before is not joined to what is seen after: %v", h)
+	assert.Contains(t, h, flow.Measure{}, "a gap tells of the time in between")
 }
 
 func TestFlowPokeSamplesNow(t *testing.T) {
@@ -566,3 +601,189 @@ func TestFlowPokeSamplesNow(t *testing.T) {
 		require.FailNow(t, "no sample after a poke")
 	}
 }
+
+// A restart may begin while the run that was stopped is still ending: the new
+// run waits for it, off the thread that asked.
+func TestFlowStartAfterStopDoesNotWaitOnTheCaller(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	block, entered := make(chan struct{}), make(chan struct{}, 4)
+	a.sample = func(ctx context.Context, t source.Target) flow.Sample {
+		entered <- struct{}{}
+		<-block
+
+		return liveSample(&t, 3)
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	<-entered
+
+	e.model.Stop()
+	e.model.Start(context.Background()) // returns although the old sample is stuck
+
+	assert.EqualValues(t, 1, a.samples.Load(), "nothing runs until the old run is gone")
+	close(block)
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+}
+
+// Snapshots are numbered, in the order they are made.
+func TestFlowSnapshotsAreNumbered(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	first := e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+
+	a.change("web-1", "web-2")
+	second := e.settleUntil(func(s *flow.Snapshot) bool { return len(lane(s, "alpha").Pods) == 2 })
+
+	assert.Positive(t, first.Seq)
+	assert.Greater(t, second.Seq, first.Seq)
+}
+
+// What a cluster has been shown as ready when it was checked is what is read:
+// the lane is handed another view of the cluster meanwhile, which may be one
+// that can't be read at all.
+func TestFlowReadsTheClusterThatWasChecked(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("alpha", "web-1")
+	b.sample = func(context.Context, source.Target) flow.Sample {
+		assert.Fail(t, "a cluster that was not checked was read")
+
+		return flow.Sample{}
+	}
+	e := newFlowEnv(t, a)
+	var once sync.Once
+	a.mx.Lock()
+	a.onReady = func() {
+		once.Do(func() {
+			// The fleet now has another view of the cluster, which the lane is
+			// handed by the coordinator while it is deciding what to read.
+			e.clk.blockUntil(t, 2)
+			e.setMembers(b)
+			e.clk.advance(5 * time.Second)
+			for b.refs.Load() == 0 {
+				runtime.Gosched()
+			}
+			for range 5000 {
+				runtime.Gosched()
+			}
+		})
+	}
+	a.mx.Unlock()
+	e.model.Start(context.Background())
+
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+	assert.Positive(t, a.samples.Load())
+	assert.Zero(t, b.samples.Load())
+}
+
+// A source that goes on answering slowly is shown as stale for as long as it
+// would serve what it last said, and then as what it is: not answering.
+func TestFlowStaleHasItsOwnBound(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	a.staleAfter = 12 * time.Second
+	var slow atomic.Bool
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if slow.Load() {
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LanePending, Reason: "slow"}
+		}
+
+		return liveSample(&t, 7)
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+
+	slow.Store(true)
+	for _, want := range []flow.LaneState{flow.LaneStale, flow.LaneStale, flow.LaneFailed} {
+		e.clk.blockUntil(t, 2)
+		e.clk.advance(5 * time.Second)
+		s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == want })
+		l := lane(&s, "alpha")
+		if want == flow.LaneFailed {
+			assert.Contains(t, l.Reason, "no answer for 15s")
+			assert.Contains(t, l.Reason, "slow")
+			assert.False(t, l.RPS.Known(), "what was said 15s ago is not shown")
+		}
+	}
+}
+
+// A query that failed is a failure with its reason, and the lane does not go on
+// showing what it said before.
+func TestFlowFailedQueryIsFailedNotNoData(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	var fail atomic.Bool
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if fail.Load() {
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneFailed, Reason: "prometheus: forbidden"}
+		}
+
+		return liveSample(&t, 7)
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+
+	fail.Store(true)
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LaneFailed })
+
+	l := lane(&s, "alpha")
+	assert.Equal(t, "prometheus: forbidden", l.Reason)
+	assert.False(t, l.RPS.Known())
+	assert.Equal(t, 1, s.Coverage.Failed)
+}
+
+// Why the pods can't be told is the lane's reason: not "syncing", not "no pods".
+func TestFlowShowsWhyThePodsCannotBeRead(t *testing.T) {
+	a, b, c := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo"), newFakeCluster("charlie")
+	a.memErr = errors.New("pods is forbidden: User \"x\" cannot list resource \"pods\"")
+	b.watchErr = errors.New("services is forbidden")
+	c.memErr = &model.FlowNoService{Service: flowSvc}
+	e := newFlowEnv(t, a, b, c)
+	e.model.Start(context.Background())
+
+	s := e.settleUntil(func(s *flow.Snapshot) bool {
+		return lane(s, "alpha").State == flow.LaneFailed && lane(s, "bravo").State == flow.LaneFailed && lane(s, "charlie").State == flow.LaneNoData
+	})
+
+	assert.Contains(t, lane(&s, "alpha").Reason, "pods is forbidden")
+	assert.Contains(t, lane(&s, "bravo").Reason, "services is forbidden")
+	assert.Equal(t, "no service bookinfo/reviews on this cluster", lane(&s, "charlie").Reason)
+	assert.Zero(t, a.samples.Load()+b.samples.Load()+c.samples.Load(), "nothing is asked of a cluster that can't be followed")
+}
+
+// A sample that was asked for before the lane went down is not for the lane
+// that is down now.
+func TestFlowAnOutdatedSampleDoesNotOverwriteANewerState(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	release, entered, returned := make(chan struct{}), make(chan struct{}, 2), make(chan struct{})
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		entered <- struct{}{}
+		<-release
+		defer close(returned)
+
+		return liveSample(&t, 9)
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	<-entered
+
+	a.setReady(errors.New("cluster failed"))
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LaneDown })
+
+	close(release)
+	<-returned
+	for range 200 {
+		runtime.Gosched()
+		e.clk.advance(flowDebounceForTest)
+		select {
+		case s := <-e.snaps:
+			assert.Equal(t, flow.LaneDown, lane(&s, "alpha").State, "the outdated sample came back as the state of the lane")
+		default:
+		}
+	}
+}
+
+const flowDebounceForTest = 100 * time.Millisecond

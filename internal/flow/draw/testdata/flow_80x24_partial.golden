@@ -1,8 +1,8 @@
 ┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
-│ ▶ us-east   ██████████████████░░░░░░░░░░░░  61%    412.3  0.4%               │ |4896b0a4
-│   eu-west   ████████████░░░░░░░░░░░░░░░░░░  39%    263.0  2.1%  stale        │ |217ae9e0
+│ ▶ us-east   ██████████████████████████████ 100%    412.3  0.4%               │ |b327f00d
+│   eu-west   stale                             –    263.0  2.1%  stale        │ |de7ba72a
 │   ap-south  no data · prometheus: matchers required                          │ |ece56af3
-│ flows: us→us 86%  eu→eu 81%  ap→eu 19%  eu→us 12%  ?→us 2%                   │ |241acb06
+│ flows: us→us 86%  eu→eu ~81%  ap→eu ~19%  eu→us ~12%  ?→us 2%                │ |241acb06
 │                                                                              │ |eb55f9ec
 │                                                                              │ |eb55f9ec
 │                                                                              │ |eb55f9ec
@@ -20,5 +20,5 @@
 │                                                                              │ |eb55f9ec
 │                                                                              │ |eb55f9ec
 │                                                                              │ |eb55f9ec
-│ share of 2/3 clusters (partial)                                              │ |bf686b49
+│ share of 1/3 clusters · 1 stale · 1 no data                                  │ |0863bdea
 └──────────────────────────────────────────────────────────────────────────────┘ |797c5924

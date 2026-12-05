@@ -16,8 +16,6 @@ const (
 	// noSource is why a cluster whose metrics come from metrics-server has no
 	// Istio data: the mesh's series live in Prometheus.
 	noSource = "no prometheus source"
-	// slow is the reason of a sample that is still being answered.
-	slow = "slow: prometheus is still answering"
 )
 
 // Istio reads the requests the mesh counted, as the sidecars of the service
@@ -97,11 +95,11 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	switch {
 	case errors.Is(err, client.ErrMetricsPending):
 		// Not an answer yet: the caller may still hold a good one.
-		return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LanePending, Reason: slow, Source: src}
+		return pending(&t, flow.BasisRequests, src)
 	case err != nil:
-		return noData(&t, flow.BasisRequests, src, reasonOf(err))
+		return failed(&t, flow.BasisRequests, src, err)
 	case len(aa) != 4:
-		return noData(&t, flow.BasisRequests, src, "prometheus: incomplete answer")
+		return failed(&t, flow.BasisRequests, src, errors.New("incomplete answer"))
 	}
 
 	s := flow.Sample{

@@ -5,10 +5,12 @@ package source
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/flow"
 )
 
@@ -99,8 +101,14 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 	for i, tier := range s.Tiers {
 		ok, w, err := tier.Probe(ctx, t)
 		if err != nil {
-			// Not remembered: the next sample asks again.
-			return noData(&t, tier.Basis(), "", reasonOf(err))
+			// Not remembered: the next sample asks again. A source that is
+			// still answering is pending, one that failed has failed: neither
+			// is a service the mesh does not carry.
+			if errors.Is(err, client.ErrMetricsPending) {
+				return pending(&t, tier.Basis(), "")
+			}
+
+			return failed(&t, tier.Basis(), "", err)
 		}
 		if ok {
 			s.remember(k, choice{tier: i})

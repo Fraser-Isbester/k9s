@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package draw
+
+import (
+	"image"
+	"testing"
+	"time"
+
+	"github.com/derailed/k9s/internal/flow"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWidthCutsByCells(t *testing.T) {
+	tests := []struct {
+		in   string
+		w    int
+		want string
+	}{
+		{"東京リージョン", 7, "東京リ…"},
+		{"東京リージョン", 9, "東京リー…"},
+		{"東京", 4, "東京"},
+		{"東京", 3, "東…"},
+		{"東京", 1, "…"},
+		{"us-east", 4, "us-…"},
+		{"e\u0301a", 2, "e\u0301a"},
+	}
+	for _, tt := range tests {
+		got := cut(tt.in, tt.w)
+		assert.Equal(t, tt.want, got, "%q in %d", tt.in, tt.w)
+		assert.LessOrEqual(t, width(got), tt.w)
+	}
+	assert.LessOrEqual(t, width(middle("ポッド-v1-6f8d9c7b54-x7k2p", 12)), 12)
+}
+
+// wholeRunes fails when a wide rune is split, or a cell is left claimed by a
+// rune that is not there.
+func wholeRunes(t *testing.T, c *Canvas) {
+	t.Helper()
+	for y := range c.H {
+		for x := range c.W {
+			r := c.At(x, y).R
+			if cells(r) == 2 {
+				require.Less(t, x+1, c.W, "wide rune at the edge, row %d", y)
+				assert.Zero(t, c.At(x+1, y).R, "wide rune at %d,%d must cover the next cell", x, y)
+			}
+			if r == 0 && x > 0 {
+				assert.Equal(t, 2, cells(c.At(x-1, y).R), "cell %d,%d is covered by nothing", x, y)
+			}
+		}
+	}
+}
+
+// cjk is a fleet whose clusters have names that take two cells a character.
+func cjk() flow.Snapshot {
+	names := []string{"東京リージョン-本番", "us-east", "ソウル"}
+	var mm []flow.Member
+	samples := map[string]flow.Sample{}
+	for i, n := range names {
+		ref := flow.ClusterRef{Name: n, MeshID: n, Display: n}
+		mm = append(mm, flow.Member{Ref: ref, Synced: true, Pods: []flow.PodInfo{{Name: "ポッド-" + n, Ready: true}, {Name: "web-x7k2p", Ready: true}}})
+		samples[n] = flow.Sample{
+			Cluster: ref, Basis: flow.BasisRequests, State: flow.LaneLive, Source: "prom", At: now,
+			Inbound: map[string]float64{names[0]: 100, names[i]: 50}, Errors: map[string]float64{},
+			PerPod: map[string]float64{"web-x7k2p": 10}, P50: flow.Some(12), P99: flow.Some(90),
+		}
+	}
+
+	return flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, samples, nil)
+}
+
+// A wide rune takes two cells: what is aligned to a column stays there, nothing
+// is split and nothing leaves the frame.
+func TestWideNamesKeepTheColumnsAligned(t *testing.T) {
+	s := cjk()
+	for _, sz := range []struct{ w, h int }{{80, 24}, {120, 40}} {
+		for _, m := range []Mode{Compact, Normal, Wide} {
+			c, hits := RenderAs(&s, Cursor{Lane: 1, Pod: -1}, sz.w, sz.h, testPalette(), m)
+			wholeRunes(t, c)
+			for y := 1; y < c.H-1; y++ {
+				assert.Equal(t, '│', c.At(0, y).R, "left edge, %dx%d %s row %d", sz.w, sz.h, m, y)
+				assert.Equal(t, '│', c.At(c.W-1, y).R, "right edge, %dx%d %s row %d", sz.w, sz.h, m, y)
+			}
+			if m == Compact {
+				continue
+			}
+			// The RPS column ends where it does on every lane: by cells, not by runes.
+			ends := map[int]bool{}
+			for lane := range s.Lanes {
+				row := laneRowAt(t, hits, lane)
+				ends[lastDigitColumn(c, row)] = true
+			}
+			assert.Len(t, ends, 1, "numbers of %dx%d %s are ragged", sz.w, sz.h, m)
+		}
+	}
+}
+
+func laneRowAt(t *testing.T, hits map[image.Point]Hit, lane int) int {
+	t.Helper()
+
+	return laneRow(t, hits, lane)
+}
+
+// lastDigitColumn is the column of the right-most digit of the rate: the first
+// run of digits and a dot on the row.
+func lastDigitColumn(c *Canvas, y int) int {
+	last := -1
+	for x := 0; x < c.W; x++ {
+		if r := c.At(x, y).R; r == '.' && x+1 < c.W && c.At(x+1, y).R >= '0' && c.At(x+1, y).R <= '9' {
+			last = x + 1
+			break
+		}
+	}
+
+	return last
+}

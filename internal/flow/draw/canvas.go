@@ -13,7 +13,8 @@ import (
 	"github.com/derailed/tcell/v2"
 )
 
-// Cell is one painted position.
+// Cell is one painted position. R is 0 in the cell that the wide rune before
+// it covers: that cell is not painted of its own.
 type Cell struct {
 	R rune
 	S tcell.Style
@@ -59,18 +60,44 @@ func (p *pen) fg(c tcell.Color) tcell.Style {
 	return p.base.Foreground(c)
 }
 
+// put paints a rune. One that takes two cells covers the next one too, which
+// then holds no rune of its own; a rune that would not fit the clip is a
+// blank. What a rune painted over was half of is blanked, so that no half of a
+// wide rune is left behind.
 func (p *pen) put(x, y int, r rune, st tcell.Style) {
-	if !(image.Point{X: x, Y: y}).In(p.clip) {
+	w := cells(r)
+	switch {
+	case w == 0:
 		return
+	case !(image.Point{X: x, Y: y}).In(p.clip):
+		return
+	case w == 2 && !(image.Point{X: x + 1, Y: y}).In(p.clip):
+		r, w = ' ', 1
 	}
+
+	p.blankHalves(x, y, w)
 	p.c.Cells[y*p.c.W+x] = Cell{R: r, S: st}
+	if w == 2 {
+		p.c.Cells[y*p.c.W+x+1] = Cell{S: st}
+	}
+}
+
+// blankHalves clears the wide runes that a rune of w cells at x overlaps.
+func (p *pen) blankHalves(x, y, w int) {
+	row := y * p.c.W
+	if p.c.Cells[row+x].R == 0 && x > 0 {
+		p.c.Cells[row+x-1] = Cell{R: ' ', S: p.c.Cells[row+x-1].S}
+	}
+	if end := x + w; end < p.c.W && p.c.Cells[row+end].R == 0 && cells(p.c.Cells[row+end-1].R) == 2 {
+		p.c.Cells[row+end] = Cell{R: ' ', S: p.c.Cells[row+end].S}
+	}
 }
 
 // text writes s from x and returns the column after it.
 func (p *pen) text(x, y int, s string, st tcell.Style) int {
 	for _, r := range s {
 		p.put(x, y, r, st)
-		x++
+		x += cells(r)
 	}
 
 	return x
@@ -84,7 +111,7 @@ func (p *pen) fit(x, y, w int, s string, st tcell.Style) {
 // right writes s right aligned in w columns.
 func (p *pen) right(x, y, w int, s string, st tcell.Style) {
 	s = cut(s, w)
-	p.text(x+w-len([]rune(s)), y, s, st)
+	p.text(x+w-width(s), y, s, st)
 }
 
 func (p *pen) mark(r image.Rectangle, h Hit) {
@@ -95,33 +122,4 @@ func (p *pen) mark(r image.Rectangle, h Hit) {
 			}
 		}
 	}
-}
-
-// cut shortens s to w columns with an ellipsis. Every glyph the renderer uses
-// is one column wide.
-func cut(s string, w int) string {
-	r := []rune(s)
-	switch {
-	case w <= 0:
-		return ""
-	case len(r) <= w:
-		return s
-	case w == 1:
-		return "…"
-	}
-
-	return string(r[:w-1]) + "…"
-}
-
-// middle shortens s to w columns keeping its head and tail, like pod names
-// whose suffix tells them apart.
-func middle(s string, w int) string {
-	r := []rune(s)
-	if len(r) <= w || w < 5 {
-		return cut(s, w)
-	}
-	tail := (w - 1) / 2
-	head := w - 1 - tail
-
-	return string(r[:head]) + "~" + string(r[len(r)-tail:])
 }

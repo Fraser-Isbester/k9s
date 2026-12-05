@@ -97,17 +97,15 @@ func TestAssemble(t *testing.T) {
 			),
 			check: func(t *testing.T, s Snapshot) {
 				assert.Equal(t, BasisRequests, s.ShareBasis)
-				assert.Equal(t, Coverage{WithData: 2, Total: 2}, s.Coverage)
+				assert.Equal(t, Coverage{Live: 2, Total: 2}, s.Coverage)
 				e, w := lane(t, &s, "east"), lane(t, &s, "west")
 				assert.InDelta(t, 400, get(t, e.RPS), 1e-9)
 				assert.InDelta(t, 0.8, get(t, e.Share.Frac), 1e-9)
 				assert.InDelta(t, 0.2, get(t, w.Share.Frac), 1e-9)
-				assert.False(t, e.Share.Partial)
-				assert.False(t, w.Share.Partial)
 				assert.Empty(t, e.Reason)
 			},
 		},
-		"one lane without data is a partial share and never a zero": {
+		"one lane without data is counted apart and never a zero": {
 			members: []Member{member("east", "a"), member("west", "b", "c"), member("south", "d")},
 			samples: bySample(
 				live("east", map[string]float64{"mesh-east": 50}, map[string]float64{"a": 50}),
@@ -120,11 +118,8 @@ func TestAssemble(t *testing.T) {
 				},
 			),
 			check: func(t *testing.T, s Snapshot) {
-				assert.Equal(t, Coverage{WithData: 2, Total: 3}, s.Coverage)
+				assert.Equal(t, Coverage{Live: 2, NoData: 1, Total: 3}, s.Coverage)
 				assert.InDelta(t, 0.5, get(t, lane(t, &s, "east").Share.Frac), 1e-9)
-				for _, n := range []string{"east", "west", "south"} {
-					assert.True(t, lane(t, &s, n).Share.Partial, n)
-				}
 				south := lane(t, &s, "south")
 				noZero(t, south)
 				assert.Equal(t, LaneNoData, south.State)
@@ -142,7 +137,7 @@ func TestAssemble(t *testing.T) {
 				Sample{Cluster: ref("west"), State: LaneDown, Reason: "unreachable"},
 			),
 			check: func(t *testing.T, s Snapshot) {
-				assert.Equal(t, Coverage{WithData: 0, Total: 2}, s.Coverage)
+				assert.Equal(t, Coverage{Down: 2, Total: 2}, s.Coverage)
 				assert.Equal(t, BasisNone, s.ShareBasis)
 				assert.Empty(t, s.Flows)
 				for i := range s.Lanes {
@@ -164,7 +159,7 @@ func TestAssemble(t *testing.T) {
 				assert.False(t, e.ErrRate.Known(), "no requests, no error rate")
 				assert.InDelta(t, 0, get(t, e.Share.Frac), 0)
 				assert.False(t, e.Pods[0].Value.Known(), "a pod metrics never mentioned has no value")
-				assert.Equal(t, 2, s.Coverage.WithData)
+				assert.Equal(t, 2, s.Coverage.Live)
 			},
 		},
 		"everything idle has no share to draw": {
@@ -193,10 +188,9 @@ func TestAssemble(t *testing.T) {
 				e, w := lane(t, &s, "east"), lane(t, &s, "west")
 				assert.InDelta(t, 1, get(t, e.Share.Frac), 1e-9)
 				assert.False(t, w.Share.Frac.Known())
-				assert.True(t, e.Share.Partial)
 				assert.InDelta(t, 1800, get(t, w.CPU), 0)
 				assert.False(t, w.RPS.Known())
-				assert.Equal(t, Coverage{WithData: 2, Total: 2}, s.Coverage)
+				assert.Equal(t, Coverage{Live: 1, OtherBasis: 1, Total: 2}, s.Coverage, "cpu is not counted on the basis of the shares")
 				// Heat is per basis: 1800m must not cool the 80 rps pod.
 				assert.InDelta(t, 1, get(t, e.Pods[0].Heat), 0)
 				assert.InDelta(t, 1, get(t, w.Pods[0].Heat), 0)
@@ -208,10 +202,9 @@ func TestAssemble(t *testing.T) {
 			check: func(t *testing.T, s Snapshot) {
 				assert.Equal(t, BasisCPU, s.ShareBasis)
 				assert.InDelta(t, 0.75, get(t, lane(t, &s, "east").Share.Frac), 1e-9)
-				assert.False(t, lane(t, &s, "east").Share.Partial)
 			},
 		},
-		"stale keeps the last values and counts toward the share": {
+		"stale keeps the last values and is no part of the share": {
 			members: []Member{member("east", "a"), member("west")},
 			samples: func() map[string]Sample {
 				st := live("east", map[string]float64{"mesh-east": 30}, map[string]float64{"a": 30})
@@ -228,9 +221,14 @@ func TestAssemble(t *testing.T) {
 				assert.InDelta(t, 30, get(t, e.RPS), 0)
 				assert.InDelta(t, 0.1, get(t, e.ErrRate), 1e-9)
 				assert.InDelta(t, 120, get(t, e.P99), 0)
-				assert.InDelta(t, 0.75, get(t, e.Share.Frac), 1e-9)
+				assert.False(t, e.Share.Frac.Known(), "a lane that is not read now has no share")
+				assert.InDelta(t, 1, get(t, lane(t, &s, "west").Share.Frac), 1e-9, "the live lanes share it all")
 				assert.Equal(t, t0, e.At)
-				assert.Equal(t, Coverage{WithData: 2, Total: 2}, s.Coverage)
+				assert.Equal(t, Coverage{Live: 1, Stale: 1, Total: 2}, s.Coverage)
+				require.Len(t, s.Flows, 2)
+				for _, f := range s.Flows {
+					assert.Equal(t, f.To == "east" || f.From == "east", f.Stale, "%s -> %s", f.From, f.To)
+				}
 			},
 		},
 		"error rate needs an errors reading": {
@@ -309,11 +307,68 @@ func TestAssemble(t *testing.T) {
 				assert.InDelta(t, 0, get(t, w[1].Value), 0)
 			},
 		},
+		"only stale lanes leave no share and no basis": {
+			members: []Member{member("east"), member("west")},
+			samples: func() map[string]Sample {
+				a := live("east", map[string]float64{"mesh-east": 30}, nil)
+				a.State = LaneStale
+				b := live("west", map[string]float64{"mesh-west": 10}, nil)
+				b.State = LaneStale
+
+				return bySample(a, b)
+			}(),
+			check: func(t *testing.T, s Snapshot) {
+				assert.Equal(t, BasisNone, s.ShareBasis)
+				assert.Equal(t, Coverage{Stale: 2, Total: 2}, s.Coverage)
+				for i := range s.Lanes {
+					assert.False(t, s.Lanes[i].Share.Frac.Known())
+				}
+			},
+		},
+		"a failed lane is counted as failed": {
+			members: []Member{member("east"), member("west")},
+			samples: bySample(
+				live("east", map[string]float64{"mesh-east": 30}, nil),
+				Sample{Cluster: ref("west"), Basis: BasisRequests, State: LaneFailed, Reason: "prometheus: forbidden"},
+			),
+			check: func(t *testing.T, s Snapshot) {
+				assert.Equal(t, Coverage{Live: 1, Failed: 1, Total: 2}, s.Coverage)
+				w := lane(t, &s, "west")
+				noZero(t, w)
+				assert.Equal(t, "prometheus: forbidden", w.Reason)
+			},
+		},
+		"a mesh id that two clusters claim is attributed to none": {
+			members: []Member{
+				{Ref: ClusterRef{Name: "east", MeshID: "Kubernetes"}, Synced: true},
+				{Ref: ClusterRef{Name: "west", MeshID: "Kubernetes"}, Synced: true},
+				{Ref: ClusterRef{Name: "north", MeshID: "north"}, Synced: true},
+			},
+			samples: bySample(
+				Sample{Cluster: ClusterRef{Name: "east"}, Basis: BasisRequests, State: LaneLive, At: t0, Inbound: map[string]float64{"Kubernetes": 90, "north": 10}},
+				Sample{Cluster: ClusterRef{Name: "west"}, Basis: BasisRequests, State: LaneLive, At: t0, Inbound: map[string]float64{"Kubernetes": 20}},
+			),
+			check: func(t *testing.T, s Snapshot) {
+				assert.Equal(t, []SharedID{{MeshID: "Kubernetes", Clusters: []string{"east", "west"}}}, s.Ambiguous)
+				for _, f := range s.Flows {
+					if f.From == "east" || f.From == "west" {
+						assert.NotContains(t, []string{"east", "west"}, f.From, "traffic of an ambiguous id is not %s's", f.From)
+					}
+				}
+				var seen bool
+				for _, f := range s.Flows {
+					if f.From == "north" && f.To == "east" {
+						seen = true
+					}
+				}
+				assert.True(t, seen, "an unambiguous id is still attributed")
+			},
+		},
 		"nothing sampled yet": {
 			members: []Member{member("east", "a"), {Ref: ref("west")}},
 			check: func(t *testing.T, s Snapshot) {
 				assert.Equal(t, BasisNone, s.ShareBasis)
-				assert.Equal(t, Coverage{Total: 2}, s.Coverage)
+				assert.Equal(t, Coverage{Pending: 2, Total: 2}, s.Coverage)
 				e, w := lane(t, &s, "east"), lane(t, &s, "west")
 				assert.Equal(t, LanePending, e.State)
 				assert.Equal(t, LanePending, w.State)
