@@ -307,9 +307,21 @@ type Answer struct {
 	Stale error
 }
 
-// answerBackend is a QueryBackend that tells how fresh its answers are.
-type answerBackend interface {
-	answer(ctx context.Context, q string, maxAge time.Duration) (Answer, error)
+// Batch says how queries that belong together are run.
+type Batch struct {
+	// MaxAge is how old an answer may be and still be served as fresh. The
+	// source's TTL when it is not positive.
+	MaxAge time.Duration
+	// MixedClusters is set when the queries tell clusters apart themselves.
+	// Otherwise a source that holds series of several clusters and has no
+	// matchers to pick one is refused: aggregations over it would mix them.
+	MixedClusters bool
+}
+
+// batchBackend is a QueryBackend that runs queries together and tells how
+// fresh each answer is.
+type batchBackend interface {
+	batch(ctx context.Context, o Batch, qq ...string) ([]Answer, error)
 }
 
 var (
@@ -372,17 +384,27 @@ func (m *MetricsServer) Query(ctx context.Context, q string) (prom.Vector, error
 	return qb.Query(ctx, q)
 }
 
-// QueryAnswer runs an instant PromQL query on the metrics source. An answer
-// older than maxAge is not served as fresh (a source TTL if maxAge is not
-// positive). It settles the status like the pods and nodes metrics do, and
-// never falls back to metrics-server: it has no answer to a query.
-func (m *MetricsServer) QueryAnswer(ctx context.Context, q string, maxAge time.Duration) (Answer, error) {
-	ab, ok := m.src.(answerBackend)
+// QueryBatch runs instant PromQL queries on the metrics source together: one
+// answer per query, in order. The status is settled once for all of them, the
+// way the pods and nodes metrics settle it, so that a fresh answer cannot hide
+// a stale or failed one. It never falls back to metrics-server.
+func (m *MetricsServer) QueryBatch(ctx context.Context, o Batch, qq ...string) ([]Answer, error) {
+	bb, ok := m.src.(batchBackend)
 	if !ok {
-		return Answer{}, ErrNoQuerySource
+		return nil, ErrNoQuerySource
 	}
 
-	return ab.answer(ctx, q, maxAge)
+	return bb.batch(ctx, o, qq...)
+}
+
+// QueryAnswer runs one query that tells clusters apart itself. See QueryBatch.
+func (m *MetricsServer) QueryAnswer(ctx context.Context, q string, maxAge time.Duration) (Answer, error) {
+	aa, err := m.QueryBatch(ctx, Batch{MaxAge: maxAge, MixedClusters: true}, q)
+	if err != nil {
+		return Answer{}, err
+	}
+
+	return aa[0], nil
 }
 
 // GPUSpec returns how to read GPU metrics. It is false when the source runs no queries.

@@ -165,35 +165,37 @@ func TestQuerySettlesTheStatus(t *testing.T) {
 	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
 }
 
-func TestCheckSingleCluster(t *testing.T) {
+func TestQueryBatchGuardsMixedClusters(t *testing.T) {
 	clusters := func(n string) func(string) (int, string) {
 		return func(q string) (int, string) {
 			if strings.HasPrefix(q, "count(count by (cluster)") {
 				return 200, vec(fakecluster.PromSample{Value: n})
 			}
-			return 500, "unexpected " + q
+			return oneSample(q)
 		}
 	}
 	uu := map[string]struct {
 		matchers string
+		mixed    bool
 		fn       func(string) (int, string)
 		err      string
 		requests int
 	}{
-		"matchers":     {matchers: `cluster="c1"`, fn: clusters("5"), requests: 0},
-		"one cluster":  {fn: clusters("1"), requests: 1},
-		"no series":    {fn: func(string) (int, string) { return 200, vec() }, requests: 1},
-		"several":      {fn: clusters("2"), err: "matchers required: series from several clusters", requests: 1},
-		"source fails": {fn: func(string) (int, string) { return 500, "boom" }, err: "boom", requests: 1},
+		"matchers":         {matchers: `cluster="c1"`, fn: clusters("5"), requests: 1},
+		"one cluster":      {fn: clusters("1"), requests: 2},
+		"several":          {fn: clusters("2"), err: "matchers required: series from several clusters", requests: 2},
+		"several, told so": {mixed: true, fn: clusters("2"), requests: 1},
+		"the source fails": {fn: func(string) (int, string) { return 500, "boom" }, err: "boom", requests: 2},
 	}
 	for k, u := range uu {
 		t.Run(k, func(t *testing.T) {
 			e := newPromEnv(t, false, func(s *client.MetricsSpec) { s.Matchers = u.matchers })
 			e.cluster.SetPrometheus(promNS, promSvc, u.fn)
 
-			err := e.mx.CheckSingleCluster(context.Background())
+			aa, err := e.mx.QueryBatch(context.Background(), client.Batch{MixedClusters: u.mixed}, answerQ)
 			if u.err == "" {
 				require.NoError(t, err)
+				require.Len(t, aa, 1)
 				assert.Equal(t, client.MetricsOK, e.mx.Status().State)
 			} else {
 				require.Error(t, err)
@@ -205,12 +207,73 @@ func TestCheckSingleCluster(t *testing.T) {
 	}
 }
 
-func TestCheckSingleClusterNeedsAQuerySource(t *testing.T) {
+// Queries that settled the status each would leave it to the last to finish.
+func TestQueryBatchSettlesTheStatusOnce(t *testing.T) {
+	const slowQ, deadQ = `sum(slow)`, `sum(dead)`
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.Matchers = `cluster="c1"`
+		s.TTL, s.StaleAfter = 50*time.Millisecond, time.Minute
+	})
+	var dead atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		switch {
+		case strings.Contains(q, "dead") && dead.Load():
+			return 500, "boom"
+		case strings.Contains(q, "slow") && dead.Load():
+			// The fresh answer comes last.
+			time.Sleep(150 * time.Millisecond)
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	_, err := e.mx.QueryBatch(ctx, client.Batch{}, slowQ, deadQ)
+	require.NoError(t, err)
+	require.Equal(t, client.MetricsOK, e.mx.Status().State)
+
+	dead.Store(true)
+	time.Sleep(80 * time.Millisecond)
+	aa, err := e.mx.QueryBatch(ctx, client.Batch{}, slowQ, deadQ)
+	require.NoError(t, err)
+	require.NoError(t, aa[0].Stale)
+	require.Error(t, aa[1].Stale)
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State, "the fresh answer does not hide the stale one")
+}
+
+// A refresh that failed is not forgotten by a caller that accepts older answers.
+func TestQueryAnswerRemembersAFailedRefresh(t *testing.T) {
+	e := newPromEnv(t, false, nil) // The TTL is 15s.
+	var failing atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if failing.Load() {
+			return 500, "boom"
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	_, err := e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.NoError(t, err)
+
+	failing.Store(true)
+	time.Sleep(60 * time.Millisecond)
+	a, err := e.mx.QueryAnswer(ctx, answerQ, 50*time.Millisecond)
+	require.NoError(t, err)
+	require.Error(t, a.Stale)
+
+	a, err = e.mx.QueryAnswer(ctx, answerQ, 0)
+	require.NoError(t, err)
+	require.Error(t, a.Stale, "young enough for the TTL, but its refresh failed")
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
+}
+
+func TestQueryBatchNeedsAQuerySource(t *testing.T) {
 	c := fakecluster.New(t, fakecluster.Options{Name: "c1"})
 	conn, err := client.NewConnection(fakecluster.Config(t, fakecluster.Kubeconfig(t, c), "c1"), slog.Default())
 	require.NoError(t, err)
 
-	require.ErrorIs(t, client.DialMetrics(conn).CheckSingleCluster(context.Background()), client.ErrNoQuerySource)
+	_, err = client.DialMetrics(conn).QueryBatch(context.Background(), client.Batch{}, answerQ)
+	require.ErrorIs(t, err, client.ErrNoQuerySource)
 }
 
 func TestTrafficSpecNormalized(t *testing.T) {
