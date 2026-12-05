@@ -17,12 +17,17 @@ var (
 )
 
 // GroupSpec implements model1.GroupSpecer.
+const (
+	colUpToDate  = "UP-TO-DATE"
+	colAvailable = "AVAILABLE"
+)
+
 func (Deployment) GroupSpec(h model1.Header) model1.GroupSpec {
 	return model1.GroupSpec{
 		Aggs: map[string]model1.AggFunc{
 			colReady:     model1.AggSumRatio,
-			"UP-TO-DATE": model1.AggSum,
-			"AVAILABLE":  model1.AggSum,
+			colUpToDate:  model1.AggSum,
+			colAvailable: model1.AggSum,
 		},
 		Breakdown: breakdownCol(h, colReady),
 	}
@@ -43,8 +48,8 @@ func (DaemonSet) GroupSpec(h model1.Header) model1.GroupSpec {
 			colDesired:   model1.AggSum,
 			colCurrent:   model1.AggSum,
 			colReady:     model1.AggSum,
-			"UP-TO-DATE": model1.AggSum,
-			"AVAILABLE":  model1.AggSum,
+			colUpToDate:  model1.AggSum,
+			colAvailable: model1.AggSum,
 		},
 		Breakdown: breakdownCol(h, colReady),
 	}

@@ -330,7 +330,7 @@ func TestIncrementalIsRebuild(t *testing.T) {
 func runProperty(t *testing.T, seed uint64) {
 	t.Helper()
 
-	rnd := rand.New(rand.NewPCG(seed, seed*7919+1))
+	rnd := rand.New(rand.NewPCG(seed, seed*7919+1)) //nolint:gosec // reproducible test data.
 	clusters := []string{"c0", "c1", "c2", "c3"}
 	sim := make([]*simPart, len(clusters))
 	for i, c := range clusters {

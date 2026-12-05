@@ -85,13 +85,14 @@ func AgeIsLast(hh []Header) bool {
 	return true
 }
 
-func ageLast(h Header, maps [][]int, hh []Header) (Header, [][]int) {
+// ageLast moves the age to the end, and the columns that map to it with it.
+func ageLast(h Header, maps [][]int, hh []Header) (out Header, dst [][]int) {
 	ai, ok := h.IndexOf(ageCol, true)
 	if !ok || ai == len(h)-1 || !AgeIsLast(hh) {
 		return h, maps
 	}
 	perm := make([]int, len(h))
-	out := make(Header, 0, len(h))
+	out = make(Header, 0, len(h))
 	for i, c := range h {
 		if i == ai {
 			continue
