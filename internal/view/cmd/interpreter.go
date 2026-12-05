@@ -190,6 +190,28 @@ func (c *Interpreter) IsXrayCmd() bool {
 	return xrayCmd.Has(c.cmd)
 }
 
+// IsFlowCmd returns true if flow cmd is detected.
+func (c *Interpreter) IsFlowCmd() bool {
+	return flowCmd.Has(c.cmd)
+}
+
+// FlowArgs returns the service a flow command is about: `flow ns/name`, or
+// `flow name` for the active namespace, which comes back blank.
+func (c *Interpreter) FlowArgs() (namespace, name string, ok bool) {
+	if !c.IsFlowCmd() {
+		return "", "", false
+	}
+	arg, has := c.args[nsKey]
+	if !has || arg == "" {
+		return "", "", false
+	}
+	if ns, n, found := strings.Cut(arg, "/"); found {
+		return ns, n, ns != "" && n != ""
+	}
+
+	return "", arg, true
+}
+
 // IsAgentCmd returns true if agent cmd is detected.
 func (c *Interpreter) IsAgentCmd() bool {
 	return agentCmd.Has(c.cmd)

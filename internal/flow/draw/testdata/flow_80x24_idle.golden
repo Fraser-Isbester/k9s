@@ -1,0 +1,24 @@
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
+│ ▶ us-east   idle                              –      0.0     –               │ |bb2fc554
+│   eu-west   idle                              –      0.0     –               │ |2a3aa53c
+│   ap-south  idle                              –      0.0     –               │ |de823871
+│ flows: none observed                                                         │ |3677da67
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│ share of all 3 clusters                                                      │ |a3c16d71
+└──────────────────────────────────────────────────────────────────────────────┘ |797c5924

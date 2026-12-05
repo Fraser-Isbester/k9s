@@ -72,6 +72,7 @@ var (
 	MeshGVR    = NewGVR("mesh")
 	DriftGVR   = NewGVR("drift")
 	TrafficGVR = NewGVR("traffic")
+	FlowGVR    = NewGVR("flow")
 
 	// GPUs...
 	GpuGVR = NewGVR("gpu")
@@ -109,6 +110,7 @@ var reservedGVRs = sets.New(
 	MeshGVR,
 	DriftGVR,
 	TrafficGVR,
+	FlowGVR,
 	GpuGVR,
 	XGVR,
 	HlpGVR,

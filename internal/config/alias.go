@@ -200,6 +200,7 @@ func (a *Aliases) loadDefaultAliases() {
 	a.declare(client.MeshGVR, "istio")
 	a.declare(client.DriftGVR)
 	a.declare(client.TrafficGVR, "tf")
+	a.declare(client.FlowGVR, "inbound")
 	a.declare(client.GpuGVR, "gpus")
 }
 

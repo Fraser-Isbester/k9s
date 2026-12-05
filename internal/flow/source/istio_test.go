@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package source_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/client/prom"
+	"github.com/derailed/k9s/internal/flow"
+	"github.com/derailed/k9s/internal/flow/source"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newIstio(q source.Querier) *source.Istio {
+	return &source.Istio{Q: q, Spec: spec, Status: status(promStatus)}
+}
+
+func TestIstioSample(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneLive, s.State)
+	assert.Empty(t, s.Reason)
+	assert.Equal(t, flow.BasisRequests, s.Basis)
+	assert.Equal(t, "prom", s.Source)
+	assert.Equal(t, at, s.At)
+	assert.Equal(t, tg.Cluster, s.Cluster)
+	assert.Equal(t, map[string]float64{"alpha-mesh": 30, "bravo-mesh": 10, flow.UnknownSource: 2}, s.Inbound)
+	assert.Equal(t, map[string]float64{"alpha-mesh": 2.1}, s.Errors)
+	assert.Equal(t, map[string]float64{"reviews-v1-abc-x1": 25, "reviews-v1-abc-x2": 17}, s.PerPod, "the first pod label that is set wins")
+	assert.Equal(t, flow.Some(12), s.P50)
+	assert.Equal(t, flow.Some(88), s.P99)
+	assert.Empty(t, q.unwanted, "only the queries of the builders are made")
+}
+
+func TestIstioSampleIsOneBatchOfFreshAnswers(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+
+	newIstio(q).Sample(context.Background(), tg)
+
+	require.Len(t, q.batches, 1, "the status of the source is settled once")
+	assert.Equal(t, spec.Interval/2, q.batches[0].MaxAge, "a poller wants answers fresher than the source's TTL")
+	assert.True(t, q.batches[0].MixedClusters, "the mesh ID in the selector tells the clusters apart")
+	assert.Len(t, q.queries, 4)
+}
+
+func TestIstioIdleServiceIsAnObservedZero(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	s := sel(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
+	q.on(prom.TrafficErrors(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
+	q.on(prom.TrafficPods(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
+	q.on(prom.TrafficLatency(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
+
+	smp := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneLive, smp.State)
+	assert.NotNil(t, smp.Inbound)
+	assert.Empty(t, smp.Inbound)
+	assert.NotNil(t, smp.Errors)
+	assert.NotNil(t, smp.PerPod)
+	assert.False(t, smp.P50.Known(), "an idle service has no latency")
+	assert.False(t, smp.P99.Known())
+}
+
+func TestIstioStaleAnswerMakesTheSampleStale(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window), reply{
+		vec:   prom.Vector{sample(30, "source_cluster", "alpha-mesh")},
+		stale: fmt.Errorf("metrics source prometheus on %q: %w", "alpha", errors.New("connection refused")),
+	})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneStale, s.State)
+	assert.Equal(t, "prometheus: connection refused", s.Reason)
+	assert.Equal(t, map[string]float64{"alpha-mesh": 30}, s.Inbound, "the last good answer is kept")
+}
+
+func TestIstioPendingIsNotAnAnswer(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window), reply{err: client.ErrMetricsPending})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LanePending, s.State)
+	assert.Contains(t, s.Reason, "slow")
+	assert.Nil(t, s.Inbound)
+}
+
+func TestIstioFailureIsFailedWithItsReason(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window),
+		reply{err: fmt.Errorf("metrics source x: %w", &prom.APIError{Status: 503, Type: "execution", Msg: "injected failure"})})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneFailed, s.State)
+	assert.Equal(t, "prometheus: execution: injected failure", s.Reason)
+	assert.Nil(t, s.Inbound, "nothing is said of the traffic")
+}
+
+func TestIstioOneFailedQueryFailsTheSample(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficErrors(spec.Metrics, sel(&tg), spec.Window), reply{err: errors.New("boom")})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneFailed, s.State)
+	assert.Equal(t, "prometheus: boom", s.Reason)
+	assert.Nil(t, s.Inbound, "nothing is said of a lane that is half read")
+}
+
+func TestIstioProbe(t *testing.T) {
+	tg0 := target()
+	present := prom.TrafficPresent(spec.Metrics, sel(&tg0), spec.Lookback)
+
+	uu := map[string]struct {
+		q   func() *fakeQuerier
+		t   func(source.Target) source.Target
+		ok  bool
+		why string
+		err string
+	}{
+		"positive": {
+			q:  func() *fakeQuerier { return newQuerier().on(present, reply{vec: prom.Vector{sample(1)}}) },
+			ok: true,
+		},
+		"negative": {
+			q:   func() *fakeQuerier { return newQuerier().on(present, reply{vec: prom.Vector{}}) },
+			why: "no istio_requests_total for this service",
+		},
+		"no prometheus": {
+			q:   newQuerier,
+			t:   func(t source.Target) source.Target { t.HasProm = false; return t },
+			why: "no prometheus source",
+		},
+		"source runs no queries": {
+			q:   func() *fakeQuerier { return newQuerier().on(present, reply{err: client.ErrNoQuerySource}) },
+			why: "no prometheus source",
+		},
+		"error": {
+			q:   func() *fakeQuerier { return newQuerier().on(present, reply{err: errors.New("connection refused")}) },
+			err: "connection refused",
+		},
+	}
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			tg := target()
+			if u.t != nil {
+				tg = u.t(tg)
+			}
+			ok, why, err := newIstio(u.q()).Probe(context.Background(), tg)
+
+			if u.err != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), u.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, u.ok, ok)
+			assert.Equal(t, u.why, why)
+		})
+	}
+}
+
+func TestIstioProbeTellsClustersApartByTheMeshID(t *testing.T) {
+	tg := target()
+	tg.Matchers = ""
+	q := newQuerier().on(prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback), reply{vec: prom.Vector{sample(1)}})
+	q.several = errors.New("matchers required")
+
+	ok, why, err := newIstio(q).Probe(context.Background(), tg)
+
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Empty(t, why)
+	assert.True(t, q.batches[0].MixedClusters)
+}
+
+func TestIstioWithoutMeshIDRefusesASourceOfSeveralClusters(t *testing.T) {
+	tg := target()
+	tg.Matchers, tg.Cluster.MeshID = "", ""
+	q := newQuerier()
+	q.several = errors.New("metrics source prometheus: matchers required: series from several clusters")
+
+	ok, _, err := newIstio(q).Probe(context.Background(), tg)
+	require.Error(t, err)
+	assert.False(t, ok)
+
+	s := newIstio(q).Sample(context.Background(), tg)
+	assert.Equal(t, flow.LaneFailed, s.State)
+	assert.Contains(t, s.Reason, "matchers required")
+	assert.False(t, q.batches[0].MixedClusters)
+}
+
+func TestIstioProbeFailsVisiblyOnABadSpec(t *testing.T) {
+	tg := target()
+	bad := &source.Istio{Q: newQuerier(), Spec: client.TrafficSpec{Err: errors.New("metrics.traffic.window: bad")}}
+
+	_, _, err := bad.Probe(context.Background(), tg)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "metrics.traffic.window")
+}

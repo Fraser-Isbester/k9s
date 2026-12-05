@@ -58,6 +58,9 @@ func (t *Traffic) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
 		ui.KeyD: ui.NewKeyAction("Diff", t.diffCmd, true),
 		ui.KeyT: ui.NewKeyAction("Toggle Flagged Only", t.toggleCmd, true),
+		// Not a hint: the header has no room for another one next to the logo, and
+		// the key is the one the services have, where it is shown.
+		ui.KeyShiftI: ui.NewKeyAction("Inbound", t.flowCmd, false),
 	})
 }
 
@@ -108,6 +111,16 @@ func serviceCmd(path string) string {
 	ns, name := client.Namespaced(path)
 
 	return fmt.Sprintf("%s %s /(^|\\s)%s(\\s|$)", client.SvcGVR, ns, regexp.QuoteMeta(name))
+}
+
+// flowCmd shows where the traffic of the selected service comes in.
+func (t *Traffic) flowCmd(evt *tcell.EventKey) *tcell.EventKey {
+	path := t.GetTable().GetSelectedItem()
+	if path == "" {
+		return evt
+	}
+
+	return showFlow(t.App(), path)
 }
 
 func (t *Traffic) diffCmd(evt *tcell.EventKey) *tcell.EventKey {

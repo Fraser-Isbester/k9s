@@ -14,6 +14,7 @@ import (
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model"
 )
@@ -252,4 +253,35 @@ func (a *App) istioEnv() *istio.Env {
 		RootNS:  a.istioRootNS(),
 		Cache:   &a.mesh.cache,
 	}
+}
+
+// flowEnv is what the flow model reads the clusters from.
+func (a *App) flowEnv() *model.FlowEnv {
+	return &model.FlowEnv{
+		Members:  a.flowClusters,
+		Settings: a.Config.K9s.TrafficSettings(),
+	}
+}
+
+// flowClusters describes the clusters of the fleet to the flow model, the
+// primary first, with the name and the color each is shown in.
+func (a *App) flowClusters() []model.FlowCluster {
+	mm := a.meshMembers()
+	out := make([]model.FlowCluster, len(mm))
+	for i := range mm {
+		ref := flow.ClusterRef{Name: mm[i].Name, Display: mm[i].Display, Color: a.clusterColor(mm[i].Name)}
+		out[i] = newMeshFlowCluster(&mm[i], ref, a.istioRootNS(), &a.mesh.cache)
+	}
+
+	return out
+}
+
+// flowCluster is the cluster to pin a view of what lives on a member to: blank
+// without a fleet, where there is only the one.
+func (a *App) flowCluster(name string) string {
+	if !a.isFleet() {
+		return ""
+	}
+
+	return name
 }

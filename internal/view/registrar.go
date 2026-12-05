@@ -99,6 +99,9 @@ func miscViewers(vv MetaViewers) {
 	vv[client.TrafficGVR] = MetaViewer{
 		viewerFn: NewTraffic,
 	}
+	vv[client.FlowGVR] = MetaViewer{
+		viewerFn: NewFlow,
+	}
 	vv[client.GpuGVR] = MetaViewer{
 		viewerFn: NewGPU,
 	}

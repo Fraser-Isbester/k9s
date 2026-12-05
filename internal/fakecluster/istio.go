@@ -34,6 +34,11 @@ type IstioExporter struct {
 	Delay time.Duration
 	// Fail is an HTTP status to answer with instead of the data, when not 0.
 	Fail int
+	// Others answers the queries that are not the mesh's own, such as the ones
+	// the header makes for nodes and pods: a Prometheus that has the series of
+	// the sidecars has those too. Without it they are refused, so that a query
+	// that changes can't go unnoticed.
+	Others func(q string) (status int, body string)
 	// MultiCluster makes the Prometheus hold the series of several clusters.
 	MultiCluster bool
 	// Queries counts the queries that were not housekeeping.
@@ -101,6 +106,10 @@ func (e *IstioExporter) Answer(q string) (status int, body string) {
 			PromSample{Labels: map[string]string{"q": "p99"}, Value: f(e.P99)})
 	}
 
+	if e.Others != nil && !isTraffic(q) {
+		return e.Others(q)
+	}
+
 	return http.StatusBadRequest, PromError("bad_data", "unexpected query: "+q)
 }
 
@@ -141,4 +150,10 @@ func sortedKeys(m map[string]float64) []string {
 	slices.Sort(kk)
 
 	return kk
+}
+
+// isTraffic tells the queries that are about the mesh's requests: a changed
+// builder is refused even where Others answers the rest.
+func isTraffic(q string) bool {
+	return strings.Contains(q, "istio_requests_total") || strings.Contains(q, "istio_request_duration")
 }

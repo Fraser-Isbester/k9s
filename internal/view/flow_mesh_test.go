@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package view
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fakecluster"
+	"github.com/derailed/k9s/internal/flow"
+	"github.com/derailed/k9s/internal/istio"
+	"github.com/derailed/k9s/internal/model"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+var reviews = flow.ServiceRef{Namespace: "bookinfo", Name: "reviews"}
+
+func meshSvc(selector map[string]any) *unstructured.Unstructured {
+	s := fakecluster.NewObject("v1", "Service", "bookinfo", "reviews")
+	s.Object["spec"] = map[string]any{"selector": selector}
+
+	return s
+}
+
+func meshPod(name string, ready bool, phase string) *unstructured.Unstructured {
+	p := fakecluster.Pod("bookinfo", name)
+	p.SetLabels(map[string]string{"app": "reviews"})
+	st := "False"
+	if ready {
+		st = "True"
+	}
+	p.Object["status"] = map[string]any{
+		"phase":      phase,
+		"conditions": []any{map[string]any{"type": "Ready", "status": st}},
+	}
+
+	return p
+}
+
+// alphaFlowCluster is alpha of the fleet, as the flow model reads it.
+func alphaFlowCluster(t *testing.T) (*fakecluster.Cluster, *meshFlowCluster) {
+	t.Helper()
+
+	e := meshApp(t)
+	for _, m := range e.app.meshMembers() {
+		if m.Name == "alpha" {
+			return e.clusters["alpha"], newMeshFlowCluster(&m, flow.ClusterRef{Name: "alpha"}, istio.DefaultRootNS, &istio.Cache{})
+		}
+	}
+	require.FailNow(t, "no alpha")
+
+	return nil, nil
+}
+
+func TestMeshFlowClusterMembership(t *testing.T) {
+	c, mc := alphaFlowCluster(t)
+	c.Add(meshSvc(map[string]any{"app": "reviews"}),
+		meshPod("reviews-b", false, "Running"), meshPod("reviews-a", true, "Running"),
+		meshPod("reviews-done", false, "Succeeded"),
+		fakecluster.Pod("bookinfo", "ratings-x"))
+
+	var (
+		pods   []flow.PodInfo
+		synced bool
+		err    error
+	)
+	require.Eventually(t, func() bool {
+		pods, synced, err = mc.Membership(reviews)
+		return err == nil && synced && len(pods) == 2
+	}, 5*time.Second, 10*time.Millisecond)
+
+	assert.Equal(t, []flow.PodInfo{{Name: "reviews-a", Ready: true}, {Name: "reviews-b"}}, pods,
+		"pods of the service, by name, without the ones that are done or are another service's")
+}
+
+func TestMeshFlowClusterWithoutTheService(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+
+	require.Eventually(t, func() bool {
+		_, synced, err := mc.Membership(reviews)
+		return synced && err != nil
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, _, err := mc.Membership(reviews)
+	var none *model.FlowNoService
+	require.ErrorAs(t, err, &none)
+	assert.EqualError(t, err, "no service bookinfo/reviews on this cluster")
+}
+
+func TestMeshFlowClusterWatchTellsOfPodChanges(t *testing.T) {
+	c, mc := alphaFlowCluster(t)
+	c.Add(meshSvc(map[string]any{"app": "reviews"}))
+	require.Eventually(t, func() bool { _, synced, err := mc.Membership(reviews); return synced && err == nil }, 5*time.Second, 10*time.Millisecond)
+
+	told := make(chan struct{}, 16)
+	cancel, err := mc.Watch(reviews, func() { told <- struct{}{} })
+	require.NoError(t, err)
+
+	c.Add(meshPod("reviews-a", true, "Running"))
+	select {
+	case <-told:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "no event for a new pod")
+	}
+
+	cancel()
+}
+
+// forbidden is a factory whose caches can't be read.
+type forbidden struct{ dao.Factory }
+
+func (forbidden) HasSynced(gvr *client.GVR, _ string) (bool, error) {
+	return false, errors.New("is forbidden: User \"x\" cannot list resource \"" + gvr.R() + "\"")
+}
+
+// Why the caches can't be read is the error, not a cluster that is syncing.
+func TestMeshFlowClusterTellsWhyItCannotBeRead(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	mc.member.Factory = forbidden{mc.member.Factory}
+
+	pods, synced, err := mc.Membership(reviews)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "forbidden")
+	assert.False(t, synced)
+	assert.Empty(t, pods)
+}
+
+func TestMeshFlowClusterNotReady(t *testing.T) {
+	m := istio.Member{Name: "alpha", Health: "failed"}
+	mc := newMeshFlowCluster(&m, flow.ClusterRef{Name: "alpha"}, "", nil)
+
+	require.EqualError(t, mc.Ready(), "not connected")
+	assert.Empty(t, mc.MeshID(context.Background()))
+}
+
+// A cluster that went away between the check and the read does not panic: it
+// has nothing to read, and says so.
+func TestMeshFlowClusterWithoutAFactoryReadsNothing(t *testing.T) {
+	m := istio.Member{Name: "alpha", Ready: true}
+	mc := newMeshFlowCluster(&m, flow.ClusterRef{Name: "alpha"}, "", nil)
+
+	assert.NotPanics(t, func() {
+		assert.False(t, mc.Target(reviews).HasProm)
+		s := mc.Sampler(client.TrafficSpec{}).Sample(context.Background(), mc.Target(reviews))
+		assert.Equal(t, flow.LaneDown, s.State)
+		assert.Equal(t, "not connected", s.Reason)
+		_, _, err := mc.Membership(reviews)
+		require.Error(t, err)
+		_ = mc.Generation()
+	})
+}

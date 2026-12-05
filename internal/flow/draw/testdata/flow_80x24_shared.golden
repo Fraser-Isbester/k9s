@@ -1,0 +1,24 @@
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
+│   us-east   ███████████░░░░░░░░░░░░░░░░░░░  36%    120.0  1.4%               │ |561fee4a
+│   eu-west   ███████████░░░░░░░░░░░░░░░░░░░  36%    120.0  4.6%               │ |d731a0c6
+│ ▶ ap-south  ████████░░░░░░░░░░░░░░░░░░░░░░  27%     90.5  0.0%               │ |d209d417
+│ flows: Ku→eu 83%  Ku→us 83%  ap→ap 100%  ap→eu 17%  ap→us 17%                │ |241acb06
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│ mesh ID "Kubernetes" shared by eu-west, us-east: not attributed              │ |15d8d978
+│ share of all 3 clusters                                                      │ |a3c16d71
+└──────────────────────────────────────────────────────────────────────────────┘ |797c5924

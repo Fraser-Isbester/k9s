@@ -1,0 +1,24 @@
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |45f98b68
+│   us-east   █████████████████████████░░░░░  82%    412.3  0.4%               │ |6953d087
+│ ▶ eu-west   failed · prometheus: forbidden                                   │ |5ebab472
+│   ap-south  █████░░░░░░░░░░░░░░░░░░░░░░░░░  18%     90.5  0.0%               │ |83ecb494
+│ flows: us→us 86%  ap→ap 100%  eu→us 12%  ?→us 2%                             │ |241acb06
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│                                                                              │ |eb55f9ec
+│ share of 2/3 clusters · 1 failed                                             │ |b6177647
+└──────────────────────────────────────────────────────────────────────────────┘ |797c5924

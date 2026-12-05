@@ -26,6 +26,7 @@ const (
 	keyImage      = "image"
 	keyContainers = "containers"
 	keyApp        = "app"
+	keyReady      = "ready"
 	containerName = "main"
 )
 
@@ -137,7 +138,7 @@ func RunningPod(ns, name string) *unstructured.Unstructured {
 		"phase": "Running",
 		"podIP": "10.0.0.1",
 		"containerStatuses": []any{map[string]any{
-			keyName: containerName, "ready": true, "restartCount": int64(0), keyImage: "busybox:1.36",
+			keyName: containerName, keyReady: true, "restartCount": int64(0), keyImage: "busybox:1.36",
 			"state": map[string]any{"running": map[string]any{}},
 		}},
 	}

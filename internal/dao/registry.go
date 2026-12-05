@@ -327,6 +327,15 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
+	m[client.FlowGVR] = &metav1.APIResource{
+		Name:         "flow",
+		Kind:         "Flow",
+		SingularName: "flow",
+		ShortNames:   []string{"inbound"},
+		Namespaced:   true,
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
 	m[client.GpuGVR] = &metav1.APIResource{
 		Name:         "gpu",
 		Kind:         "GPU",
