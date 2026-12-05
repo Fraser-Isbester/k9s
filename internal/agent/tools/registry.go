@@ -96,9 +96,11 @@ type Registry struct {
 	mx     sync.Mutex
 	source string
 	auto   map[string]bool
-	writes int
-	ask    chan struct{}
-	vers   map[string]versionEntry
+	// autoAll is auto mode: every context is auto-approved.
+	autoAll bool
+	writes  int
+	ask     chan struct{}
+	vers    map[string]versionEntry
 }
 
 // New returns the registry of the tools the options allow.
@@ -244,7 +246,28 @@ func (r *Registry) isAuto(contextName string) bool {
 	r.mx.Lock()
 	defer r.mx.Unlock()
 
-	return r.auto[contextName]
+	return r.autoAll || r.auto[contextName]
+}
+
+// SetAutoMode lets the writes of every context skip the confirmation, but for
+// the changes that always ask.
+func (r *Registry) SetAutoMode(on bool) error {
+	if on && !r.o.Writes {
+		return errors.New("writes are disabled")
+	}
+	r.mx.Lock()
+	r.autoAll = on
+	r.mx.Unlock()
+
+	return nil
+}
+
+// AutoMode tells whether auto mode is on.
+func (r *Registry) AutoMode() bool {
+	r.mx.Lock()
+	defer r.mx.Unlock()
+
+	return r.autoAll
 }
 
 // callCtx is what a handler works with.

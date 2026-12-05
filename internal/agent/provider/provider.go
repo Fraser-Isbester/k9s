@@ -52,6 +52,15 @@ func New(cfg *config.Agent, hc *http.Client) (agent.Provider, error) {
 	return nil, fmt.Errorf("agent: unknown provider %q", cfg.Provider)
 }
 
+// credential is the value of the auth header for a key.
+func (b *base) credential(key string) string {
+	if b.cfg.AuthScheme != "" {
+		return b.cfg.AuthScheme + " " + key
+	}
+
+	return key
+}
+
 // endpoint returns the url of a path, with the configured query parameters.
 func (b *base) endpoint(path string) string {
 	u := b.url + path

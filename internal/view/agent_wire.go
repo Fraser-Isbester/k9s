@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/derailed/k9s/internal/agent"
+	"github.com/derailed/k9s/internal/agent/discover"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/fleet"
@@ -22,9 +24,18 @@ import (
 )
 
 const (
-	errAgentUnset   = "agent not configured: add k9s.agent to config.yaml (see the Agent section of the README)"
 	errAgentMissing = "the agent is not available in this build"
-	agentUsage      = "usage: agent [new | trust <context> | untrust <context|all>]"
+	agentUsage      = "usage: agent [new | use [provider] | model <id> | auto [on|off] | trust <context> | untrust <context|all>]"
+
+	// dialogPage is the page of the dialogs of package dialog.
+	dialogPage          = "dialog"
+	agentResolveTimeout = 30 * time.Second
+
+	agentNoCredentials = "No model credentials were found." //nolint:gosec // G101: names a variable or a command, holds no credential
+	agentHowToSetUp    = "Set one of ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY,\n" +
+		"sign in with `ant auth login`, or with `gcloud auth application-default login`\n" +
+		"and a project in GOOGLE_CLOUD_PROJECT for Vertex AI.\n" +
+		"Then :agent use. Or configure k9s.agent in config.yaml."
 )
 
 // agentState is what the app keeps of the agent panel. The panel and its
@@ -38,22 +49,34 @@ type agentState struct {
 	// agentQueue and agentUI replace the UI event loop. Tests set them.
 	agentQueue func(func())
 	agentUI    func(func())
+
+	// agentCfg is the model of this session, when picked here rather than in
+	// config.yaml. It wins over config.yaml.
+	agentCfg *config.Agent
+	// agentAuto is auto mode, kept for the conversations to come.
+	agentAuto bool
+	// agentFinding is set while credentials are looked for.
+	agentFinding bool
+	// agentWant is the candidate the running search is for: see findAgent.
+	agentWant string
+	// agentFailed is a candidate whose model could not be picked, for :agent model.
+	agentFailed *config.Agent
+	// agentFind and agentResolve look for credentials and pick a model: they
+	// may be slow, and never run on the UI goroutine. Tests set them.
+	agentFind    func(ctx context.Context) []discover.Candidate
+	agentResolve func(ctx context.Context, c *discover.Candidate) error
 }
 
-// SetAgentOpener sets how conversations are made. Without one, or without
-// k9s.agent in the configuration, the app has no agent panel and no key for it.
+// SetAgentOpener sets how conversations are made. Without one the app has no
+// agent panel and no key for it. With one, the panel works without k9s.agent
+// in the configuration: it looks for credentials in the environment.
 func (a *App) SetAgentOpener(op agent.Opener) {
 	a.agentOpen = op
 	a.bindAgentKeys()
 }
 
-// agentConfigured tells whether the configuration has an agent section, valid or not.
-func (a *App) agentConfigured() bool {
-	return a.Config.K9s.AgentConfig() != nil || a.Config.K9s.AgentError() != nil
-}
-
 func (a *App) bindAgentKeys() {
-	if a.agentOpen == nil || !a.agentConfigured() {
+	if a.agentOpen == nil {
 		return
 	}
 	a.AddActions(ui.NewKeyActionsFromMap(ui.KeyMap{
@@ -63,7 +86,7 @@ func (a *App) bindAgentKeys() {
 
 // bodyView returns what takes the room between the header and the crumbs.
 func (a *App) bodyView() tview.Primitive {
-	if !a.agentConfigured() {
+	if a.agentOpen == nil && a.Config.K9s.AgentConfig() == nil && a.Config.K9s.AgentError() == nil {
 		return a.Content
 	}
 	a.agentBody = newAgentSplit(a.Content, nil)
@@ -221,11 +244,6 @@ func (a *App) ensureAgent() bool {
 	if a.agentPanel != nil {
 		return true
 	}
-	if !a.agentConfigured() {
-		a.agentFlash(model.FlashErr, errAgentUnset)
-
-		return false
-	}
 	if a.agentOpen == nil {
 		a.agentFlash(model.FlashErr, errAgentMissing)
 
@@ -233,16 +251,30 @@ func (a *App) ensureAgent() bool {
 	}
 	host := a.newAgentHost()
 	var conv agent.Conversation
-	if err := a.Config.K9s.AgentError(); err != nil {
+	switch cfg, err := a.agentConfig(); {
+	case err != nil:
 		host.problem = err.Error()
-	} else {
+	case cfg == nil:
+		host.status = "Looking for model credentials…"
+		a.findAgent("")
+	default:
 		ctx, cancel := context.WithCancel(context.Background())
-		c, err := a.agentOpen(ctx, a.agentDeps())
+		deps := a.agentDeps()
+		deps.Config = cfg
+		c, err := a.agentOpen(ctx, deps)
 		if err != nil {
 			cancel()
 			host.problem = err.Error()
-		} else {
-			conv, a.agentCancel = c, cancel
+			if a.agentCfg != nil {
+				host.fix = "Pick another model with :agent use."
+			}
+			break
+		}
+		conv, a.agentCancel = c, cancel
+		if a.agentAuto {
+			if err := c.SetAutoMode(true); err != nil {
+				a.agentAuto = false
+			}
 		}
 	}
 	p := newAgentPanel(host, conv)
@@ -285,11 +317,26 @@ func (a *App) newAgentHost() *agentHost {
 		preset:    a.agentCycle,
 		tickEvery: agentSpinEvery,
 	}
-	if c := a.Config.K9s.AgentConfig(); c != nil {
+	if c, _ := a.agentConfig(); c != nil {
 		h.auditPath = c.AuditLog
 	}
+	h.autoMode = func() { a.agentSetAuto(!a.agentAuto) }
 
 	return h
+}
+
+// agentConfig is the model of the session: the one picked with :agent use,
+// else config.yaml's. Nil and no error means there is none yet.
+func (a *App) agentConfig() (*config.Agent, error) {
+	if a.agentCfg != nil {
+		c := *a.agentCfg
+		return &c, nil
+	}
+	if err := a.Config.K9s.AgentError(); err != nil {
+		return nil, err
+	}
+
+	return a.Config.K9s.AgentConfig(), nil
 }
 
 // agentTag tells how a cluster is shown in the panel: as everywhere else, by
@@ -304,7 +351,7 @@ func (a *App) agentTag(contextName string) (label string, color tcell.Color) {
 }
 
 func (a *App) agentDeps() agent.Deps {
-	cfg := a.Config.K9s.AgentConfig()
+	cfg, _ := a.agentConfig()
 	audit := ""
 	if cfg != nil {
 		audit = cfg.AuditLog
@@ -328,10 +375,10 @@ func (a *App) agentDeps() agent.Deps {
 
 // ------------------------------------------------------------------- :agent
 
-// agentCmd runs `:agent [new | trust ctx | untrust ctx|all]`.
+// agentCmd runs `:agent [new | use [provider] | model id | auto [on|off] | trust ctx | untrust ctx|all]`.
 func (a *App) agentCmd(p *cmd.Interpreter) {
 	if a.agentBody == nil {
-		a.agentFlash(model.FlashErr, errAgentUnset)
+		a.agentFlash(model.FlashErr, errAgentMissing)
 
 		return
 	}
@@ -342,6 +389,19 @@ func (a *App) agentCmd(p *cmd.Interpreter) {
 	case args[0] == "new" && len(args) == 1:
 		a.closeAgent()
 		a.showAgent(true)
+	case args[0] == "use" && len(args) <= 2:
+		want := "?"
+		if len(args) == 2 {
+			want = args[1]
+		}
+		a.showAgent(true)
+		a.findAgent(want)
+	case args[0] == "model" && len(args) == 2:
+		a.agentModel(args[1])
+	case args[0] == "auto" && len(args) == 1:
+		a.agentSetAuto(!a.agentAuto)
+	case args[0] == "auto" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
+		a.agentSetAuto(args[1] == "on")
 	case args[0] == "trust" && len(args) == 2:
 		a.agentTrust(args[1], true)
 	case args[0] == "untrust" && len(args) == 2:
@@ -559,4 +619,168 @@ func (a *App) restoreFocus(p tview.Primitive) {
 		return
 	}
 	a.focusViews()
+}
+
+// ------------------------------------------------------------ zero config
+
+// findAgent looks for credentials, off the UI goroutine, then picks one: the
+// candidate want names, the only one there is, or one the user chooses. An
+// empty want takes the only one without asking; "?" always asks.
+func (a *App) findAgent(want string) {
+	if want != "" || !a.agentFinding {
+		a.agentWant = want
+	}
+	if a.agentFinding {
+		return
+	}
+	a.agentFinding = true
+	a.agentNotice("", "", "Looking for model credentials…")
+	find := a.agentFind
+	if find == nil {
+		find = func(ctx context.Context) []discover.Candidate { return discover.Find(ctx, discover.System()) }
+	}
+	go func() {
+		cc := find(context.Background())
+		a.agentOnUI(func() {
+			a.agentFinding = false
+			a.agentFound(cc, a.agentWant)
+		})
+	}()
+}
+
+// agentFound acts on what findAgent found. It runs on the UI goroutine.
+func (a *App) agentFound(cc []discover.Candidate, want string) {
+	if len(cc) == 0 {
+		a.agentNotice(agentNoCredentials, agentHowToSetUp, "")
+
+		return
+	}
+	if want != "" && want != "?" {
+		for i := range cc {
+			if cc[i].ID == want {
+				a.agentUse(&cc[i])
+
+				return
+			}
+		}
+		ids := make([]string, 0, len(cc))
+		for i := range cc {
+			ids = append(ids, cc[i].ID)
+		}
+		msg := fmt.Sprintf("No credentials for %s. Found: %s.", want, strings.Join(ids, ", "))
+		a.agentFlash(model.FlashErr, "agent: "+msg)
+		a.agentNotice(msg, "Pick one with :agent use.", "")
+
+		return
+	}
+	if len(cc) == 1 && want == "" {
+		a.agentUse(&cc[0])
+
+		return
+	}
+	titles := make([]string, 0, len(cc))
+	for i := range cc {
+		titles = append(titles, cc[i].Title())
+	}
+	a.agentNotice("", "", "Pick a model.")
+	before := a.GetFocus()
+	d := a.Styles.Dialog()
+	dialog.ShowSelection(&d, a.Main, "Agent model", titles, func(i int) {
+		a.restoreFocus(before)
+		if i < 0 || i >= len(cc) {
+			a.agentNotice("No model picked.", "Pick one with :agent use.", "")
+
+			return
+		}
+		a.agentUse(&cc[i])
+	})
+	if dlg := a.Main.GetPrimitive(dialogPage); dlg != nil {
+		a.SetFocus(dlg)
+	}
+}
+
+// agentUse makes a candidate the model of the session: it picks the model if
+// need be, off the UI goroutine, then starts a new conversation with it.
+func (a *App) agentUse(c *discover.Candidate) {
+	a.agentNotice("", "", "Starting "+c.Label+"…")
+	resolve := a.agentResolve
+	if resolve == nil {
+		resolve = func(ctx context.Context, c *discover.Candidate) error {
+			return discover.Resolve(ctx, discover.System(), c)
+		}
+	}
+	cand := *c
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agentResolveTimeout)
+		defer cancel()
+		err := resolve(ctx, &cand)
+		a.agentOnUI(func() {
+			if err != nil {
+				a.agentNotice(err.Error(), "Set the model with :agent model <id>, or pick another with :agent use.", "")
+				cfg := cand.Config
+				a.agentFailed = &cfg
+				return
+			}
+			a.agentStart(&cand.Config, cand.Label)
+		})
+	}()
+}
+
+// agentModel switches the model of the session, for a new conversation.
+func (a *App) agentModel(id string) {
+	cfg, err := a.agentConfig()
+	if cfg == nil && a.agentFailed != nil {
+		c := *a.agentFailed
+		cfg, err = &c, nil
+	}
+	if err != nil || cfg == nil {
+		a.agentFlash(model.FlashErr, "agent: no provider yet: pick one with :agent use")
+
+		return
+	}
+	cfg.Model = id
+	a.agentStart(cfg, id)
+}
+
+// agentStart validates a configuration and starts a new conversation with it.
+func (a *App) agentStart(cfg *config.Agent, label string) {
+	c := *cfg
+	if err := c.Validate(); err != nil {
+		a.agentNotice(err.Error(), "Pick another model with :agent use.", "")
+
+		return
+	}
+	a.agentCfg, a.agentFailed = &c, nil
+	a.closeAgent()
+	a.showAgent(true)
+	a.agentFlash(model.FlashInfo, "agent: "+label+" · "+c.Model)
+}
+
+// agentNotice changes what a panel without a conversation says.
+func (a *App) agentNotice(problem, fix, status string) {
+	if p := a.agentPanel; p != nil && p.Conversation() == nil {
+		p.notice(problem, fix, status)
+	}
+}
+
+// agentSetAuto turns auto mode on or off, now and for the conversations to come.
+func (a *App) agentSetAuto(on bool) {
+	if !a.ensureAgent() {
+		return
+	}
+	if conv := a.agentPanel.Conversation(); conv != nil {
+		if err := conv.SetAutoMode(on); err != nil {
+			a.agentAuto = false
+			a.agentFlash(model.FlashErr, "agent: auto mode: "+err.Error())
+
+			return
+		}
+	}
+	a.agentAuto = on
+	if on {
+		a.agentFlash(model.FlashWarn, "agent: auto mode: changes run without asking. Deletes, exec, RBAC, Secrets and cluster-wide objects still ask")
+
+		return
+	}
+	a.agentFlash(model.FlashInfo, "agent: auto mode off: every change asks first")
 }

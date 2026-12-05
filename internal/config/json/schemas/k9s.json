@@ -91,6 +91,16 @@
             "apiKeyEnv": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
             "apiKeyCommand": { "type": "string", "minLength": 1 },
             "authHeader": { "type": "string" },
+            "authScheme": { "type": "string" },
+            "vertex": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["project"],
+              "properties": {
+                "project": { "type": "string" },
+                "region": { "type": "string" }
+              }
+            },
             "headers": {
               "type": "object",
               "propertyNames": { "not": { "pattern": "^(?i)(authorization|x-api-key|api-key)$" } },
