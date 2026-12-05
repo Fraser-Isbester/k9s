@@ -31,16 +31,6 @@ const (
 
 var emptyInput = json.RawMessage(`{}`)
 
-// MarshalJSON sends an opaque block as it came.
-func (b anthBlock) MarshalJSON() ([]byte, error) {
-	if b.raw != nil {
-		return b.raw, nil
-	}
-	type plain anthBlock
-
-	return json.Marshal(plain(b))
-}
-
 // anthropic speaks the Messages API.
 type anthropic struct {
 	base
@@ -84,6 +74,16 @@ type anthBlock struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   []anthBlock     `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
+}
+
+// MarshalJSON sends an opaque block as it came.
+func (b anthBlock) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver is what lets json marshal a []anthBlock.
+	if b.raw != nil {
+		return b.raw, nil
+	}
+	type plain anthBlock
+
+	return json.Marshal(plain(b))
 }
 
 // body builds the request body.

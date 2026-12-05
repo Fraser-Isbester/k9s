@@ -198,7 +198,11 @@ func (e *Env) openai() (Candidate, bool) {
 	}
 	c := Candidate{ID: OpenAI, Label: "OpenAI", Via: "OPENAI_API_KEY"}
 	// Current OpenAI models refuse max_tokens.
-	c.Config = config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY", MaxTokensParam: "max_completion_tokens"}
+	c.Config = config.Agent{ //nolint:gosec // G101: names a variable, holds no credential
+		Provider:       config.AgentProviderOpenAI,
+		APIKeyEnv:      "OPENAI_API_KEY",
+		MaxTokensParam: "max_completion_tokens",
+	}
 	if _, u := e.env("OPENAI_BASE_URL"); u != "" {
 		c.Config.BaseURL = u
 	}

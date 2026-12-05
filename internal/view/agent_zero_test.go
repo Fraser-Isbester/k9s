@@ -69,13 +69,13 @@ func newZeroEnv(t *testing.T, found ...discover.Candidate) *zeroEnv {
 	return z
 }
 
-func cand(id string, c config.Agent) discover.Candidate {
-	return discover.Candidate{ID: id, Label: id, Via: "test", Config: c}
+func cand(id string, c *config.Agent) discover.Candidate {
+	return discover.Candidate{ID: id, Label: id, Via: "test", Config: *c}
 }
 
 var (
-	claude = cand(discover.Anthropic, config.Agent{Provider: config.AgentProviderAnthropic, Model: "claude-opus-5-5", APIKeyEnv: "ANTHROPIC_API_KEY"})
-	gpt    = cand(discover.OpenAI, config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY", MaxTokensParam: "max_completion_tokens"})
+	claude = cand(discover.Anthropic, &config.Agent{Provider: config.AgentProviderAnthropic, Model: "claude-opus-5-5", APIKeyEnv: "ANTHROPIC_API_KEY"})       //nolint:gosec // G101: names a variable or a command, holds no credential
+	gpt    = cand(discover.OpenAI, &config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY", MaxTokensParam: "max_completion_tokens"}) //nolint:gosec // G101: names a variable or a command, holds no credential
 )
 
 func TestZeroConfigBindsCtrlX(t *testing.T) {
