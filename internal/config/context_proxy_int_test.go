@@ -81,3 +81,26 @@ func TestContextProxyDoesNotActivateTheActiveContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ee)
 }
+
+// Mid-switch the active name is already the next context while the loaded
+// configuration is still the last one's: its proxy is not the next one's.
+func TestContextProxyMidSwitchIsNotTheLastContexts(t *testing.T) {
+	k := NewK9s(nil, proxyKS{})
+	k.dir = data.NewDir(t.TempDir())
+
+	last := data.NewConfig(&api.Context{Cluster: "cl-last"})
+	last.Context.Proxy = &data.Proxy{Address: "socks5://last:1080"}
+	k.setActiveContextName("last")
+	k.setActiveConfig("last", last)
+
+	k.setActiveContextName("next")
+
+	p, err := k.ContextProxy("next")
+	require.NoError(t, err)
+	assert.Nil(t, p, "the last context's proxy was served for the next one")
+
+	p, err = k.ContextProxy("last")
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	assert.Equal(t, "socks5://last:1080", p.Address)
+}

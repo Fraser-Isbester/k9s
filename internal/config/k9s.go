@@ -65,6 +65,9 @@ type K9s struct {
 	dir                 *data.Dir
 	activeContextName   string
 	activeConfig        *data.Config
+	// activeConfigOf names the context activeConfig was loaded for. It trails
+	// activeContextName while a switch is loading the next configuration.
+	activeConfigOf string
 	conn                client.Connection
 	ks                  data.KubeSettings
 	mx                  sync.RWMutex
@@ -228,7 +231,7 @@ func (k *K9s) contextPath() string {
 
 // Reset resets configuration and context.
 func (k *K9s) Reset() {
-	k.setActiveConfig(nil)
+	k.setActiveConfig("", nil)
 	k.setActiveContextName("")
 }
 
@@ -265,11 +268,11 @@ func (k *K9s) ActiveContext() (*data.Context, error) {
 	return ct, err
 }
 
-func (k *K9s) setActiveConfig(c *data.Config) {
+func (k *K9s) setActiveConfig(contextName string, c *data.Config) {
 	k.mx.Lock()
 	defer k.mx.Unlock()
 
-	k.activeConfig = c
+	k.activeConfig, k.activeConfigOf = c, contextName
 }
 
 func (k *K9s) getActiveConfig() *data.Config {
@@ -310,9 +313,11 @@ func (k *K9s) ContextFor(contextName string) (*data.Context, error) {
 // configuration loaded for a moment.
 func (k *K9s) peekContext(contextName string) (*data.Context, error) {
 	k.mx.RLock()
-	ks, dir, active := k.ks, k.dir, k.activeConfig
+	ks, dir, active, of := k.ks, k.dir, k.activeConfig, k.activeConfigOf
 	k.mx.RUnlock()
-	if active != nil && active.Context != nil && contextName == k.getActiveContextName() {
+	// The loaded configuration is matched by the context it was loaded for,
+	// not by the active name: mid-switch the two name different contexts.
+	if active != nil && active.Context != nil && contextName == of {
 		return active.Context, nil
 	}
 	if ks == nil || dir == nil {
@@ -348,7 +353,7 @@ func (k *K9s) ActivateContext(contextName string) (*data.Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	k.setActiveConfig(cfg)
+	k.setActiveConfig(contextName, cfg)
 
 	if cfg.Context.Proxy != nil {
 		k.ks.SetProxy(proxyFunc(cfg.Context.Proxy.Address))
@@ -394,11 +399,11 @@ func (k *K9s) Reload() error {
 		return err
 	}
 
-	cfg, err := k.dir.Load(k.getActiveContextName(), ct)
+	cfg, err := k.dir.Load(ctxName, ct)
 	if err != nil {
 		return err
 	}
-	k.setActiveConfig(cfg)
+	k.setActiveConfig(ctxName, cfg)
 	k.getActiveConfig().Validate(k.conn, k.getActiveContextName(), ct.Cluster)
 
 	return nil
