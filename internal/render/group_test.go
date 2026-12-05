@@ -30,20 +30,21 @@ func TestGroupSpecs(t *testing.T) {
 			if !ok {
 				t.Fatalf("%T is not a GroupSpecer", u.r)
 			}
-			spec := gs.GroupSpec(u.r.Header(""))
+			spec := gs.GroupSpec()
 
 			assert.Equal(t, u.breakdown, spec.Breakdown)
 			assert.ElementsMatch(t, u.reduced, mapKeys(spec.Aggs))
 			// What the spec names is what the header has.
-			assert.Len(t, spec.Reducers(u.r.Header("")), len(u.reduced))
+			for _, name := range u.reduced {
+				_, ok := u.r.Header("").IndexOf(name, true)
+				assert.True(t, ok, name)
+			}
+			if u.breakdown != "" {
+				_, ok := u.r.Header("").IndexOf(u.breakdown, true)
+				assert.True(t, ok, u.breakdown)
+			}
 		})
 	}
-}
-
-func TestGroupSpecBreakdownNeedsTheColumn(t *testing.T) {
-	spec := render.Deployment{}.GroupSpec(model1.Header{{Name: "NAME"}})
-
-	assert.Empty(t, spec.Breakdown)
 }
 
 func mapKeys(m map[string]model1.AggFunc) []string {

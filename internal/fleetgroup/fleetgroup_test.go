@@ -25,10 +25,10 @@ var testHeader = model1.Header{
 	{Name: "AGE", Attrs: model1.Attrs{Time: true}},
 }
 
-var testSpec = Spec{
+var testSpec = Spec{GroupSpec: model1.GroupSpec{
 	Aggs:      map[string]AggFunc{"READY": model1.AggSumRatio, "TYPE": model1.AggSame},
 	Breakdown: "READY",
-}
+}}
 
 var epoch = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 

@@ -75,12 +75,10 @@ type AggFunc = model1.AggFunc
 
 // Spec tells how the parts are folded.
 type Spec struct {
-	// Aggs reduces columns by name: a column with no reducer is given
-	// model1.Default.
-	Aggs map[string]AggFunc
-	// Breakdown names a column whose value on each cluster is shown beside the
-	// name of the cluster, in the BY-CLUSTER column.
-	Breakdown string
+	// GroupSpec reduces columns by name, and names the one whose value on each
+	// cluster is shown beside the name of the cluster, in the BY-CLUSTER column.
+	// A column with no reducer is given model1.Default.
+	model1.GroupSpec
 	// ClusterPos is where the CLUSTERS column goes, see model1.WithClusterCol.
 	ClusterPos int
 	// Aliases are what clusters are called on screen, if not by their names.

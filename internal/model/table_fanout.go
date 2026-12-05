@@ -433,7 +433,7 @@ func (t *Table) applyMerged(ns string, pos int, in []mergeIn, pending int) error
 // applyGrouped folds the parts into a row per object, with the cluster column
 // at index pos, and brings the table up to date with what changed.
 func (t *Table) applyGrouped(ns string, pos int, base *fleetgroup.Spec, in []mergeIn, statuses []ClusterStatus, pending int) error {
-	spec := t.foldSpec(base, pos, in[0].header)
+	spec := t.foldSpec(base, pos)
 	names := make([]string, len(statuses))
 	parts := make([]fleetgroup.Part, len(statuses))
 	for i := range statuses {
@@ -482,17 +482,19 @@ func (t *Table) applyGrouped(ns string, pos int, base *fleetgroup.Spec, in []mer
 
 // foldSpec makes what the clusters are folded by out of what the view asks for
 // and what the renderer of the resource knows of it.
-func (t *Table) foldSpec(base *fleetgroup.Spec, pos int, h model1.Header) fleetgroup.Spec {
+func (t *Table) foldSpec(base *fleetgroup.Spec, pos int) fleetgroup.Spec {
 	if pos <= 0 {
 		// A table of objects starts with what names them: the clusters go behind
 		// the columns, but for the age.
 		pos = math.MaxInt32
 	}
-	spec := fleetgroup.Spec{ClusterPos: pos, Aliases: base.Aliases, Aggs: base.Aggs, Breakdown: base.Breakdown}
+	spec := fleetgroup.Spec{GroupSpec: base.GroupSpec, ClusterPos: pos, Aliases: base.Aliases}
 	if gs, ok := resourceMeta(t.gvr).Renderer.(model1.GroupSpecer); ok {
-		g := gs.GroupSpec(h)
+		// By column name, not by what the header of a cluster has: what comes out
+		// can not depend on which cluster is listed first.
+		g := gs.GroupSpec()
 		if spec.Aggs == nil {
-			spec.Aggs = g.Reducers(h)
+			spec.Aggs = g.Aggs
 		}
 		if spec.Breakdown == "" {
 			spec.Breakdown = g.Breakdown

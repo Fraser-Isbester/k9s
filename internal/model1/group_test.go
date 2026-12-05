@@ -62,18 +62,6 @@ func TestReducers(t *testing.T) {
 	}
 }
 
-func TestGroupSpecReducersKeepTheColumnsOfTheHeader(t *testing.T) {
-	h := model1.Header{{Name: "NAME"}, {Name: "READY"}}
-	gs := model1.GroupSpec{Aggs: map[string]model1.AggFunc{
-		"READY":      model1.AggSumRatio,
-		"UP-TO-DATE": model1.AggSum,
-	}}
-
-	rr := gs.Reducers(h)
-	assert.Len(t, rr, 1)
-	assert.Contains(t, rr, "READY")
-}
-
 func TestUnionHeaders(t *testing.T) {
 	a := model1.Header{{Name: "NAME"}, {Name: "A"}, {Name: "AGE"}}
 	b := model1.Header{{Name: "NAME"}, {Name: "CLUSTER"}, {Name: "B"}, {Name: "AGE"}}

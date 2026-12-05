@@ -26,22 +26,11 @@ type GroupSpec struct {
 }
 
 // GroupSpecer is optionally implemented by renderers that know how to fold
-// their rows across clusters. h is the header of the renderer.
+// their rows across clusters. What it names by column is of any cluster: a
+// column that a cluster's header lacks, a custom view may have dropped it, is
+// left alone.
 type GroupSpecer interface {
-	GroupSpec(h Header) GroupSpec
-}
-
-// Reducers returns the reducers of the columns h has: naming a column the
-// header lacks, a custom view may have dropped it, is not an error.
-func (s GroupSpec) Reducers(h Header) map[string]AggFunc {
-	out := make(map[string]AggFunc, len(s.Aggs))
-	for name, f := range s.Aggs {
-		if _, ok := h.IndexOf(name, true); ok {
-			out[name] = f
-		}
-	}
-
-	return out
+	GroupSpec() GroupSpec
 }
 
 // Unknown is what stands, in the values given to a reducer, for a cluster that

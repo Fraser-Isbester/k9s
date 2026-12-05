@@ -16,33 +16,33 @@ var (
 	_ model1.GroupSpecer = Service{}
 )
 
-// GroupSpec implements model1.GroupSpecer.
 const (
 	colUpToDate  = "UP-TO-DATE"
 	colAvailable = "AVAILABLE"
 )
 
-func (Deployment) GroupSpec(h model1.Header) model1.GroupSpec {
+// GroupSpec implements model1.GroupSpecer.
+func (Deployment) GroupSpec() model1.GroupSpec {
 	return model1.GroupSpec{
 		Aggs: map[string]model1.AggFunc{
 			colReady:     model1.AggSumRatio,
 			colUpToDate:  model1.AggSum,
 			colAvailable: model1.AggSum,
 		},
-		Breakdown: breakdownCol(h, colReady),
+		Breakdown: colReady,
 	}
 }
 
 // GroupSpec implements model1.GroupSpecer.
-func (StatefulSet) GroupSpec(h model1.Header) model1.GroupSpec {
+func (StatefulSet) GroupSpec() model1.GroupSpec {
 	return model1.GroupSpec{
 		Aggs:      map[string]model1.AggFunc{colReady: model1.AggSumRatio},
-		Breakdown: breakdownCol(h, colReady),
+		Breakdown: colReady,
 	}
 }
 
 // GroupSpec implements model1.GroupSpecer.
-func (DaemonSet) GroupSpec(h model1.Header) model1.GroupSpec {
+func (DaemonSet) GroupSpec() model1.GroupSpec {
 	return model1.GroupSpec{
 		Aggs: map[string]model1.AggFunc{
 			colDesired:   model1.AggSum,
@@ -51,26 +51,16 @@ func (DaemonSet) GroupSpec(h model1.Header) model1.GroupSpec {
 			colUpToDate:  model1.AggSum,
 			colAvailable: model1.AggSum,
 		},
-		Breakdown: breakdownCol(h, colReady),
+		Breakdown: colReady,
 	}
 }
 
 // GroupSpec implements model1.GroupSpecer.
-func (Service) GroupSpec(model1.Header) model1.GroupSpec {
+func (Service) GroupSpec() model1.GroupSpec {
 	return model1.GroupSpec{
 		Aggs: map[string]model1.AggFunc{
 			colType:  model1.AggSame,
 			colPorts: model1.AggUnion,
 		},
 	}
-}
-
-// breakdownCol returns the column to break the group down by, if the header
-// has it.
-func breakdownCol(h model1.Header, name string) string {
-	if _, ok := h.IndexOf(name, true); ok {
-		return name
-	}
-
-	return ""
 }
