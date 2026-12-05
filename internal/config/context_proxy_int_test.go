@@ -61,3 +61,23 @@ func TestContextProxyWritesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ee, "no default config may be generated for a member")
 }
+
+// While a switch has the active context without a loaded configuration, a
+// lookup for it must not activate it: that would write defaults and touch the
+// connection from the caller's goroutine.
+func TestContextProxyDoesNotActivateTheActiveContext(t *testing.T) {
+	root := t.TempDir()
+	k := NewK9s(nil, proxyKS{})
+	k.dir = data.NewDir(root)
+	k.setActiveContextName("mid-switch")
+	require.Nil(t, k.getActiveConfig())
+
+	p, err := k.ContextProxy("mid-switch")
+	require.NoError(t, err)
+	assert.Nil(t, p)
+
+	assert.Nil(t, k.getActiveConfig(), "the lookup activated the context")
+	ee, err := os.ReadDir(root)
+	require.NoError(t, err)
+	assert.Empty(t, ee)
+}

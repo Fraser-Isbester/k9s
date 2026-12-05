@@ -114,7 +114,7 @@ func (k *K9s) resetConnection(conn client.Connection, ks data.KubeSettings) {
 // ContextProxy returns the proxy configured for a given context, or nil if
 // the context has none.
 func (k *K9s) ContextProxy(contextName string) (func(*http.Request) (*url.URL, error), error) {
-	ct, err := k.ContextFor(contextName)
+	ct, err := k.peekContext(contextName)
 	if err != nil {
 		return nil, err
 	}
@@ -301,9 +301,20 @@ func (k *K9s) ContextFor(contextName string) (*data.Context, error) {
 		return k.ActiveContext()
 	}
 
+	return k.peekContext(contextName)
+}
+
+// peekContext reads the configuration of a context and changes nothing: it
+// neither activates the context nor writes its defaults. It is safe to call
+// while the active context is being switched, when the active one has no
+// configuration loaded for a moment.
+func (k *K9s) peekContext(contextName string) (*data.Context, error) {
 	k.mx.RLock()
-	ks, dir := k.ks, k.dir
+	ks, dir, active := k.ks, k.dir, k.activeConfig
 	k.mx.RUnlock()
+	if active != nil && active.Context != nil && contextName == k.getActiveContextName() {
+		return active.Context, nil
+	}
 	if ks == nil || dir == nil {
 		return nil, fmt.Errorf("no configuration available for context %q", contextName)
 	}
