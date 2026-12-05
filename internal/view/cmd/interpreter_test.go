@@ -818,3 +818,33 @@ func Test_grokLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestFlowArgs(t *testing.T) {
+	uu := map[string]struct {
+		cmd  string
+		flow bool
+		ns   string
+		name string
+		ok   bool
+	}{
+		"qualified":  {cmd: "flow shop/web", flow: true, ns: "shop", name: "web", ok: true},
+		"alias":      {cmd: "inbound shop/web", flow: true, ns: "shop", name: "web", ok: true},
+		"bare":       {cmd: "flow web", flow: true, name: "web", ok: true},
+		"no service": {cmd: "flow", flow: true},
+		"no name":    {cmd: "flow shop/", flow: true},
+		"other":      {cmd: "po shop/web"},
+	}
+
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			p := cmd.NewInterpreter(u.cmd)
+			assert.Equal(t, u.flow, p.IsFlowCmd())
+			ns, name, ok := p.FlowArgs()
+			assert.Equal(t, u.ok, ok)
+			if ok {
+				assert.Equal(t, u.ns, ns)
+				assert.Equal(t, u.name, name)
+			}
+		})
+	}
+}

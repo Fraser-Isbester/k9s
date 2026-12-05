@@ -76,6 +76,10 @@ var (
 	agentCmd = sets.New(
 		"agent",
 	)
+	flowCmd = sets.New(
+		"flow",
+		"inbound",
+	)
 	xrayCmd = sets.New(
 		"x",
 		"xr",
