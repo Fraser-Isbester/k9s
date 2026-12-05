@@ -212,6 +212,18 @@ func (t *Table) resetFanout() {
 	}
 }
 
+// emptyData empties the table, and makes it the table of ns if one is given.
+// It is where a table is emptied but by listing: the groups folded from the rows
+// it held go with them, or the rows that did not change would never come back.
+func (t *Table) emptyData(ns *string) {
+	t.fan.grp.Store(nil)
+	if ns != nil {
+		t.data.Reset(*ns)
+		return
+	}
+	t.data.Clear()
+}
+
 // dropGrouper forgets the groups: the table holds rows that are not theirs, and
 // is emptied.
 func (t *Table) dropGrouper() {
@@ -351,7 +363,7 @@ func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
 		// Whatever the table holds is not about the clusters it lists now.
 		t.fan.grp.Store(nil)
 		if !t.data.Empty() {
-			t.data.Clear()
+			t.emptyData(nil)
 			t.noteReset()
 		}
 		t.fan.holding.Store(true)

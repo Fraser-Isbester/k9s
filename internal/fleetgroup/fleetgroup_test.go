@@ -77,12 +77,12 @@ func TestGroupsOneRowPerObject(t *testing.T) {
 
 	rows := byID(out.Upserts)
 	web := rows[GroupID(Key{NS: "default", Name: "web"})]
-	assert.Equal(t, model1.Fields{"east|west", "east(3/3)|west(2/3)", "default", "web", "5/6", "ClusterIP", "20d"}, web.Fields)
+	assert.Equal(t, model1.Fields{"east|west|north?", "east(3/3)|west(2/3)|north(?)", "default", "web", "5/6?", "ClusterIP", "20d"}, web.Fields)
 	assert.Equal(t, epoch.Add(-20*24*time.Hour), web.Age, "oldest")
 	assert.Empty(t, web.Cluster)
 
 	db := rows[GroupID(Key{NS: "default", Name: "db"})]
-	assert.Equal(t, model1.Fields{"east", "east(1/1)", "default", "db", "1/1", "ClusterIP", "3d"}, db.Fields)
+	assert.Equal(t, model1.Fields{"east|north?", "east(1/1)|north(?)", "default", "db", "1/1?", "ClusterIP", "3d"}, db.Fields)
 }
 
 func TestMembers(t *testing.T) {
@@ -194,7 +194,7 @@ func TestGroupGoesWhenItsLastMemberDoes(t *testing.T) {
 	assert.Equal(t, 1, g.Len())
 }
 
-func TestClusterStateChangeTouchesNoRow(t *testing.T) {
+func TestClusterStateChangeMarksItsRows(t *testing.T) {
 	g := New(testSpec, []string{"east", "west"})
 	parts := []Part{
 		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
@@ -208,12 +208,52 @@ func TestClusterStateChangeTouchesNoRow(t *testing.T) {
 	out := g.Update(parts)
 
 	assert.False(t, out.Reset)
-	assert.Empty(t, out.Upserts)
 	assert.Empty(t, out.Deleted)
-	assert.Equal(t, 0, g.stats.aggregated)
+	require.Len(t, out.Upserts, 1, "the row says west is stale")
+	assert.Equal(t, "east|west~", out.Upserts[0].Fields[0])
+	assert.Equal(t, "east(1/1)|west(1/1~)", out.Upserts[0].Fields[1])
 	mm, _ := g.Members(GroupID(Key{NS: "d", Name: "a"}))
 	assert.Equal(t, Stale, mm[1].State)
 	assert.Equal(t, Present, mm[0].State)
+
+	// And not so when it is listed again.
+	parts[1].State = PartListed
+	out = g.Update(parts)
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, "east|west", out.Upserts[0].Fields[0])
+}
+
+// A cluster that has no rows to show is not one that lacks the object.
+func TestUnknownIsNotAbsent(t *testing.T) {
+	g := New(testSpec, []string{"east", "west", "north"})
+	id := GroupID(Key{NS: "d", Name: "a"})
+	parts := []Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "b", "1/1", "NodePort", 1)),
+		{Cluster: "north", State: PartUnknown},
+	}
+	out := g.Update(parts)
+	a := byID(out.Upserts)[id]
+
+	// west is listed and lacks a: it is not named. north is not known: it is.
+	assert.Equal(t, "east|north?", a.Fields[0])
+	assert.Equal(t, "east(1/1)|north(?)", a.Fields[1])
+	assert.Equal(t, "1/1?", a.Fields[4], "the total is of the clusters known, and says so")
+	assert.Equal(t, "ClusterIP", a.Fields[5], "values that agree stay as they are")
+
+	// Where values differ, a cluster that is absent is a dash and one unknown a mark.
+	parts[1] = part("west", 2, row("d", "a", "0/1", "NodePort", 1))
+	out = g.Update(parts)
+	a = byID(out.Upserts)[id]
+	assert.Equal(t, "east|west|north?", a.Fields[0])
+	assert.Equal(t, "ClusterIP|NodePort", a.Fields[5])
+
+	// north is listed, and has nothing of it.
+	parts[2] = part("north", 1)
+	out = g.Update(parts)
+	a = byID(out.Upserts)[id]
+	assert.Equal(t, "east|west", a.Fields[0])
+	assert.Equal(t, "1/2", a.Fields[4])
 }
 
 func TestClusterThatLeavesTakesItsRowsAndKeepsTheTable(t *testing.T) {
@@ -231,7 +271,7 @@ func TestClusterThatLeavesTakesItsRowsAndKeepsTheTable(t *testing.T) {
 	assert.False(t, out.Reset, "same columns: the table is not replaced")
 	assert.Equal(t, []string{GroupID(Key{NS: "d", Name: "w"})}, out.Deleted)
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, "east", out.Upserts[0].Fields[0])
+	assert.Equal(t, "east|west?", out.Upserts[0].Fields[0], "west is not known to lack it")
 }
 
 func TestHeaderChangeStartsOver(t *testing.T) {
@@ -523,4 +563,24 @@ func (s *simPart) part() Part {
 func (s *simPart) commit() {
 	s.delta = nil
 	s.last = s.ver
+}
+
+// The rows of a part are the part's: the grouper holds copies, and not pointers
+// into the slice, which would keep every version of it alive.
+func TestGrouperHoldsNoPointerIntoTheRowsOfAPart(t *testing.T) {
+	g := New(testSpec, []string{"east", "west"})
+	parts := []Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 5)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 7)),
+	}
+	g.Update(parts)
+	want := parts[0].Rows[0].Age
+
+	parts[0].Rows[0].Age = time.Time{}
+	parts[0].Rows[0].ID = "elsewhere"
+
+	mm, ok := g.Members(GroupID(Key{NS: "d", Name: "a"}))
+	require.True(t, ok)
+	assert.Equal(t, want, mm[0].Row.Age)
+	assert.Equal(t, client.FQN("d", "a"), mm[0].Row.ID)
 }

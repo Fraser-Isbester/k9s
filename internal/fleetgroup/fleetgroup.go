@@ -159,17 +159,24 @@ type cpart struct {
 	ver, hver uint64
 	// seen tells that rows holds the rows of a part, which may be none.
 	seen bool
-	rows map[string]*model1.Row
+	rows map[string]model1.Row
 }
 
 // group is an object, and what each cluster holds of it.
 type group struct {
-	// mem holds the row of each cluster, nil for those that have none.
-	mem []*model1.Row
+	// mem holds the row of each cluster, if it has one. Rows are held by value:
+	// a pointer into the rows of a part would keep every version of them alive.
+	mem []slot
 	n   int
 	// out is the row last given out.
 	out     model1.Row
 	emitted bool
+}
+
+// slot is the row a cluster holds of an object, if it holds one.
+type slot struct {
+	row model1.Row
+	ok  bool
 }
 
 // layout is how columns of the clusters are laid out in the table of groups.
@@ -249,8 +256,8 @@ func (g *Grouper) Members(id string) ([]Member, bool) {
 		switch {
 		case !c.seen:
 			m.State = Unknown
-		case gr.mem[ci] != nil:
-			m.State, m.Row = Present, *gr.mem[ci]
+		case gr.mem[ci].ok:
+			m.State, m.Row = Present, gr.mem[ci].row
 			m.ID = client.ClusterFQN(name, m.Row.ID)
 			if c.state == PartStale {
 				m.State = Stale
@@ -406,10 +413,10 @@ func (g *Grouper) rebuild(parts []Part) Output {
 		if p.State == PartUnknown {
 			continue
 		}
-		c.rows = make(map[string]*model1.Row, len(p.Rows))
+		c.rows = make(map[string]model1.Row, len(p.Rows))
 		c.ver, c.hver, c.seen = p.Ver, p.HVer, true
 		for i := range p.Rows {
-			g.setRow(ci, &p.Rows[i], dirty)
+			g.setRow(ci, p.Rows[i], dirty)
 		}
 		g.stats.compared += len(p.Rows)
 	}
@@ -424,6 +431,12 @@ func (g *Grouper) incremental(parts []Part) Output {
 	for ci := range parts {
 		p := &parts[ci]
 		c := g.cs[ci]
+		if c.state != p.State {
+			// A cluster is marked as unknown or stale in every row of it.
+			for id := range g.groups {
+				dirty[id] = struct{}{}
+			}
+		}
 		c.state = p.State
 		if p.State == PartUnknown {
 			g.clear(ci, dirty)
@@ -469,7 +482,7 @@ func (g *Grouper) applyDelta(ci int, p *Part, dirty map[string]struct{}) {
 		g.stats.scanned++
 		if _, ok := want[p.Rows[i].ID]; ok {
 			delete(want, p.Rows[i].ID)
-			g.setRow(ci, &p.Rows[i], dirty)
+			g.setRow(ci, p.Rows[i], dirty)
 		}
 	}
 	// A row the delta names and the part lacks is gone.
@@ -483,12 +496,11 @@ func (g *Grouper) diffPart(ci int, p *Part, dirty map[string]struct{}) {
 	g.stats.compared += len(p.Rows)
 	c := g.cs[ci]
 	if c.rows == nil {
-		c.rows = make(map[string]*model1.Row, len(p.Rows))
+		c.rows = make(map[string]model1.Row, len(p.Rows))
 	}
-	next := make(map[string]*model1.Row, len(p.Rows))
+	next := make(map[string]model1.Row, len(p.Rows))
 	for i := range p.Rows {
-		r := &p.Rows[i]
-		next[r.ID] = r
+		next[p.Rows[i].ID] = p.Rows[i]
 	}
 	for id, r := range next {
 		if old, ok := c.rows[id]; !ok || !sameRow(old, r) {
@@ -506,21 +518,21 @@ func (g *Grouper) diffPart(ci int, p *Part, dirty map[string]struct{}) {
 	}
 }
 
-func sameRow(a, b *model1.Row) bool {
+func sameRow(a, b model1.Row) bool {
 	return a.Age.Equal(b.Age) && a.Fields.Equal(b.Fields)
 }
 
-func (g *Grouper) setRow(ci int, r *model1.Row, dirty map[string]struct{}) {
+func (g *Grouper) setRow(ci int, r model1.Row, dirty map[string]struct{}) {
 	gid := GroupID(KeyOf(r.ID))
 	gr, ok := g.groups[gid]
 	if !ok {
-		gr = &group{mem: make([]*model1.Row, len(g.clusters))}
+		gr = &group{mem: make([]slot, len(g.clusters))}
 		g.groups[gid] = gr
 	}
-	if gr.mem[ci] == nil {
+	if !gr.mem[ci].ok {
 		gr.n++
 	}
-	gr.mem[ci] = r
+	gr.mem[ci] = slot{row: r, ok: true}
 	g.cs[ci].rows[r.ID] = r
 	dirty[gid] = struct{}{}
 }
@@ -532,8 +544,8 @@ func (g *Grouper) dropRow(ci int, id string, dirty map[string]struct{}) {
 	}
 	delete(c.rows, id)
 	gid := GroupID(KeyOf(id))
-	if gr, ok := g.groups[gid]; ok && gr.mem[ci] != nil {
-		gr.mem[ci] = nil
+	if gr, ok := g.groups[gid]; ok && gr.mem[ci].ok {
+		gr.mem[ci] = slot{}
 		gr.n--
 	}
 	dirty[gid] = struct{}{}
@@ -571,17 +583,26 @@ func (g *Grouper) flush(dirty map[string]struct{}) Output {
 	return out
 }
 
-// aggregate makes the row of a group out of the rows of its members.
+// aggregate makes the row of a group out of the rows of its members. A cluster
+// that has no rows to show is not one that lacks the object: its name carries a
+// question mark, and what is added up is of the clusters known and says so.
 func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 	l := g.lay
 	fields := make(model1.Fields, len(l.out))
 	for j := range l.union {
-		for ci, m := range gr.mem {
+		for ci := range gr.mem {
+			m := &gr.mem[ci]
 			g.present[ci], g.vals[ci] = false, ""
-			if m == nil || l.inv[ci] == nil || l.inv[ci][j] < 0 || l.inv[ci][j] >= len(m.Fields) {
+			if !m.ok {
+				if g.cs[ci].state == PartUnknown {
+					g.vals[ci] = model1.Unknown
+				}
 				continue
 			}
-			g.present[ci], g.vals[ci] = true, m.Fields[l.inv[ci][j]]
+			if l.inv[ci] == nil || l.inv[ci][j] < 0 || l.inv[ci][j] >= len(m.row.Fields) {
+				continue
+			}
+			g.present[ci], g.vals[ci] = true, m.row.Fields[l.inv[ci][j]]
 		}
 		fields[l.outIdx[j]] = l.aggs[j](g.vals, g.present)
 	}
@@ -589,27 +610,38 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 	var (
 		oldest *model1.Row
 		oldCi  int
-		names  = make([]string, 0, gr.n)
+		names  = make([]string, 0, len(gr.mem))
 		by     []string
 	)
-	for ci, m := range gr.mem {
-		if m == nil {
+	for ci := range gr.mem {
+		m := &gr.mem[ci]
+		label := g.label(ci)
+		if !m.ok {
+			if g.cs[ci].state == PartUnknown {
+				names = append(names, label+model1.Unknown)
+				if l.byCol >= 0 {
+					by = append(by, label+"("+model1.Unknown+")")
+				}
+			}
 			continue
 		}
-		label := g.label(ci)
-		names = append(names, label)
+		stale := ""
+		if g.cs[ci].state == PartStale {
+			stale = "~"
+		}
+		names = append(names, label+stale)
 		if l.byCol >= 0 {
 			v := ""
-			if i := l.inv[ci][l.byCol]; i >= 0 && i < len(m.Fields) {
-				v = m.Fields[i]
+			if i := l.inv[ci][l.byCol]; i >= 0 && i < len(m.row.Fields) {
+				v = m.row.Fields[i]
 			}
 			if v == "" {
 				v = "-"
 			}
-			by = append(by, label+"("+v+")")
+			by = append(by, label+"("+v+stale+")")
 		}
-		if oldest == nil || (!m.Age.IsZero() && (oldest.Age.IsZero() || m.Age.Before(oldest.Age))) {
-			oldest, oldCi = m, ci
+		if oldest == nil || (!m.row.Age.IsZero() && (oldest.Age.IsZero() || m.row.Age.Before(oldest.Age))) {
+			oldest, oldCi = &m.row, ci
 		}
 	}
 	if l.ageCol >= 0 && oldest != nil {

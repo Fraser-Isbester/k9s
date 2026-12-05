@@ -256,3 +256,24 @@ func BenchmarkFleetGroupEvent(b *testing.B) {
 		require.Eventually(b, func() bool { return sig() != was }, time.Minute, time.Millisecond)
 	}
 }
+
+// A table emptied by something else than a listing gets its rows back, and not
+// only those that change next: the groups it folded are forgotten with them.
+func TestGroupedTableComesBackFromSetNamespace(t *testing.T) {
+	e := newBenchEnv(t, "east", "west")
+	e.cc[0].Add(deploy("web", 2), deploy("db", 2))
+	e.cc[1].Add(deploy("web", 2), deploy("cache", 2))
+
+	ta := model.NewTable(client.DpGVR)
+	ta.SetNamespace(client.NamespaceAll)
+	ta.SetFanoutTimings(5*time.Second, time.Minute)
+	ctx := groupedCtx(e, &fleetgroup.Spec{})
+	waitRows(ctx, t, ta, 3)
+
+	ta.SetNamespace(client.NamespaceAll)
+	require.Zero(t, ta.RowCount())
+	require.False(t, ta.Grouped(), "what was folded is forgotten with the rows")
+
+	require.NoError(t, ta.Refresh(ctx))
+	assert.Equal(t, 3, ta.RowCount(), "rows that did not change are listed again")
+}

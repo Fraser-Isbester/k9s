@@ -44,6 +44,11 @@ func (s GroupSpec) Reducers(h Header) map[string]AggFunc {
 	return out
 }
 
+// Unknown is what stands, in the values given to a reducer, for a cluster that
+// has no rows to show yet or any more: it is not one that lacks the object. Its
+// present flag is false, so reducers that add up ignore it, and Default shows it.
+const Unknown = "?"
+
 // none is what a cell shows when a cluster has no value for it.
 const none = "-"
 
@@ -78,8 +83,11 @@ func Default(vals []string, present []bool) string {
 	cc := make([]string, len(vals))
 	for i, v := range vals {
 		cc[i] = none
-		if isPresent(present, i) && v != "" {
+		switch {
+		case isPresent(present, i) && v != "":
 			cc[i] = v
+		case !isPresent(present, i) && v == Unknown:
+			cc[i] = Unknown
 		}
 	}
 
@@ -114,7 +122,7 @@ func AggSum(vals []string, present []bool) string {
 		sum += n
 	}
 
-	return strconv.FormatInt(sum, 10)
+	return strconv.FormatInt(sum, 10) + unknownMark(vals, present)
 }
 
 // AggSumRatio adds up the ratios of the clusters: 2/3 and 1/1 give 3/4. A
@@ -137,7 +145,7 @@ func AggSumRatio(vals []string, present []bool) string {
 		num, den = num+n, den+d
 	}
 
-	return strconv.FormatInt(num, 10) + "/" + strconv.FormatInt(den, 10)
+	return strconv.FormatInt(num, 10) + "/" + strconv.FormatInt(den, 10) + unknownMark(vals, present)
 }
 
 // AggUnion merges lists, whose items are separated by commas, into one that
@@ -171,4 +179,16 @@ func AggNonEmpty(vals []string, present []bool) string {
 
 func isPresent(present []bool, i int) bool {
 	return i < len(present) && present[i]
+}
+
+// unknownMark is what follows a total that leaves out a cluster that has no rows
+// to show: the total is not of all of them.
+func unknownMark(vals []string, present []bool) string {
+	for i, v := range vals {
+		if v == Unknown && !isPresent(present, i) {
+			return Unknown
+		}
+	}
+
+	return ""
 }

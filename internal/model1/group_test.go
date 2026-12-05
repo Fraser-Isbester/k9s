@@ -102,3 +102,16 @@ func TestWithClusterCol(t *testing.T) {
 	_, pos = model1.WithClusterCol(u, dst, hh, 9, model1.HeaderColumn{Name: model1.ClusterColName})
 	assert.Equal(t, 2, pos, "never behind AGE")
 }
+
+func TestUnknownIsNotAbsent(t *testing.T) {
+	present := []bool{true, false, true}
+
+	// Absent is a dash. A cluster that is not known is a mark, and totals say they leave it out.
+	assert.Equal(t, "a|-|b", model1.Default([]string{"a", "", "b"}, present))
+	assert.Equal(t, "a|?|b", model1.Default([]string{"a", model1.Unknown, "b"}, present))
+	assert.Equal(t, "a", model1.Default([]string{"a", model1.Unknown, "a"}, present), "what is known agrees")
+	assert.Equal(t, "4", model1.AggSum([]string{"1", "", "3"}, present))
+	assert.Equal(t, "4?", model1.AggSum([]string{"1", model1.Unknown, "3"}, present))
+	assert.Equal(t, "3/4", model1.AggSumRatio([]string{"2/3", "", "1/1"}, present))
+	assert.Equal(t, "3/4?", model1.AggSumRatio([]string{"2/3", model1.Unknown, "1/1"}, present))
+}
