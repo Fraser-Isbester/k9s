@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package source
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/derailed/k9s/internal/flow"
+)
+
+// DefaultProbeTTL is how long what a probe found holds.
+const DefaultProbeTTL = time.Minute
+
+// Strategy picks, per cluster and service, the first of its tiers that can
+// speak, and samples with it.
+//
+// A tier is only given up on a successful negative probe: when the probe fails,
+// the lane says so and nothing else is tried, or a cluster whose Prometheus is
+// down would silently turn into a lane of another meaning.
+type Strategy struct {
+	// Tiers are the sources, the preferred first.
+	Tiers []Source
+	// ProbeTTL is how long the outcome of probes holds, DefaultProbeTTL if not positive.
+	ProbeTTL time.Duration
+	// Now is the clock, time.Now if nil.
+	Now func() time.Time
+
+	mx     sync.Mutex
+	chosen map[choiceKey]choice
+}
+
+type choiceKey struct {
+	cluster string
+	svc     flow.ServiceRef
+}
+
+// choice is the outcome of probing: the tier that can speak, or -1 and why none can.
+type choice struct {
+	tier int
+	why  string
+	at   time.Time
+}
+
+func (s *Strategy) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+
+	return time.Now()
+}
+
+func (s *Strategy) ttl() time.Duration {
+	if s.ProbeTTL > 0 {
+		return s.ProbeTTL
+	}
+
+	return DefaultProbeTTL
+}
+
+func (s *Strategy) recall(k choiceKey) (choice, bool) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	c, ok := s.chosen[k]
+	if !ok || s.now().Sub(c.at) >= s.ttl() {
+		return choice{}, false
+	}
+
+	return c, true
+}
+
+func (s *Strategy) remember(k choiceKey, c choice) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	if s.chosen == nil {
+		s.chosen = make(map[choiceKey]choice)
+	}
+	c.at = s.now()
+	s.chosen[k] = c
+}
+
+// Sample reads the target with the first tier that can speak for it.
+func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample {
+	k := choiceKey{t.Cluster.Name, t.Service}
+	if c, ok := s.recall(k); ok {
+		if c.tier < 0 {
+			return noData(&t, flow.BasisNone, "", c.why)
+		}
+
+		return s.Tiers[c.tier].Sample(ctx, t)
+	}
+
+	var why []string
+	for i, tier := range s.Tiers {
+		ok, w, err := tier.Probe(ctx, t)
+		if err != nil {
+			// Not remembered: the next sample asks again.
+			return noData(&t, tier.Basis(), "", reasonOf(err))
+		}
+		if ok {
+			s.remember(k, choice{tier: i})
+
+			return tier.Sample(ctx, t)
+		}
+		why = append(why, w)
+	}
+
+	reason := strings.Join(why, "; ")
+	if reason == "" {
+		reason = "no metrics source"
+	}
+	s.remember(k, choice{tier: -1, why: reason})
+
+	return noData(&t, flow.BasisNone, "", reason)
+}
