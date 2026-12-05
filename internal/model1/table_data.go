@@ -578,6 +578,7 @@ func (t *TableData) Apply(upserts Rows, deleted []string, now time.Time, hold ti
 		}
 	}
 	slices.Sort(idx)
+	idx = slices.Compact(idx) // An id told of twice is removed, and reported, once.
 	for _, i := range idx {
 		removed = append(removed, t.rowEvents.events[i].Row.ID)
 	}

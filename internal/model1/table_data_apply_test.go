@@ -210,3 +210,12 @@ func TestTableDataApplyDeleteWinsInAnEmptyTable(t *testing.T) {
 	assert.Empty(t, removed)
 	assert.Equal(t, 1, td.RowCount())
 }
+
+func TestTableDataApplyReportsARepeatedDeleteOnce(t *testing.T) {
+	td := applyTable()
+	td.Apply(Rows{{ID: "a", Fields: Fields{"a", "1"}}, {ID: "b", Fields: Fields{"b", "2"}}}, nil, time.Time{}, 0)
+
+	_, removed := td.Apply(nil, []string{"a", "a"}, time.Time{}, 0)
+	assert.Equal(t, []string{"a"}, removed)
+	assert.Equal(t, 1, td.RowCount())
+}
