@@ -132,7 +132,7 @@ func (r *renderer) share(y int, l *flow.Lane) {
 // noShare is what takes the place of a bar the lane cannot have.
 func (r *renderer) noShare(l *flow.Lane) string {
 	if l.State == flow.LaneStale {
-		return "stale"
+		return staleWord
 	}
 	if v, ok := l.Load().Get(); ok && v == 0 {
 		return "idle"
@@ -227,7 +227,7 @@ func staleNote(l *flow.Lane) string {
 	case l.State != flow.LaneStale:
 		return ""
 	case l.Reason == "":
-		return "stale"
+		return staleWord
 	}
 
 	return "stale · " + l.Reason
@@ -331,3 +331,6 @@ func (r *renderer) cell(x, y, lane, pod int) {
 	r.put(x, y, glyph, st)
 	r.mark(image.Rect(x, y, x+1, y+1), Hit{Lane: lane, Pod: pod})
 }
+
+// staleWord is what a lane that is not live any more is called on screen.
+const staleWord = "stale"

@@ -32,6 +32,10 @@ func (v *FlowExtender) bindKeys(aa *ui.KeyActions) {
 }
 
 func (v *FlowExtender) flowCmd(evt *tcell.EventKey) *tcell.EventKey {
+	if !v.App().isFleet() {
+		v.App().Flash().Err(errFlowNeedsFleet)
+		return nil
+	}
 	path := v.GetTable().GetSelectedItem()
 	if path == "" {
 		return evt

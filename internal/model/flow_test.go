@@ -607,7 +607,7 @@ func TestFlowPokeSamplesNow(t *testing.T) {
 func TestFlowStartAfterStopDoesNotWaitOnTheCaller(t *testing.T) {
 	a := newFakeCluster("alpha", "web-1")
 	block, entered := make(chan struct{}), make(chan struct{}, 4)
-	a.sample = func(ctx context.Context, t source.Target) flow.Sample {
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
 		entered <- struct{}{}
 		<-block
 

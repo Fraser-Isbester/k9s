@@ -571,7 +571,7 @@ Table titles count the clusters that answered (`⎈2/3`). A fleet table is paint
 - `:mesh` (alias `:istio`) shows one row per cluster: health, east-west gateway (`EW`), how many remote clusters it holds secrets for (`PEERS`, with a `!` on a cluster that disagrees with the others on that number), network, version/revisions and region. The context and the Istio mesh ID are there with `ctrl-w`. `enter` shows the root namespace pods.
 - `:drift [ns]`, or `Shift-D` on deployments, statefulsets and daemonsets of a fleet, lists the workloads present in several clusters and what differs: `missing`, `image`, `replicas` (not flagged when an HPA targets it, shown as `~3|3|5`), `rev` (Istio revision) and `spec` (the rest of the pod template, ignoring what legitimately differs per cluster). `enter` shows the workload of every cluster, `d` diffs the pod templates, `t` shows the drifted ones only. The title reads `drift(ns)[drifted/total]`.
 - `:traffic [ns]` (alias `:tf`), or `Shift-T` on a service of a fleet, shows where traffic to a service can go across the clusters: `ENDPOINTS` ready/total, `LOCALITIES` of the ready endpoints, `FAILOVER` (`locality`, `outlier` or `none`, per cluster when they disagree) and the `VS` count, one `|`-separated slot per cluster in fleet order (summed up beyond four clusters). `FLAGS` come after where traffic can go, so that a narrow screen cuts them first. They list `no-endpoints`, `single-cluster`, `no-outlier` (locality failover without outlier detection), `dr-drift` / `vs-drift` (DestinationRules or VirtualServices that differ), `global-off` (exported to its own namespace only) and `ew-down` (a cluster holding the service has no working east-west gateway, and peers in another Istio network need one to reach it). `enter` shows the service of every cluster, `d` diffs the rules, `t` shows the flagged ones only. `:mesh` has an `EW` column for the east-west gateway of each cluster.
-- `:flow <ns>/<svc>` (alias `:inbound`), or `Shift-I` on a service of a fleet or in `:traffic`, follows the requests a service serves, one lane per cluster: a share bar, requests per second, the share of 5xx, the median and 99th percentile latency, a trend, and a cell per pod coloured by the load it serves. A table below it says which cluster calls which. See [Flow](#flow).
+- `:flow <ns>/<svc>` (alias `:inbound`), or `Shift-I` on a service of a fleet, follows the requests a service serves, one lane per cluster: a share bar, requests per second, the share of 5xx, the median and 99th percentile latency, a trend, and a cell per pod coloured by the load it serves. A table below it says which cluster calls which. See [Flow](#flow).
 - The Istio root namespace defaults to `istio-system`: `k9s.istio.rootNamespace` changes it.
 - K9s never uses the credentials of a remote secret: they are istiod's. Only the API server URL is read from them, and a peer is only used if one of your own contexts reaches the same server.
 
@@ -694,9 +694,21 @@ Clipboard behavior can also be controlled via environment variables:
 - `d` goes on to `:traffic` for the service, `Shift-D` to the drift of the workload of the pod under the cursor.
 - `b` shows the bars only, `r` samples now, `esc` goes back.
 
-A cluster that cannot be read says so by name and why (`no data · no prometheus source`, `down`, `slow`): it is never
-shown as zero, nor as another cluster's figures. A cluster whose source stops answering shows its last figures as
-stale for as long as the source allows (`staleAfter`), then has no data. A source is only read by its own cluster.
+`Shift-I` follows a service across clusters, so it is for a fleet only (k9s started with several contexts): it is
+listed in the hints of the services of a fleet, and works, unlisted, in `:traffic`; with one context it says so.
+
+A cluster that cannot be read says so by name and why, and is never shown as zero, nor as another cluster's figures:
+`no data` (no Prometheus source, or the service is not there), `failed` (the query or the pods could not be read, with
+the cause), `down`, `slow` or pending. A cluster whose source stops answering shows its last figures marked `stale` and
+without a share, for as long as the source allows (`staleAfter`); after that it says why it has no data. Shares are of
+the clusters that answered now, and the footer names the split: `share of 1/3 clusters · 1 stale · 1 no data`. A flow
+into or out of a stale cluster is marked `~`. A source is only read by its own cluster.
+
+The error rate counts HTTP 5xx only: gRPC errors answered with HTTP 200 are not counted.
+
+Istio names a cluster in the mesh by its mesh ID, `Kubernetes` unless configured. When two clusters of the fleet have
+the same one, the flows from it can't be told apart: they are not attributed to a cluster, and the view says which
+clusters share the ID. Give each cluster its own `meshID`/`clusterName` to get them.
 
 How the service is sampled is tuned under `k9s.metrics.traffic`, every key optional:
 

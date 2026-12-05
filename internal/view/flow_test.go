@@ -136,6 +136,7 @@ func TestShiftIShowsTheInboundTrafficOfTheService(t *testing.T) {
 		act, ok = tv.Actions().Get(ui.KeyShiftI)
 		require.True(t, ok)
 		assert.Equal(t, "Inbound", act.Description)
+		assert.False(t, act.Opts.Visible, "the header has no room for it next to the logo")
 	})
 }
 

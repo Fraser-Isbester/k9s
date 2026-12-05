@@ -268,7 +268,7 @@ func (r *renderer) coverage() string {
 		n    int
 		what string
 	}{
-		{c.Stale, "stale"}, {c.OtherBasis, "other basis"}, {c.NoData, "no data"},
+		{c.Stale, staleWord}, {c.OtherBasis, "other basis"}, {c.NoData, "no data"},
 		{c.Failed, "failed"}, {c.Down, "down"}, {c.Pending, "pending"},
 	} {
 		if p.n > 0 {

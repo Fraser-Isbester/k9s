@@ -58,6 +58,7 @@ func newFlowFleet() *flowFleet {
 			Lookback: time.Hour,
 			Present:  true,
 			P50:      12, P99: 85,
+			Others: promNodes(2),
 		}
 	}
 	f.exporters["alpha"].Inbound = map[string]float64{"alpha": 120, "bravo": 30}
@@ -99,7 +100,7 @@ func startFlowFleet(t *testing.T, cols, rows int, config string) (*e2e.Harness, 
 
 var (
 	flowTitle  = regexp.MustCompile(`flow\(shop/web\)`)
-	bravoNoRPS = regexp.MustCompile(`bravo\s+no data`)
+	bravoNoRPS = regexp.MustCompile(`bravo\s+failed`)
 	charlieNo  = regexp.MustCompile(`charlie\s+no data . no prometheus source`)
 )
 
@@ -114,16 +115,16 @@ func TestFlowView(t *testing.T) {
 	h.WaitFor("services(shop)")
 	filterTo(h, "web", 3)
 	h.Press("Shift-I")
-	s := h.WaitFor(flowTitle)
+	h.WaitFor(flowTitle)
 	h.WaitFor(charlieNo)
-	h.WaitFor(regexp.MustCompile(`alpha\s.*\s150\.0\s`))
+	s := h.WaitFor(regexp.MustCompile(`alpha\s.*\s150\.0\s`))
 	assert.Contains(t, s, "alpha")
 	assert.Contains(t, s, "bravo")
 
 	// A source that fails is said so, by name, and is never shown as zero.
 	f.exporters["bravo"].Update(func(e *fakecluster.IstioExporter) { e.Fail = 503 })
 	s = h.WaitFor(bravoNoRPS)
-	for _, l := range regexp.MustCompile(`(?m)^.*bravo\s+no data.*$`).FindAllString(s, -1) {
+	for _, l := range regexp.MustCompile(`(?m)^.*bravo\s+failed.*$`).FindAllString(s, -1) {
 		assert.NotRegexp(t, `\b0\.0\b`, l)
 	}
 

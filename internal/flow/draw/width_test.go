@@ -107,7 +107,7 @@ func laneRowAt(t *testing.T, hits map[image.Point]Hit, lane int) int {
 // run of digits and a dot on the row.
 func lastDigitColumn(c *Canvas, y int) int {
 	last := -1
-	for x := 0; x < c.W; x++ {
+	for x := range c.W {
 		if r := c.At(x, y).R; r == '.' && x+1 < c.W && c.At(x+1, y).R >= '0' && c.At(x+1, y).R <= '9' {
 			last = x + 1
 			break

@@ -64,6 +64,6 @@ func TestSharedMeshIDIsToldOnScreen(t *testing.T) {
 		c, _ := Render(&s, cur, sz.w, sz.h, testPalette())
 		all := strings.Join(rows(c), "\n")
 		assert.Contains(t, all, `mesh ID "Kubernetes" shared by eu-west, us-east`, "%dx%d", sz.w, sz.h)
-		assert.NotContains(t, all, "east-west\n", "")
+		assert.NotContains(t, all, "east-west\n")
 	}
 }

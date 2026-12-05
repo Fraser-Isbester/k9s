@@ -119,6 +119,23 @@ func TestIstioExporterRefusesOtherQueries(t *testing.T) {
 	}
 }
 
+// What is not the mesh's is for Others, and a mesh query that is not the one the
+// builders make is refused all the same.
+func TestIstioExporterOthersAnswerWhatIsNotTheMeshs(t *testing.T) {
+	e := newExporter()
+	e.Others = func(_ string) (int, string) {
+		return http.StatusOK, fakecluster.PromVector(time.Now(), fakecluster.PromSample{Value: "1"})
+	}
+
+	code, _ := e.Answer(`sum(rate(container_cpu_usage_seconds_total[1m])) by (node)`)
+	assert.Equal(t, http.StatusOK, code)
+
+	other := e.Sel
+	other.Service = "ratings"
+	code, _ = e.Answer(prom.TrafficInbound(e.M, other, e.Window))
+	assert.Equal(t, http.StatusBadRequest, code, "a changed builder can't hide behind Others")
+}
+
 func TestIstioExporterFailAndDelay(t *testing.T) {
 	e := newExporter()
 	e.Update(func(e *fakecluster.IstioExporter) {
