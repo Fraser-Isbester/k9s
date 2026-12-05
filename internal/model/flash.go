@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -130,25 +129,23 @@ func (f *Flash) Err(err error) {
 	f.SetMessage(FlashErr, f.humanize(err))
 }
 
-// Errf displays a formatted error flash message.
+// Errf displays a formatted error flash message. An error among the arguments
+// says itself as Err would.
 func (f *Flash) Errf(fmat string, args ...any) {
 	var err error
-	for _, a := range args {
+	say := make([]any, len(args))
+	for i, a := range args {
+		say[i] = a
 		if e, ok := a.(error); ok {
 			err = e
+			say[i] = f.humanize(e)
 		}
 	}
-	msg := fmt.Sprintf(fmat, args...)
+	msg := fmt.Sprintf(fmat, say...)
 	slog.Error("Flash error",
 		slogs.Error, err,
-		slogs.Message, msg,
+		slogs.Message, fmt.Sprintf(fmat, args...),
 	)
-	if err != nil {
-		// What the error says for itself is replaced, the rest of the message is not.
-		if h := f.humanize(err); h != err.Error() {
-			msg = strings.Replace(msg, err.Error(), h, 1)
-		}
-	}
 	f.SetMessage(FlashErr, msg)
 }
 

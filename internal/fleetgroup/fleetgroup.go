@@ -241,7 +241,7 @@ func (g *Grouper) Members(id string) ([]Member, bool) {
 	if !ok || gr.n == 0 {
 		return nil, false
 	}
-	plain := client.PlainPath(id)
+	plain := client.GroupPath(id)
 	out := make([]Member, len(g.clusters))
 	for ci, name := range g.clusters {
 		m := Member{Cluster: name, ID: client.ClusterFQN(name, plain)}

@@ -7,15 +7,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/fleetgroup"
+	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/ui"
+	"github.com/derailed/tcell/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func groupIDOf(p string) string { return client.GroupFQN(p) }
@@ -265,4 +269,154 @@ func TestGroupedBrowserShowsOneRowPerObject(t *testing.T) {
 	i, ok := hdr.IndexOf("CLUSTERS", true)
 	assert.True(t, ok)
 	assert.Positive(t, i, "what names the object comes first")
+}
+
+// Whatever a view binds, with a row that stands for several clusters selected,
+// is refused: nothing is opened, and nothing is made of the row on the primary.
+func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	// What a cluster would have told of the resources.
+	for gvr, namespaced := range map[*client.GVR]bool{
+		client.RoGVR: true, client.RobGVR: true, client.CrGVR: false, client.CrbGVR: false,
+		client.JobGVR: true, client.CjGVR: true, client.PvGVR: false, client.PvcGVR: true, client.SaGVR: true,
+	} {
+		m := e.app.resMeta()
+		if _, err := m.MetaFor(gvr); err == nil {
+			continue
+		}
+		m.RegisterMeta(gvr.String(), &metav1.APIResource{
+			Name: gvr.R(), Kind: gvr.R(), Namespaced: namespaced,
+			Verbs: metav1.Verbs{"get", "list", "watch", "delete", "patch", "update"},
+		})
+	}
+	asK8sMeta(t, client.StsGVR, client.DsGVR, client.CjGVR, client.JobGVR, client.RsGVR, client.NodeGVR,
+		client.RoGVR, client.RobGVR, client.CrGVR, client.CrbGVR, client.PvGVR, client.PvcGVR, client.SaGVR)
+
+	vv := loadCustomViewers()
+	gvrs := []*client.GVR{
+		client.DpGVR, client.StsGVR, client.DsGVR, client.SvcGVR, client.CjGVR, client.JobGVR,
+		client.RsGVR, client.PodGVR, client.NodeGVR, client.CmGVR, client.SecGVR,
+		client.RoGVR, client.RobGVR, client.CrGVR, client.CrbGVR, client.PvGVR, client.PvcGVR, client.SaGVR,
+	}
+	covered := 0
+	for _, gvr := range gvrs {
+		t.Run(gvr.String(), func(t *testing.T) {
+			var v ResourceViewer = NewBrowser(gvr)
+			if mv, ok := vv[gvr]; ok {
+				if mv.viewerFn != nil {
+					v = mv.viewerFn(gvr)
+				}
+				if mv.enterFn != nil {
+					v.GetTable().SetEnterFn(mv.enterFn)
+				}
+			}
+			if err := v.Init(e.ctx()); err != nil {
+				t.Skipf("no view of it here: %v", err)
+			}
+			covered++
+
+			id := groupIDOf("default/thing")
+			hdr := model1.Header{model1.HeaderColumn{Name: "NAME"}}
+			td := model1.NewTableDataWithRows(gvr, hdr, model1.NewRowEventsWithEvts(
+				model1.RowEvent{Row: model1.Row{ID: id, Fields: model1.Fields{"thing"}}},
+			))
+			tbl := v.GetTable()
+			tbl.SetModel(fixedModel{Tabular: tbl.GetModel(), td: td})
+			tbl.UpdateUI(tbl.Update(td, false), td)
+			tbl.Select(1, 0)
+			require.Equal(t, id, tbl.GetSelectedItem())
+
+			pages := e.app.Content.GetPageCount()
+			var told error
+			e.app.Flash().SetHumanizer(func(err error) (string, bool) {
+				told = err
+
+				return "", false
+			})
+			t.Cleanup(func() { e.app.Flash().SetHumanizer(e.app.groupRowMsg) })
+			v.Actions().Range(func(k tcell.Key, ka ui.KeyAction) {
+				if ka.Opts.OnGroups || ka.Opts.Shared || ka.Action == nil || ka.Opts.Plugin {
+					return
+				}
+				// What the table does with its own columns and looks, for any row.
+				if ka.Description == "Help" || strings.HasPrefix(ka.Description, "Sort") || strings.HasPrefix(ka.Description, "Toggle") {
+					return
+				}
+				tbl.Select(1, 0)
+				ka.Action(tcell.NewEventKey(k, 0, tcell.ModNone))
+				assert.Equal(t, pages, e.app.Content.GetPageCount(), "%s (%s) opened a page", ka.Description, tcell.KeyNames[k])
+				assert.ErrorIs(t, told, client.ErrGroupRow, "%s (%s) was not refused", ka.Description, tcell.KeyNames[k])
+				told = nil
+			})
+
+			// Enter runs what the view makes of a row.
+			if b, ok := v.(*Browser); ok {
+				tbl.Select(1, 0)
+				b.enterCmd(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+				assert.ErrorIs(t, told, client.ErrGroupRow, "enter was not refused")
+				assert.Equal(t, pages, e.app.Content.GetPageCount(), "enter opened a page")
+			}
+		})
+	}
+	assert.GreaterOrEqual(t, covered, 10, "the views of the resources that fold")
+}
+
+// fixedModel is a model that holds the rows of a table, whatever it lists.
+type fixedModel struct {
+	ui.Tabular
+	td *model1.TableData
+}
+
+func (fixedModel) Empty() bool               { return false }
+func (f fixedModel) RowCount() int           { return f.td.RowCount() }
+func (f fixedModel) Peek() *model1.TableData { return f.td }
+
+// What runs on a row of a table is told the context, the cluster and the name
+// of it: a row of several clusters has none, and is not given the primary's.
+func TestGroupRowHasNoEnvForPluginsAndHotkeys(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := NewBrowser(client.DpGVR).(*Browser)
+	require.NoError(t, b.Init(e.ctx()))
+	loadRows(t, b, 1)
+	id := groupIDOf("default/api")
+	selectPath(t, b, id)
+
+	tbl := b.GetTable()
+	_, err := tbl.rowConfig(id)
+	require.ErrorIs(t, err, client.ErrGroupRow)
+
+	env, err := tbl.defaultEnv()
+	require.ErrorIs(t, err, client.ErrGroupRow)
+	assert.Nil(t, env, "no CONTEXT, CLUSTER or NAME of the primary")
+
+	// A row of one cluster still has it.
+	e.app.setGrouping(false)
+	b2 := e.browser(t, client.DpGVR)
+	selectPath(t, b2, pathOf(cB, "default/api"))
+	env, err = b2.GetTable().defaultEnv()
+	require.NoError(t, err)
+	assert.Equal(t, "api", env["NAME"])
+}
+
+// A row of several clusters is not the primary's object to an agent that asks
+// what the user is looking at: it says which clusters have it.
+func TestSnapshotNamesNoClusterForAGroupRow(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := NewBrowser(client.DpGVR).(*Browser)
+	require.NoError(t, b.Init(e.ctx()))
+	loadRows(t, b, 1)
+	id := groupIDOf("default/api")
+	selectPath(t, b, id)
+
+	ref := e.app.rowRefOf(b.GetTable(), id)
+	assert.Empty(t, ref.Cluster, "not the primary's")
+	assert.Equal(t, "default", ref.Namespace)
+	assert.Equal(t, "api", ref.Name)
+	assert.ElementsMatch(t, []string{cA, cB}, ref.Clusters)
+	assert.Contains(t, ref.Text(), "2 clusters")
+	assert.NotContains(t, ref.Text(), "\x1e")
+
+	one := e.app.rowRefOf(b.GetTable(), pathOf(cB, "default/api"))
+	assert.Equal(t, cB, one.Cluster)
+	assert.Empty(t, one.Clusters)
 }

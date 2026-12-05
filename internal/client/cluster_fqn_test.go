@@ -58,10 +58,21 @@ func TestPlainPath(t *testing.T) {
 		client.ClusterFQN("east", "ns/n"):   "ns/n",
 		client.ClusterFQN("east", "-/node"): "-/node",
 		client.ClusterFQN("east", ""):       "",
+		client.GroupFQN("ns/n"):             client.GroupFQN("ns/n"),
 	}
 	for in, want := range uu {
 		assert.Equal(t, want, client.PlainPath(in))
 	}
+}
+
+// A group ID names no object: what is made of it never reads as the path of one.
+func TestPlainPathLeavesGroupsAlone(t *testing.T) {
+	id := client.GroupFQN("default/api")
+	assert.Equal(t, id, client.PlainPath(id))
+	assert.NotEqual(t, "default/api", client.PlainPath(id))
+	assert.Equal(t, "default/api", client.GroupPath(id))
+	assert.Equal(t, "default/api", client.GroupPath("default/api"))
+	assert.Equal(t, "default/api", client.GroupPath(client.ClusterFQN("east", "default/api")))
 }
 
 func TestScrubClusterSep(t *testing.T) {
@@ -109,7 +120,7 @@ func TestGroupFQN(t *testing.T) {
 	c, _ := client.SplitClusterFQN(id)
 	assert.Empty(t, c)
 
-	assert.Equal(t, "default/web", client.PlainPath(id))
+	assert.Equal(t, id, client.PlainPath(id), "a group is not the path of an object")
 	ns, n := client.Namespaced(id)
 	assert.Equal(t, "default", ns)
 	assert.Equal(t, "web", n)
@@ -126,6 +137,6 @@ func TestGroupRowError(t *testing.T) {
 
 	require.ErrorIs(t, err, client.ErrGroupRow)
 	assert.Contains(t, err.Error(), "default/web")
-	assert.Contains(t, err.Error(), "Shift-G")
+	assert.NotContains(t, err.Error(), "Shift-G", "the wording is the view's")
 	assert.NotContains(t, err.Error(), client.GroupSep)
 }

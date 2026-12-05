@@ -123,10 +123,13 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
 	b.SetClusterColors(b.app.Config.FleetSelection().Colors)
 
-	b.bindKeys(b.Actions())
+	aa := ui.NewKeyActions()
+	b.bindKeys(aa)
 	for _, f := range b.bindKeysFn {
-		f(b.Actions())
+		f(aa)
 	}
+	b.guardGroupRows(aa)
+	b.Actions().Merge(aa)
 	b.accessor, err = dao.AccessorFor(b.app.factory, b.GVR())
 	if err != nil {
 		return err
@@ -596,6 +599,10 @@ func (b *Browser) enterCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if b.filterCmd(evt) == nil || path == "" {
 		return nil
 	}
+	// Before anything of a resource, for none is meant for a row of every cluster.
+	if b.app.refuseGroupRow(path) {
+		return nil
+	}
 
 	// Check for custom jump rules first
 	if rule, ok := b.App().CustomJumps().GetRule(b.GVR()); ok {
@@ -839,9 +846,9 @@ func (b *Browser) refreshActions() {
 		return
 	}
 	aa := ui.NewKeyActionsFromMap(ui.KeyMap{
-		ui.KeyC:        ui.NewKeyAction("Copy", b.cpCmd, false),
+		ui.KeyC:        ui.NewKeyActionWithOpts("Copy", b.cpCmd, ui.ActionOpts{OnGroups: true}),
 		tcell.KeyEnter: ui.NewKeyAction("View", b.enterCmd, false),
-		tcell.KeyCtrlR: ui.NewKeyAction("Refresh", b.refreshCmd, false),
+		tcell.KeyCtrlR: ui.NewKeyActionWithOpts("Refresh", b.refreshCmd, ui.ActionOpts{OnGroups: true}),
 	})
 
 	if b.app.ConOK() {
@@ -873,6 +880,7 @@ func (b *Browser) refreshActions() {
 	for _, f := range b.bindKeysFn {
 		f(aa)
 	}
+	b.guardGroupRows(aa)
 	b.Actions().Merge(aa)
 
 	if !b.actionsLoaded.Load() {
@@ -897,15 +905,18 @@ func (b *Browser) namespaceActions(aa *ui.KeyActions) {
 	if !b.meta.Namespaced || b.GetTable().Path != "" {
 		return
 	}
-	aa.Add(ui.KeyN, ui.NewKeyAction("Copy Namespace", b.cpNsCmd, false))
+	onGroups := func(d string, f ui.ActionHandler, visible bool) ui.KeyAction {
+		return ui.NewKeyActionWithOpts(d, f, ui.ActionOpts{Visible: visible, OnGroups: true})
+	}
+	aa.Add(ui.KeyN, onGroups("Copy Namespace", b.cpNsCmd, false))
 	if b.meta.Namespaced {
-		aa.Add(ui.KeyW, ui.NewKeyAction("Warp To Namespace", b.nsWarpCmd, true))
+		aa.Add(ui.KeyW, onGroups("Warp To Namespace", b.nsWarpCmd, true))
 	}
 
 	b.namespaces = make(map[int]string, data.MaxFavoritesNS)
 	var index int
 	if ok, _ := b.app.Conn().CanI(client.NamespaceAll, client.NsGVR, "", client.ListAccess); ok {
-		aa.Add(ui.Key0, ui.NewKeyAction(client.NamespaceAll, b.switchNamespaceCmd, true))
+		aa.Add(ui.Key0, onGroups(client.NamespaceAll, b.switchNamespaceCmd, true))
 		b.namespaces[0] = client.NamespaceAll
 		index = 1
 	}
@@ -915,7 +926,7 @@ func (b *Browser) namespaceActions(aa *ui.KeyActions) {
 			continue
 		}
 		if numKey, ok := ui.NumKeys[index]; ok {
-			aa.Add(numKey, ui.NewKeyAction(ns, b.switchNamespaceCmd, true))
+			aa.Add(numKey, onGroups(ns, b.switchNamespaceCmd, true))
 			b.namespaces[index] = ns
 			index++
 		} else {

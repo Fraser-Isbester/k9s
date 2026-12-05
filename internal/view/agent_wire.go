@@ -512,19 +512,29 @@ func (a *App) viewSnapshot() agent.ViewSnapshot {
 		snap.Labels = l.String()
 	}
 	if sel := tbl.GetSelectedItem(); sel != "" {
-		r := a.rowRefOf(sel)
+		r := a.rowRefOf(tbl, sel)
 		snap.Selected = &r
 	}
 	for _, m := range tbl.GetSelectedItems() {
-		snap.Marked = append(snap.Marked, a.rowRefOf(m))
+		snap.Marked = append(snap.Marked, a.rowRefOf(tbl, m))
 	}
 
 	return snap
 }
 
 // rowRefOf names the row of a table path. A row of the primary cluster has no
-// cluster in its path.
-func (a *App) rowRefOf(path string) agent.RowRef {
+// cluster in its path. A row that stands for several clusters is the primary's
+// no more than any other's: it lists the clusters that have the object.
+func (a *App) rowRefOf(tbl *Table, path string) agent.RowRef {
+	if client.IsGroupFQN(path) {
+		ns, name := client.Namespaced(path)
+		clusters := a.groupClusters(tbl, path)
+		if clusters == nil {
+			clusters = []string{}
+		}
+
+		return agent.RowRef{Namespace: ns, Name: name, Clusters: clusters}
+	}
 	cluster, rest := client.SplitClusterFQN(path)
 	if cluster == "" {
 		cluster = a.primaryName()

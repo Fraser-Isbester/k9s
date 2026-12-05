@@ -269,6 +269,11 @@ func (t *Table) RowPath(path string) string {
 // rowConfig returns the configuration of the connection to the cluster the
 // row of a path belongs to.
 func (t *Table) rowConfig(path string) (*client.Config, error) {
+	if client.IsGroupFQN(path) {
+		// What runs on a row is told the context, the cluster and the name of
+		// it: a row of several clusters has none.
+		return nil, &client.GroupRowError{ID: path}
+	}
 	return t.app.rowConfig(client.ClusterFQN(t.RowCluster(path), client.PlainPath(path)))
 }
 

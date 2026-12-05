@@ -27,6 +27,9 @@ type (
 		Plugin    bool
 		HotKey    bool
 		Dangerous bool
+		// OnGroups tells the action is fine with a row that stands for the
+		// object on several clusters, for it does not act on rows.
+		OnGroups bool
 	}
 
 	// KeyAction represents a keyboard action.

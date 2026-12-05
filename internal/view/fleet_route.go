@@ -67,7 +67,7 @@ func (a *App) resolve(path string) (*fleet.Session, string, error) {
 	if client.IsGroupFQN(path) {
 		// A row standing for several clusters has none to go to: it is never
 		// given to the primary.
-		return nil, client.PlainPath(path), &client.GroupRowError{ID: path}
+		return nil, client.GroupPath(path), &client.GroupRowError{ID: path}
 	}
 	cluster, plain := clusterOf(path)
 	if a.fleet == nil {

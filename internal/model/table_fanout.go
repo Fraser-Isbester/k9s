@@ -780,7 +780,7 @@ func (m *merger) merge(in []mergeIn, clusterPos int) (model1.Header, model1.Rows
 func routeToCluster(ctx context.Context, path string) (routed context.Context, plain string, err error) {
 	if client.IsGroupFQN(path) {
 		// A row standing for several clusters has none to go to: never the primary.
-		return ctx, client.PlainPath(path), &client.GroupRowError{ID: path}
+		return ctx, client.GroupPath(path), &client.GroupRowError{ID: path}
 	}
 	cluster, p := client.SplitClusterFQN(path)
 	if cluster == "" {

@@ -111,15 +111,27 @@ func SplitGroupFQN(id string) (p string, ok bool) {
 	return id[len(GroupSep):], true
 }
 
-// PlainPath returns the ns/name path of a possibly cluster qualified, or group,
-// ID.
+// PlainPath returns the ns/name path of a possibly cluster qualified ID. The ID
+// of a group row is returned as it is: it names no object of any cluster, and
+// what is made of it is never the path of one. Use GroupPath where the path of
+// a group is meant.
 func PlainPath(id string) string {
-	if p, ok := SplitGroupFQN(id); ok {
-		return p
+	if IsGroupFQN(id) {
+		return id
 	}
 	_, p := SplitClusterFQN(id)
 
 	return p
+}
+
+// GroupPath returns the ns/name path of the object a group ID stands for. A
+// plain or cluster qualified ID is treated as PlainPath does.
+func GroupPath(id string) string {
+	if p, ok := SplitGroupFQN(id); ok {
+		return p
+	}
+
+	return PlainPath(id)
 }
 
 // ErrGroupRow is what acting on a row that stands for several clusters yields:
@@ -128,13 +140,14 @@ func PlainPath(id string) string {
 var ErrGroupRow = errors.New("row stands for several clusters")
 
 // GroupRowError is the error of acting on the group row of ID. It is ErrGroupRow.
+// It holds what happened: the views word it for the screen.
 type GroupRowError struct {
 	ID string
 }
 
 // Error implements error.
 func (e *GroupRowError) Error() string {
-	return PlainPath(e.ID) + " is on several clusters: press Shift-G for per-cluster rows"
+	return GroupPath(e.ID) + " is on several clusters"
 }
 
 // Is reports whether target is ErrGroupRow.
@@ -188,7 +201,7 @@ func LocalPath(conn Connection, p string) (string, error) {
 // Namespaced converts a resource path to namespace and resource name. A cluster
 // qualifier, if any, is ignored.
 func Namespaced(p string) (ns, name string) {
-	ns, name = path.Split(PlainPath(p))
+	ns, name = path.Split(GroupPath(p))
 
 	return strings.Trim(ns, "/"), name
 }

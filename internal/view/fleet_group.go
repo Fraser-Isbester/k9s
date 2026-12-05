@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -89,7 +90,37 @@ func (b *Browser) groupActions(aa *ui.KeyActions) {
 	if b.Path != "" || b.Pin() != "" || !b.app.groupable(b.GVR()) {
 		return
 	}
-	aa.Add(ui.KeyShiftG, ui.NewKeyAction("Group Clusters", b.toggleGroupingCmd, true))
+	aa.Add(ui.KeyShiftG, ui.NewKeyActionWithOpts("Group Clusters", b.toggleGroupingCmd, ui.ActionOpts{Visible: true, OnGroups: true}))
+}
+
+// guardGroupRows has every action of a view that is not about rows refuse a row
+// that stands for several clusters, whatever the view makes of it: what a view
+// adds later is covered as well, unless it says it is fine with such rows.
+func (b *Browser) guardGroupRows(aa *ui.KeyActions) {
+	type bound struct {
+		key tcell.Key
+		act ui.KeyAction
+	}
+	var guarded []bound
+	aa.Range(func(k tcell.Key, ka ui.KeyAction) {
+		if ka.Opts.OnGroups || ka.Opts.Shared || ka.Action == nil {
+			return
+		}
+		do := ka.Action
+		ka.Action = func(evt *tcell.EventKey) *tcell.EventKey {
+			if i := slices.IndexFunc(b.GetSelectedItems(), client.IsGroupFQN); i >= 0 {
+				b.app.refuseGroupRow(b.GetSelectedItems()[i])
+
+				return nil
+			}
+
+			return do(evt)
+		}
+		guarded = append(guarded, bound{k, ka})
+	})
+	for _, g := range guarded {
+		aa.Add(g.key, g.act)
+	}
 }
 
 // groupDropOrder lists the columns of a table of groups to leave out, the first
@@ -161,6 +192,25 @@ func (a *App) fleetMode(args []string) error {
 	return err
 }
 
+// groupClusters names the clusters that have the object a group row stands for.
+func (a *App) groupClusters(t *Table, id string) []string {
+	m, ok := t.GetModel().(interface {
+		GroupMembers(string) ([]fleetgroup.Member, bool)
+	})
+	if !ok {
+		return nil
+	}
+	mm, _ := m.GroupMembers(id)
+	var out []string
+	for i := range mm {
+		if mm[i].State == fleetgroup.Present || mm[i].State == fleetgroup.Stale {
+			out = append(out, mm[i].Cluster)
+		}
+	}
+
+	return out
+}
+
 // groupInfo tells the kind of the object a group row of a table stands for, and
 // how many clusters have it.
 func (a *App) groupInfo(t *Table, id string) (kind string, clusters int, ok bool) {
@@ -210,7 +260,7 @@ func (a *App) groupRowMsg(err error) (string, bool) {
 	if !errors.As(err, &gre) {
 		return "", false
 	}
-	path := strings.TrimPrefix(client.PlainPath(gre.ID), client.ClusterScope+"/")
+	path := strings.TrimPrefix(client.GroupPath(gre.ID), client.ClusterScope+"/")
 	if tv, ok := a.Content.Top().(TableViewer); ok {
 		if kind, n, ok := a.groupInfo(tv.GetTable(), gre.ID); ok && kind != "" {
 			return fmt.Sprintf("%s %s is on %d clusters: press Shift-G for per-cluster rows", kind, path, n), true
