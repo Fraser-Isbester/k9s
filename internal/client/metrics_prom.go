@@ -93,13 +93,12 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 	} else {
 		var e *cacheEntry
 		if e, err = p.wait(ctx, q); err == nil {
-			a := Answer{Vec: e.vec, At: e.at}
-			// A response slower than the age asked for is the newest there is,
-			// and still not the fresh answer the caller wanted.
-			if time.Since(e.at) >= maxAge {
-				a.Stale = errSlowAnswer
+			// A response that took longer than answers are kept for is not
+			// one to serve, as the newest or as the last good one.
+			if time.Since(e.at) < p.spec.StaleAfter {
+				return Answer{Vec: e.vec, At: e.at}, nil
 			}
-			return a, nil
+			last, err = nil, errSlowAnswer
 		}
 	}
 	if last != nil && !errors.Is(err, errMatchersRequired) {
@@ -296,7 +295,11 @@ func (b *promBackend) batch(ctx context.Context, o Batch, qq ...string) ([]Answe
 			}
 		}
 	case errors.Is(err, ErrMetricsPending):
-		// Nothing to report yet: the status stays what it was.
+		// Nothing to hand out yet. The status stays what it was, unless one of
+		// the queries is already known to be served stale.
+		if stale != nil {
+			b.status.set(MetricsStale, b.wrap(stale))
+		}
 		return nil, b.wrap(err)
 	default:
 		err = b.wrap(err)
@@ -396,7 +399,24 @@ func (b *promBackend) run(ctx context.Context, maxAge time.Duration, guard bool,
 		})
 	}
 	wg.Wait()
+	// Ages are settled once the slowest query is in: an answer that was young
+	// enough when it was picked may have aged past what was asked for while
+	// the others were waited on, and a slow response is born that old.
+	if maxAge <= 0 {
+		maxAge = b.spec.TTL
+	}
+	for i := range answers {
+		if failure[i] == nil && stales[i] == nil && time.Since(answers[i].At) >= maxAge {
+			answers[i].Stale = errSlowAnswer
+			stales[i] = errSlowAnswer
+		}
+	}
 	if err := worstErr(failure...); err != nil {
+		// What is known of the answers that did come goes with a pending
+		// batch: the status must not stay healthy over a refresh that failed.
+		if errors.Is(err, ErrMetricsPending) {
+			return nil, firstErr(stales...), err
+		}
 		return nil, nil, err
 	}
 	if n < len(qq) && len(answers[n].Vec) > 0 && answers[n].Vec[0].Value > 1 {

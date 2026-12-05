@@ -422,14 +422,14 @@ func TestQueryAnswerSlowerThanMaxAgeIsStale(t *testing.T) {
 func TestQueryAnswerLastGoodExpiresByItsStamp(t *testing.T) {
 	var calls atomic.Int32
 	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
-		s.TTL, s.StaleAfter = 100*time.Millisecond, 250*time.Millisecond
+		s.TTL, s.StaleAfter = 100*time.Millisecond, 600*time.Millisecond
 	})
 	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
 		if calls.Add(1) > 1 {
 			return 500, "boom"
 		}
-		// The cache holds the entry from the response on: 200ms after its stamp.
-		time.Sleep(200 * time.Millisecond)
+		// The cache holds the entry from the response on: 400ms after its stamp.
+		time.Sleep(400 * time.Millisecond)
 		return oneSample(q)
 	})
 	ctx := context.Background()
@@ -437,7 +437,79 @@ func TestQueryAnswerLastGoodExpiresByItsStamp(t *testing.T) {
 	_, err := e.mx.QueryAnswer(ctx, answerQ, time.Second)
 	require.NoError(t, err)
 
-	time.Sleep(100 * time.Millisecond) // Stamped 300ms ago, cached 100ms ago.
+	time.Sleep(300 * time.Millisecond) // Stamped 700ms ago, cached 300ms ago.
 	_, err = e.mx.QueryAnswer(ctx, answerQ, time.Millisecond)
 	require.Error(t, err, "an answer older than StaleAfter is not served")
+}
+
+// A response slower than answers are kept for is no answer at all.
+func TestQueryAnswerSlowerThanStaleAfterFails(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.TTL, s.StaleAfter, s.Wait = 50*time.Millisecond, 150*time.Millisecond, 2*time.Second
+	})
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		time.Sleep(300 * time.Millisecond)
+		return oneSample(q)
+	})
+
+	_, err := e.mx.QueryAnswer(context.Background(), answerQ, 0)
+	require.Error(t, err)
+	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
+}
+
+// An answer that was young enough when picked has aged by the time the
+// slowest query of its batch is in.
+func TestQueryBatchSettlesAgesWhenItReturns(t *testing.T) {
+	const fastQ, slowQ = `sum(fast)`, `sum(slow)`
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) { s.StaleAfter = time.Minute })
+	var slow atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if slow.Load() && strings.Contains(q, "slow") {
+			time.Sleep(300 * time.Millisecond)
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+	b := client.Batch{MaxAge: 400 * time.Millisecond}
+
+	_, err := e.mx.QueryBatch(ctx, b, fastQ)
+	require.NoError(t, err)
+
+	slow.Store(true)
+	time.Sleep(200 * time.Millisecond) // fastQ is 200ms old: young enough, for now.
+	aa, err := e.mx.QueryBatch(ctx, b, fastQ, slowQ)
+	require.NoError(t, err)
+	require.Error(t, aa[0].Stale, "500ms old when handed over")
+	require.NoError(t, aa[1].Stale)
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
+}
+
+// A batch that is still waiting on one query does not leave the status
+// healthy over another whose refresh is known to have failed.
+func TestQueryBatchPendingKeepsWhatIsKnownStale(t *testing.T) {
+	const deadQ, slowQ = `sum(dead)`, `sum(slow)`
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.TTL, s.StaleAfter, s.Wait = 50*time.Millisecond, time.Minute, 100*time.Millisecond
+	})
+	var dead atomic.Bool
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		switch {
+		case strings.Contains(q, "dead") && dead.Load():
+			return 500, "boom"
+		case strings.Contains(q, "slow"):
+			time.Sleep(500 * time.Millisecond)
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	_, err := e.mx.QueryBatch(ctx, client.Batch{}, deadQ)
+	require.NoError(t, err)
+	require.Equal(t, client.MetricsOK, e.mx.Status().State)
+
+	dead.Store(true)
+	time.Sleep(80 * time.Millisecond)
+	_, err = e.mx.QueryBatch(ctx, client.Batch{}, deadQ, slowQ)
+	require.ErrorIs(t, err, client.ErrMetricsPending)
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
 }
