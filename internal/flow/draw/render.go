@@ -34,13 +34,21 @@ type renderer struct {
 //
 //nolint:gocritic // the palette is passed by value so Render is a pure function of its arguments
 func Render(s *flow.Snapshot, c Cursor, w, h int, p Palette) (*Canvas, map[image.Point]Hit) {
+	return RenderAs(s, c, w, h, p, LayoutFor(s, w, h))
+}
+
+// RenderAs is Render in a layout of the caller's choosing, such as Compact on
+// a screen that would fit more.
+//
+//nolint:gocritic // the palette is passed by value so RenderAs is a pure function of its arguments
+func RenderAs(s *flow.Snapshot, c Cursor, w, h int, p Palette, mode Mode) (*Canvas, map[image.Point]Hit) {
 	base := tcell.StyleDefault.Background(p.Bg).Foreground(p.Fg)
 	pn := newPen(w, h, base)
 	if pn.c.W < 3 || pn.c.H < 3 {
 		return pn.c, pn.hits
 	}
 
-	r := &renderer{pen: pn, s: s, p: p, mode: LayoutFor(s, w, h), spark: p.spark(), label: map[string]string{}}
+	r := &renderer{pen: pn, s: s, p: p, mode: mode, spark: p.spark(), label: map[string]string{}}
 	for i := range s.Lanes {
 		ref := s.Lanes[i].Cluster
 		r.label[ref.Name] = ref.Name
