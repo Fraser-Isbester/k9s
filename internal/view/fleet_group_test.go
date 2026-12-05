@@ -5,6 +5,7 @@ package view
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/fleetgroup"
+	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
@@ -419,4 +421,93 @@ func TestSnapshotNamesNoClusterForAGroupRow(t *testing.T) {
 	one := e.app.rowRefOf(b.GetTable(), pathOf(cB, "default/api"))
 	assert.Equal(t, cB, one.Cluster)
 	assert.Empty(t, one.Clusters)
+}
+
+func groupTable(rows int, names ...string) *model1.TableData {
+	hdr := model1.Header{{Name: "NAME"}}
+	for _, n := range names {
+		hdr = append(hdr, model1.HeaderColumn{Name: n})
+	}
+	hdr = append(hdr, model1.HeaderColumn{Name: model1.ClustersColName}, model1.HeaderColumn{Name: "BY-CLUSTER"})
+	re := model1.NewRowEvents(rows)
+	for i := range rows {
+		f := model1.Fields{fmt.Sprintf("deployment-%03d", i)}
+		for range names {
+			f = append(f, "1")
+		}
+		f = append(f, "alpha|bravo|charlie", "alpha(1/1)|bravo(1/1)|charlie(1/1)")
+		re.Add(&model1.RowEvent{Row: model1.Row{ID: groupIDOf(fmt.Sprintf("default/d%03d", i)), Fields: f}})
+	}
+
+	return model1.NewTableDataWithRows(client.DpGVR, hdr, re)
+}
+
+func hiddenNames(h model1.Header) []string {
+	var out []string
+	for i := range h {
+		if h[i].Hide {
+			out = append(out, h[i].Name)
+		}
+	}
+
+	return out
+}
+
+// Fitting a table of groups to the screen costs nothing per event: it is
+// measured when the width or the columns change, and when it is shown again.
+func TestGroupFitMeasuresOnlyWhatChanges(t *testing.T) {
+	var f groupFit
+	data := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
+
+	f.fit(data, 60, true)
+	assert.Equal(t, 1, f.measured)
+	assert.Equal(t, []string{"AVAILABLE", "BY-CLUSTER"}, hiddenNames(data.Header()), "clusters stay")
+
+	for range 5 {
+		next := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
+		f.fit(next, 60, false)
+		assert.Equal(t, []string{"AVAILABLE", "BY-CLUSTER"}, hiddenNames(next.Header()))
+	}
+	assert.Equal(t, 1, f.measured, "events measure nothing")
+
+	f.fit(groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE"), 200, false)
+	assert.Equal(t, 2, f.measured, "a wider screen")
+	f.fit(groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE"), 200, true)
+	assert.Equal(t, 3, f.measured, "shown again")
+	f.fit(groupTable(50, "READY"), 200, false)
+	assert.Equal(t, 4, f.measured, "other columns")
+
+	wide := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
+	f.fit(wide, 200, false)
+	assert.Empty(t, hiddenNames(wide.Header()), "room for all of them")
+}
+
+// A table of a row per cluster is not a table of groups: nothing is left out.
+func TestGroupFitLeavesOtherTablesAlone(t *testing.T) {
+	var f groupFit
+	hdr := model1.Header{{Name: "CLUSTER"}, {Name: "NAME"}, {Name: "READY"}, {Name: "AVAILABLE"}, {Name: "AGE"}}
+	data := model1.NewTableDataWithRows(client.DpGVR, hdr, model1.NewRowEvents(0))
+
+	f.fit(data, 10, true)
+
+	assert.Empty(t, hiddenNames(data.Header()))
+	assert.Zero(t, f.measured)
+}
+
+// What is not a view of groups is not asked to fit: no table of a pinned view,
+// or of what is not grouped, is touched.
+func TestFitGroupsActsOnGroupedViewsOnly(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := NewBrowser(client.DpGVR).(*Browser)
+	require.NoError(t, b.Init(e.ctx()))
+
+	data := groupTable(5, "READY", "AGE")
+	b.fitGroups(data, model.TableChange{Reset: true})
+	assert.Equal(t, 1, b.gfit.measured, "grouped, and of a resource that folds")
+
+	b.pinTo(cA)
+	other := groupTable(5, "READY", "AGE")
+	b.fitGroups(other, model.TableChange{Reset: true})
+	assert.Equal(t, 1, b.gfit.measured, "a pinned view lists one cluster")
+
 }

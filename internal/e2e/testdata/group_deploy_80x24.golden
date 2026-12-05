@@ -6,12 +6,12 @@
 
 
 ┌──────────────────────── deployments(default)[5] ⎈3/3 ────────────────────────┐
-│ NAME↑                                READY CLUSTERS                          │
-│ api                                    7/8 alpha|bravo|charlie               │
-│ cache                                  3/3 alpha|bravo                       │
-│ web-alpha-1                            1/1 alpha                             │
-│ web-bravo-1                            1/1 bravo                             │
-│ web-charlie-1                          1/1 charlie                           │
+│ NAME↑            READY  UP-TO-DATE  AVAILABLE CLUSTERS               AGE     │
+│ api                7/8           7          7 alpha|bravo|charlie    ~age    │
+│ cache              3/3           3          3 alpha|bravo            ~age    │
+│ web-alpha-1        1/1           0          1 alpha                  ~age    │
+│ web-bravo-1        1/1           0          1 bravo                  ~age    │
+│ web-charlie-1      1/1           0          1 charlie                ~age    │
 │                                                                              │
 │                                                                              │
 │                                                                              │

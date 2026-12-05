@@ -37,6 +37,9 @@ import (
 type Browser struct {
 	*Table
 
+	// gfit is which columns of a table of groups the screen has no room for.
+	gfit groupFit
+
 	namespaces    map[int]string
 	meta          *metav1.APIResource
 	accessor      dao.Accessor
@@ -123,13 +126,12 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
 	b.SetClusterColors(b.app.Config.FleetSelection().Colors)
 
-	aa := ui.NewKeyActions()
-	b.bindKeys(aa)
+	known := actionNames(b.Actions())
+	b.bindKeys(b.Actions())
 	for _, f := range b.bindKeysFn {
-		f(aa)
+		f(b.Actions())
 	}
-	b.guardGroupRows(aa)
-	b.Actions().Merge(aa)
+	b.guardGroupRows(b.Actions(), known)
 	b.accessor, err = dao.AccessorFor(b.app.factory, b.GVR())
 	if err != nil {
 		return err
@@ -341,7 +343,6 @@ func (b *Browser) prepareContext() context.Context {
 	if b.contextFn != nil {
 		ctx = b.contextFn(ctx)
 	}
-	b.decorateGroups(ctx)
 	if path, ok := ctx.Value(internal.KeyPath).(string); ok && path != "" {
 		b.Path = path
 	}
@@ -441,6 +442,7 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 		return
 	}
 
+	b.fitGroups(mdata, model.TableChange{Reset: true})
 	b.Decorate(mdata, b.hasMetrics())
 	b.pend.note(model.TableChange{Reset: true})
 	b.frames.publish(&tableFrame{mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
@@ -464,6 +466,7 @@ func (b *Browser) TableDataDelta(mdata *model1.TableData, chg model.TableChange)
 		return
 	}
 
+	b.fitGroups(mdata, chg)
 	b.Decorate(mdata, b.hasMetrics())
 	b.pend.note(chg)
 	b.frames.publish(&tableFrame{mdata: mdata}, b.app.QueueUpdateDraw, b.showFrame)
@@ -880,7 +883,7 @@ func (b *Browser) refreshActions() {
 	for _, f := range b.bindKeysFn {
 		f(aa)
 	}
-	b.guardGroupRows(aa)
+	b.guardGroupRows(aa, nil)
 	b.Actions().Merge(aa)
 
 	if !b.actionsLoaded.Load() {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/derailed/k9s/internal"
@@ -93,10 +94,19 @@ func (b *Browser) groupActions(aa *ui.KeyActions) {
 	aa.Add(ui.KeyShiftG, ui.NewKeyActionWithOpts("Group Clusters", b.toggleGroupingCmd, ui.ActionOpts{Visible: true, OnGroups: true}))
 }
 
+// actionNames tells what the actions of a table are called, by key.
+func actionNames(aa *ui.KeyActions) map[tcell.Key]string {
+	out := make(map[tcell.Key]string, aa.Len())
+	aa.Range(func(k tcell.Key, ka ui.KeyAction) { out[k] = ka.Description })
+
+	return out
+}
+
 // guardGroupRows has every action of a view that is not about rows refuse a row
 // that stands for several clusters, whatever the view makes of it: what a view
-// adds later is covered as well, unless it says it is fine with such rows.
-func (b *Browser) guardGroupRows(aa *ui.KeyActions) {
+// adds later is covered as well, unless it says it is fine with such rows. What
+// the table has of its own, which known names, is about the table.
+func (b *Browser) guardGroupRows(aa *ui.KeyActions, known map[tcell.Key]string) {
 	type bound struct {
 		key tcell.Key
 		act ui.KeyAction
@@ -104,6 +114,9 @@ func (b *Browser) guardGroupRows(aa *ui.KeyActions) {
 	var guarded []bound
 	aa.Range(func(k tcell.Key, ka ui.KeyAction) {
 		if ka.Opts.OnGroups || ka.Opts.Shared || ka.Action == nil {
+			return
+		}
+		if name, ok := known[k]; ok && name == ka.Description {
 			return
 		}
 		do := ka.Action
@@ -130,24 +143,80 @@ var groupDropOrder = []string{
 	"BY-CLUSTER", "EXTERNAL-IP", "CLUSTER-IP", "AVAILABLE", "UP-TO-DATE", "CURRENT", "VS", "AGE",
 }
 
-// decorateGroups has a table whose rows are groups leave out the columns that
-// don't fit the width of the screen, and the others be as they are.
-func (b *Browser) decorateGroups(ctx context.Context) {
-	if !b.app.groupable(b.GVR()) {
-		return
-	}
-	if _, ok := ctx.Value(internal.KeyFleetGroup).(*fleetgroup.Spec); ok {
-		b.GetTable().SetDecorateFn(b.fitGroups)
-		return
-	}
-	// Rows of a cluster each are left to the table: what decorates rows makes
-	// it look for what changed in all of them.
-	b.GetTable().SetDecorateFn(nil)
+// groupFit is which columns of a table of groups are left out to fit the screen.
+// It is measured when the width or the columns change, and when the table is
+// shown again from scratch: an event that changes a row costs no measuring.
+type groupFit struct {
+	mx     sync.Mutex
+	width  int
+	key    string
+	hidden []string
+	// measured counts the times the table was measured.
+	measured int
 }
 
-func (b *Browser) fitGroups(data *model1.TableData) {
+// fit leaves out of the header of data the columns that don't fit. It does
+// nothing to a table that is not one of groups.
+func (f *groupFit) fit(data *model1.TableData, width int, remeasure bool) {
+	hdr := data.Header()
+	if _, ok := hdr.IndexOf(model1.ClustersColName, true); !ok {
+		return
+	}
+	key := strings.Join(data.ColumnNames(true), "\x00")
+
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	if remeasure || width != f.width || key != f.key {
+		f.width, f.key, f.hidden = width, key, hiddenToFit(data, width)
+		f.measured++
+	}
+	for _, name := range f.hidden {
+		if i, ok := hdr.IndexOf(name, true); ok {
+			hdr[i].Hide = true
+		}
+	}
+}
+
+// hiddenToFit tells which of the columns of groupDropOrder to leave out of a
+// table for it to fit the width, if it is known.
+func hiddenToFit(data *model1.TableData, width int) []string {
+	hdr := data.Header()
+	if width <= 0 {
+		return nil
+	}
+	widths := columnWidths(data)
+	total := 0
+	for i := range hdr {
+		// What is not shown takes no room.
+		if hdr[i].Wide || hdr[i].Hide || client.IsNamespaced(data.GetNamespace()) && hdr[i].Name == "NAMESPACE" {
+			continue
+		}
+		total += widths[i]
+	}
+
+	var out []string
+	for _, name := range groupDropOrder {
+		if total <= width {
+			break
+		}
+		if i, ok := hdr.IndexOf(name, true); ok && !hdr[i].Wide && !hdr[i].Hide {
+			out = append(out, name)
+			total -= widths[i]
+		}
+	}
+
+	return out
+}
+
+// fitGroups leaves out of the table of a view the columns of a table of groups
+// that don't fit the screen. A table of a row per cluster, or of one cluster,
+// is left as it is.
+func (b *Browser) fitGroups(data *model1.TableData, chg model.TableChange) {
+	if b.Pin() != "" || !b.app.groupable(b.GVR()) {
+		return
+	}
 	// The frame and its padding take 4 columns.
-	fitColumns(data, b.app.ScreenWidth()-4, groupDropOrder)
+	b.gfit.fit(data, b.app.ScreenWidth()-4, chg.Reset)
 }
 
 // toggleGroupingCmd switches the view between a row per object and a row per

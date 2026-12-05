@@ -67,52 +67,6 @@ func (g *GPU) fit(data *model1.TableData) {
 	fitColumns(data, g.width()-4, gpuDropOrder)
 }
 
-// fitColumns leaves out the columns that don't fit the width, if it is known.
-func fitColumns(data *model1.TableData, width int, order []string) {
-	hdr := data.Header()
-	for _, name := range order {
-		if i, ok := hdr.IndexOf(name, true); ok {
-			hdr[i].Hide = false
-		}
-	}
-	if width <= 0 {
-		return
-	}
-
-	// A column is as wide as its widest cell, the sort arrow and a gap.
-	widths := make([]int, len(hdr))
-	for i := range hdr {
-		widths[i] = runewidth.StringWidth(hdr[i].Name) + 2
-	}
-	data.RowsRange(func(_ int, re model1.RowEvent) bool {
-		for i, f := range re.Row.Fields {
-			if i >= len(hdr) {
-				break
-			}
-			if f == "" && hdr[i].Decorator != nil {
-				f = hdr[i].Decorator(f)
-			}
-			widths[i] = max(widths[i], runewidth.StringWidth(f)+1)
-		}
-
-		return true
-	})
-	total := 0
-	for i := range hdr {
-		total += widths[i]
-	}
-
-	for _, name := range order {
-		if total <= width {
-			return
-		}
-		if i, ok := hdr.IndexOf(name, true); ok {
-			hdr[i].Hide = true
-			total -= widths[i]
-		}
-	}
-}
-
 func (g *GPU) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
 		ui.KeyShiftG: ui.NewKeyAction("Group By Node", g.groupCmd, true),
