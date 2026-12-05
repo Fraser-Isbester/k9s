@@ -261,3 +261,26 @@ func TestGPUDevicesStaleIsReported(t *testing.T) {
 	assert.Equal(t, client.MetricsStale, st.State)
 	assert.Equal(t, "prom stale", st.Short())
 }
+
+func TestQueryAnswerSeesTheSourceRecoverWithinMaxAge(t *testing.T) {
+	e := newPromEnv(t, false, nil) // The TTL is 15s.
+	var down atomic.Bool
+	down.Store(true)
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if down.Load() {
+			return 503, "down"
+		}
+		return oneSample(q)
+	})
+	ctx := context.Background()
+
+	_, err := e.mx.QueryAnswer(ctx, answerQ, 50*time.Millisecond)
+	require.Error(t, err)
+
+	down.Store(false)
+	time.Sleep(80 * time.Millisecond)
+	a, err := e.mx.QueryAnswer(ctx, answerQ, 50*time.Millisecond)
+	require.NoError(t, err, "the failure is not remembered past maxAge")
+	require.NoError(t, a.Stale)
+	assert.Equal(t, client.MetricsOK, e.mx.Status().State)
+}

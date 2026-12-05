@@ -78,7 +78,9 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 		}
 	}
 
-	if v, ok := p.cache.Get(failedPrefix + q); ok {
+	// A failure is remembered no longer than the caller accepts an answer to
+	// be old, or a fast poller would not see the source recover.
+	if v, ok := p.cache.Get(failedPrefix + q); ok && time.Since(v.(*cacheEntry).at) < maxAge {
 		err = v.(*cacheEntry).err
 	} else {
 		var e *cacheEntry
