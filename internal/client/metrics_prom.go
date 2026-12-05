@@ -101,6 +101,17 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 	return Answer{}, err
 }
 
+// promBackend serves metrics out of a Prometheus compatible API.
+type promBackend struct {
+	conn     Connection
+	spec     *MetricsSpec
+	q        *promQuerier
+	disc     *discoverer
+	fallback MetricsBackend
+	status   *statusTracker
+	err      error
+}
+
 // checkClusters refuses series of several clusters, unless matchers pick one.
 // It is the batch that asks for it, not the cache: the same answer is fine for
 // a query that tells clusters apart itself.
@@ -161,17 +172,6 @@ func (p *promQuerier) wait(ctx context.Context, q string) (*cacheEntry, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-}
-
-// promBackend serves metrics out of a Prometheus compatible API.
-type promBackend struct {
-	conn     Connection
-	spec     *MetricsSpec
-	q        *promQuerier
-	disc     *discoverer
-	fallback MetricsBackend
-	status   *statusTracker
-	err      error
 }
 
 func newPromBackend(c Connection, spec *MetricsSpec, fallback MetricsBackend, st *statusTracker) *promBackend {
