@@ -70,6 +70,10 @@ type oaiToolCall struct {
 
 func (o *openai) body(r *agent.Request) ([]byte, error) {
 	req := oaiRequest{Model: o.cfg.Model, Stream: true}
+	if o.cfg.Vertex != nil && !strings.Contains(req.Model, "/") {
+		// Vertex names models by their publisher.
+		req.Model = "google/" + req.Model
+	}
 	n := r.MaxTokens
 	if n < 1 {
 		n = o.cfg.MaxTokens
@@ -154,13 +158,18 @@ func (o *openai) Stream(ctx context.Context, r agent.Request) (agent.Stream, err
 		switch {
 		case key == "":
 		case o.cfg.AuthHeader != "":
-			h.Set(o.cfg.AuthHeader, key)
+			h.Set(o.cfg.AuthHeader, o.credential(key))
 		default:
 			h.Set("Authorization", "Bearer "+key)
 		}
 	}
 
-	return o.open(ctx, "/chat/completions", payload, auth, func(s *sseReader) streamer {
+	path := "/chat/completions"
+	if o.cfg.Vertex != nil {
+		path = "/endpoints/openapi/chat/completions"
+	}
+
+	return o.open(ctx, path, payload, auth, func(s *sseReader) streamer {
 		return &oaiStream{sse: s}
 	})
 }

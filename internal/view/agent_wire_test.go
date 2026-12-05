@@ -127,9 +127,8 @@ func (e *wireEnv) ctrlX() {
 	assert.Nil(e.t, e.app.keyboard(k))
 }
 
-func TestAppWithoutAgentConfigIsUnchanged(t *testing.T) {
+func TestAppWithoutOpenerOrConfigIsUnchanged(t *testing.T) {
 	e := newWireEnv(t, false)
-	e.open()
 
 	assert.Equal(t, 14, e.app.GetActions().Len())
 	_, ok := e.app.GetActions().Get(tcell.KeyCtrlX)
@@ -137,10 +136,6 @@ func TestAppWithoutAgentConfigIsUnchanged(t *testing.T) {
 	assert.Nil(t, e.app.agentBody)
 	assert.Same(t, e.app.Content, e.app.bodyView())
 	assert.False(t, e.app.agentFocused())
-	assert.Zero(t, e.opens)
-
-	k := tcell.NewEventKey(tcell.KeyCtrlX, 0, tcell.ModCtrl)
-	assert.Same(t, k, e.app.keyboard(k), "Ctrl-X stays unbound")
 }
 
 func TestAppWithoutOpenerHasNoKey(t *testing.T) {
@@ -360,13 +355,6 @@ func TestAgentCommandTrust(t *testing.T) {
 
 	e.app.agentCmd(cmd.NewInterpreter("agent trust"))
 	assert.Contains(t, e.flashed()[len(e.flashed())-1], "usage: agent")
-}
-
-func TestAgentCommandWithoutConfig(t *testing.T) {
-	e := newWireEnv(t, false)
-	e.open()
-	e.app.agentCmd(cmd.NewInterpreter("agent"))
-	assert.Equal(t, []string{errAgentUnset}, e.flashed())
 }
 
 func TestAgentCommandWithoutOpener(t *testing.T) {

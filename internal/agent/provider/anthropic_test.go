@@ -79,9 +79,10 @@ func TestAnthropicToolUseSplitAcrossDeltas(t *testing.T) {
 
 	done := last(evs)
 	assert.Equal(t, agent.StopToolUse, done.Stop)
-	require.Len(t, done.Message.Blocks, 2, "the thinking block is ignored")
-	assert.Equal(t, agent.Block{Kind: agent.BlockText, Text: "Let me look."}, done.Message.Blocks[0])
-	call := done.Message.Blocks[1].Call
+	require.Len(t, done.Message.Blocks, 3, "the thinking block is kept, to be sent back")
+	assert.Equal(t, agent.BlockOpaque, done.Message.Blocks[0].Kind)
+	assert.Equal(t, agent.Block{Kind: agent.BlockText, Text: "Let me look."}, done.Message.Blocks[1])
+	call := done.Message.Blocks[2].Call
 	assert.Equal(t, "toolu_1", call.ID)
 	assert.JSONEq(t, `{"cluster":"us-east","resource":"pods"}`, string(call.Args))
 }
@@ -205,4 +206,47 @@ func TestAnthropicDefaultMaxTokens(t *testing.T) {
 func TestAnthropicSkipsEmptyMessages(t *testing.T) {
 	_, ok := anthMessageOf(&agent.Message{Role: agent.RoleUser, Blocks: []agent.Block{{Kind: agent.BlockText, Text: "  "}}})
 	assert.False(t, ok)
+}
+
+// Thinking blocks are kept, never shown, and sent back unchanged where they were.
+func TestAnthropicThinkingRoundTrip(t *testing.T) {
+	p, rp := anthropicFor(t, "anthropic_thinking.sse")
+	evs, err := run(t, p, &simpleReq)
+	require.NoError(t, err)
+
+	for _, ev := range evs {
+		if ev.Kind == agent.StreamText {
+			assert.Equal(t, "Checking.", ev.Text, "thinking is not shown as text")
+		}
+	}
+	msg := evs[len(evs)-1].Message
+	require.Len(t, msg.Blocks, 4)
+	assert.Equal(t, agent.BlockOpaque, msg.Blocks[0].Kind)
+	assert.JSONEq(t, `{"type":"thinking","thinking":"look at the pods","signature":"sig-abc"}`, string(msg.Blocks[0].Raw))
+	assert.JSONEq(t, `{"type":"redacted_thinking","data":"opaque-xyz"}`, string(msg.Blocks[1].Raw))
+	assert.Equal(t, agent.BlockText, msg.Blocks[2].Kind)
+	assert.Equal(t, agent.BlockToolUse, msg.Blocks[3].Kind)
+
+	// The next request carries the blocks back; another provider's are left out.
+	foreign := agent.Block{Kind: agent.BlockOpaque, Raw: json.RawMessage(`{"type":"reasoning"}`), Provider: config.AgentProviderOpenAI}
+	msg.Blocks = append([]agent.Block{foreign}, msg.Blocks...)
+	next := agent.Request{Messages: []agent.Message{
+		simpleReq.Messages[0],
+		msg,
+		{Role: agent.RoleUser, Blocks: []agent.Block{{Kind: agent.BlockToolResult, Result: agent.ToolResult{CallID: "toolu_1", Text: "a"}}}},
+	}}
+	_, err = run(t, p, &next)
+	require.NoError(t, err)
+
+	var body struct {
+		Messages []struct {
+			Content []json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(rp.requests()[1].Body, &body))
+	got := body.Messages[1].Content
+	require.Len(t, got, 4)
+	assert.JSONEq(t, `{"type":"thinking","thinking":"look at the pods","signature":"sig-abc"}`, string(got[0]))
+	assert.JSONEq(t, `{"type":"redacted_thinking","data":"opaque-xyz"}`, string(got[1]))
+	assert.JSONEq(t, `{"type":"text","text":"Checking."}`, string(got[2]))
 }

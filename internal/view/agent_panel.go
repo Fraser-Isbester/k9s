@@ -40,6 +40,9 @@ type agentHost struct {
 	preset    func()         // Ctrl-O
 	auditPath string
 	problem   string // why there is no conversation
+	fix       string // what to do about the problem
+	status    string // what is being done to get a conversation
+	autoMode  func() // Shift-Tab: auto mode on or off
 	tickEvery time.Duration
 }
 
@@ -262,6 +265,12 @@ func (p *agentPanel) stopTicker() {
 // Busy tells whether a turn is running, as far as the panel knows.
 func (p *agentPanel) Busy() bool { return p.busy }
 
+// notice changes what a panel without a conversation says.
+func (p *agentPanel) notice(problem, fix, status string) {
+	p.host.problem, p.host.fix, p.host.status = problem, fix, status
+	p.tr.rebuild()
+}
+
 // Conversation returns the conversation the panel shows.
 func (p *agentPanel) Conversation() agent.Conversation { return p.conv }
 
@@ -303,6 +312,7 @@ func (*agentPanel) Hints() model.MenuHints {
 		{Mnemonic: "Ctrl-T", Description: "Tool Details", Visible: true},
 		{Mnemonic: "Ctrl-O", Description: "Resize", Visible: true},
 		{Mnemonic: "Ctrl-L", Description: "New Chat", Visible: true},
+		{Mnemonic: "Shift-Tab", Description: "Auto Mode", Visible: true},
 		{Mnemonic: "Ctrl-X", Description: "Hide", Visible: true},
 	}
 }
@@ -354,6 +364,10 @@ func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive))
 		case tcell.KeyCtrlL:
 			if p.conv != nil {
 				p.conv.Reset()
+			}
+		case tcell.KeyBacktab:
+			if p.host.autoMode != nil {
+				p.host.autoMode()
 			}
 		default:
 			p.in.InputHandler()(evt, setFocus)
@@ -426,7 +440,9 @@ func (p *agentPanel) title() string {
 	if m := p.info.Model; m != "" {
 		fmt.Fprintf(&b, " [::d]·[-::-] %s", tview.Escape(ui.PlainText(m)))
 	}
-	if len(p.info.AutoApproved) > 0 {
+	if p.info.AutoMode {
+		fmt.Fprintf(&b, " [::d]·[-::-] [%s::b]auto mode[-::-]", p.host.styles.Frame().Status.ModifyColor.String())
+	} else if len(p.info.AutoApproved) > 0 {
 		fmt.Fprintf(&b, " [::d]·[-::-] [%s::]auto: %s[-::-]", p.host.styles.Frame().Status.ModifyColor.String(), tview.Escape(strings.Join(p.info.AutoApproved, ",")))
 	}
 	if !p.info.WritesEnabled {
@@ -599,12 +615,23 @@ func (p *agentPanel) introRows(width int) []row {
 		add(wrapRuns([]span{{text, st}}, w, first, rest))
 	}
 
+	if p.host.status != "" {
+		line(nil, nil, th.dim, p.host.status)
+
+		return out
+	}
 	if p.host.problem != "" {
 		line(nil, nil, th.bold, "The agent can't start.")
 		out = append(out, row{})
 		add(wrapPlain(ui.PlainText(p.host.problem), th.errorStyle, w))
 		out = append(out, row{})
-		line(nil, nil, th.dim, "Fix k9s.agent in config.yaml and start k9s again.")
+		fix := p.host.fix
+		if fix == "" {
+			fix = "Fix k9s.agent in config.yaml and start k9s again."
+		}
+		for _, l := range strings.Split(fix, "\n") {
+			line(nil, nil, th.dim, l)
+		}
 
 		return out
 	}
@@ -614,9 +641,12 @@ func (p *agentPanel) introRows(width int) []row {
 	if info.Endpoint != "" {
 		line(row{bullet}, row{hang}, th.base, "What the tools return is sent to "+ui.PlainText(info.Endpoint)+".")
 	}
-	if info.WritesEnabled {
-		line(row{bullet}, row{hang}, th.base, "Writes ask first, naming the cluster. Deletes and exec always do.")
-	} else {
+	switch {
+	case info.WritesEnabled && info.AutoMode:
+		line(row{bullet}, row{hang}, th.warn, "Auto mode: changes run without asking. Deletes, exec, RBAC, Secrets and cluster-wide objects still ask. Shift-Tab turns it off.")
+	case info.WritesEnabled:
+		line(row{bullet}, row{hang}, th.base, "Writes ask first, naming the cluster. Deletes and exec always do. Shift-Tab for auto mode.")
+	default:
 		line(row{bullet}, row{hang}, th.base, "Writes are off: the agent can only read.")
 	}
 	if p.host.auditPath != "" {
