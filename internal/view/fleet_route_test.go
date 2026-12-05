@@ -106,6 +106,9 @@ func newRouteEnv(t *testing.T, tweaks ...func(name string, c *fakecluster.Cluste
 	_, err = cfg.ActivateContext(cA)
 	require.NoError(t, err)
 	cfg.SetFleetSelection(config.FleetSelection{Contexts: []string{cA, cB}, Primary: cA})
+	// What these tests are about is rows of a cluster each, see TestGroupedRows.
+	perCluster := false
+	cfg.K9s.FleetView = &config.FleetView{Grouped: &perCluster}
 
 	a := NewApp(cfg)
 	a.factory = watch.NewFactory(conn)

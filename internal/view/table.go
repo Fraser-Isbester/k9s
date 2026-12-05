@@ -177,7 +177,7 @@ func (t *Table) qualify(p string) string {
 	if pin == "" || !ok || p == "" {
 		return p
 	}
-	if c, _ := clusterOf(p); c != "" {
+	if c, _ := clusterOf(p); c != "" || client.IsGroupFQN(p) {
 		return p
 	}
 

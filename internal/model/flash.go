@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +64,30 @@ type Flash struct {
 	cancel  context.CancelFunc
 	delay   time.Duration
 	msgChan chan LevelMessage
+	// say, if set, tells what an error is to say on screen, see SetHumanizer.
+	say func(error) (string, bool)
+}
+
+// SetHumanizer sets what turns an error into what the user reads, for the
+// errors it knows. It tells whether it does.
+func (f *Flash) SetHumanizer(say func(error) (string, bool)) {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+
+	f.say = say
+}
+
+func (f *Flash) humanize(err error) string {
+	f.mx.Lock()
+	say := f.say
+	f.mx.Unlock()
+	if say != nil {
+		if msg, ok := say(err); ok {
+			return msg
+		}
+	}
+
+	return err.Error()
 }
 
 // NewFlash returns a new instance.
@@ -102,7 +127,7 @@ func (f *Flash) Warnf(fmat string, args ...any) {
 // Err displays an error flash message.
 func (f *Flash) Err(err error) {
 	slog.Error("Flash error", slogs.Error, err)
-	f.SetMessage(FlashErr, err.Error())
+	f.SetMessage(FlashErr, f.humanize(err))
 }
 
 // Errf displays a formatted error flash message.
@@ -113,11 +138,18 @@ func (f *Flash) Errf(fmat string, args ...any) {
 			err = e
 		}
 	}
+	msg := fmt.Sprintf(fmat, args...)
 	slog.Error("Flash error",
 		slogs.Error, err,
-		slogs.Message, fmt.Sprintf(fmat, args...),
+		slogs.Message, msg,
 	)
-	f.SetMessage(FlashErr, fmt.Sprintf(fmat, args...))
+	if err != nil {
+		// What the error says for itself is replaced, the rest of the message is not.
+		if h := f.humanize(err); h != err.Error() {
+			msg = strings.Replace(msg, err.Error(), h, 1)
+		}
+	}
+	f.SetMessage(FlashErr, msg)
 }
 
 // Clear clears the flash message.

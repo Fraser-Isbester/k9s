@@ -803,11 +803,11 @@ func (b *Browser) defaultContext() context.Context {
 		ctx = context.WithValue(ctx, internal.KeyFactory, f)
 		withMetrics = f.Client().HasMetrics()
 	}
+	ctx = context.WithValue(ctx, internal.KeyGVR, b.GVR())
+	ctx = context.WithValue(ctx, internal.KeyPath, b.Path)
 	// Model contexts carry the fleet, to merge the tables of every cluster and
 	// to route the actions on their rows.
 	ctx = b.app.fleetCtx(ctx)
-	ctx = context.WithValue(ctx, internal.KeyGVR, b.GVR())
-	ctx = context.WithValue(ctx, internal.KeyPath, b.Path)
 	if internal.IsLabelSelector(b.CmdBuff().GetText()) {
 		if sel, err := ui.ExtractLabelSelector(b.CmdBuff().GetText()); err == nil {
 			ctx = context.WithValue(ctx, internal.KeyLabels, sel)
@@ -865,6 +865,7 @@ func (b *Browser) refreshActions() {
 		aa.Add(ui.KeyY, ui.NewKeyAction(yamlAction, b.viewCmd, true))
 		aa.Add(ui.KeyD, ui.NewKeyAction("Describe", b.describeCmd, true))
 	}
+	b.groupActions(aa)
 	for _, f := range b.bindKeysFn {
 		f(aa)
 	}

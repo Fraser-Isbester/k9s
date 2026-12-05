@@ -147,11 +147,11 @@ func (t *Table) ClusterStatuses() []ClusterStatus {
 	return append([]ClusterStatus(nil), t.fan.statuses...)
 }
 
-// isClusterResource returns true if gvr is listed from the Kubernetes API, or
+// IsClusterResource returns true if gvr is listed from the Kubernetes API, or
 // from what each cluster's session holds. Other resources k9s makes up
 // (contexts, aliases, helm...) are tagged as such in the resource metadata and
 // can't be merged across clusters.
-func isClusterResource(gvr *client.GVR) bool {
+func IsClusterResource(gvr *client.GVR) bool {
 	res, err := dao.MetaFor(nil).MetaFor(gvr)
 	if err != nil {
 		return true
@@ -174,7 +174,7 @@ func clusterPin(ctx context.Context) string {
 // session yields an empty, non nil, slice.
 func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	fl, ok := ctx.Value(internal.KeyFleet).(*fleet.Fleet)
-	if !ok || fl == nil || t.instance != "" || !isClusterResource(t.gvr) {
+	if !ok || fl == nil || t.instance != "" || !IsClusterResource(t.gvr) {
 		return nil
 	}
 	ss := fl.Sessions()

@@ -25,13 +25,15 @@ func (a *App) fleetCmd(p *cmd.Interpreter) error {
 			return errors.New("invalid command. Use `fleet save <name>`")
 		}
 		return a.saveFleet(args[0])
+	case "mode":
+		return a.fleetMode(args)
 	case "rm":
 		if len(args) != 1 {
 			return errors.New("invalid command. Use `fleet rm <name>`")
 		}
 		return a.removeFleet(args[0])
 	default:
-		return fmt.Errorf("unknown fleet command %q. Use `fleet`, `fleet save <name>` or `fleet rm <name>`", sub)
+		return fmt.Errorf("unknown fleet command %q. Use `fleet`, `fleet save <name>`, `fleet rm <name>` or `fleet mode on|off`", sub)
 	}
 }
 

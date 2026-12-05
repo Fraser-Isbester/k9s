@@ -61,8 +61,14 @@ func (a *App) isFleet() bool {
 
 // resolve maps a possibly cluster qualified row path to the session that owns
 // it and the plain ns/name path. An unqualified path belongs to the primary
-// session. An unknown cluster, or a session that has no connection, is an error.
+// session. An unknown cluster, or a session that has no connection, is an error,
+// and so is a group row, see client.GroupRowError.
 func (a *App) resolve(path string) (*fleet.Session, string, error) {
+	if client.IsGroupFQN(path) {
+		// A row standing for several clusters has none to go to: it is never
+		// given to the primary.
+		return nil, client.PlainPath(path), &client.GroupRowError{ID: path}
+	}
 	cluster, plain := clusterOf(path)
 	if a.fleet == nil {
 		return nil, plain, errNoSession
@@ -172,7 +178,7 @@ func (a *App) primaryName() string {
 func (a *App) isPrimaryPath(path string) bool {
 	cluster, _ := clusterOf(path)
 
-	return cluster == "" || cluster == a.primaryName()
+	return !client.IsGroupFQN(path) && (cluster == "" || cluster == a.primaryName())
 }
 
 // notSupportedMsg is what a blocked action says.
@@ -184,6 +190,11 @@ func notSupportedMsg(action string) string {
 // It returns true if every path lives there. Otherwise it flashes an error and
 // returns false: the caller must then do nothing.
 func (a *App) primaryOnly(action string, paths ...string) bool {
+	if i := slices.IndexFunc(paths, client.IsGroupFQN); i >= 0 {
+		a.Flash().Err(&client.GroupRowError{ID: paths[i]})
+
+		return false
+	}
 	if !slices.ContainsFunc(paths, func(p string) bool { return !a.isPrimaryPath(p) }) {
 		return true
 	}
@@ -206,6 +217,10 @@ func (a *App) readOnlyErr(action, ctx string) error {
 // dialog must not offer what would be refused once confirmed.
 func (a *App) readOnlyRefusal(action string, paths ...string) error {
 	for _, g := range a.groupByCluster(paths) {
+		if errors.Is(g.err, client.ErrGroupRow) {
+			// No dialog is to offer what can't be done to a row of every cluster.
+			return g.err
+		}
 		if g.err != nil {
 			// Reported by the action itself, with the cluster it concerns.
 			continue
@@ -266,7 +281,11 @@ func (a *App) groupByCluster(paths []string) []*pathGroup {
 	)
 	for _, p := range paths {
 		cluster, _ := clusterOf(p)
-		if cluster == "" {
+		switch {
+		case client.IsGroupFQN(p):
+			// It is on no cluster, least of all on the primary's.
+			cluster = client.GroupSep
+		case cluster == "":
 			cluster = a.primaryName()
 		}
 		g, ok := idx[cluster]
@@ -298,6 +317,7 @@ func (g *pathGroup) label() string {
 func (a *App) fleetCtx(ctx context.Context) context.Context {
 	if a.isFleet() {
 		ctx = context.WithValue(ctx, internal.KeyFleet, a.fleet)
+		ctx = a.groupCtx(ctx)
 	}
 
 	return ctx
@@ -402,6 +422,10 @@ func (a *App) perRow(action string, paths []string, f func(r rowRef, path string
 		err := g.err
 		if err == nil {
 			err = a.readOnlyErr(action, g.ref.Context)
+		}
+		if errors.Is(err, client.ErrGroupRow) {
+			errs = append(errs, err)
+			continue
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.clusterLabel(g.label()), err))
