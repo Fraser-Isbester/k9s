@@ -157,7 +157,7 @@ type flowSink struct {
 }
 
 // FlowChanged implements model.FlowListener.
-func (s *flowSink) FlowChanged(snap flow.Snapshot) {
+func (s *flowSink) FlowChanged(snap flow.Snapshot) { //nolint:gocritic // the listener is told by value.
 	s.v.app.QueueUpdateDraw(func() {
 		if s.gen == s.v.gen {
 			s.v.setSnapshot(&snap)

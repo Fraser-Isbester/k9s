@@ -35,7 +35,7 @@ type Istio struct {
 // Basis implements Source.
 func (*Istio) Basis() flow.Basis { return flow.BasisRequests }
 
-func (i *Istio) sel(t *Target) prom.TrafficSel {
+func (*Istio) sel(t *Target) prom.TrafficSel {
 	return prom.TrafficSel{
 		Namespace: t.Service.Namespace,
 		Service:   t.Service.Name,
@@ -56,7 +56,7 @@ func (i *Istio) source() string {
 // one that can't be asked, or whose Prometheus holds the series of several
 // clusters that can't be told apart, is an error: it must not look like a
 // service the mesh does not carry.
-func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err error) {
+func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err error) { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	if i.Spec.Err != nil {
 		return false, "", i.Spec.Err
 	}
@@ -82,7 +82,7 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 
 // Sample implements Source. The four readings are one batch, so that the
 // status of the source is settled once for all of them.
-func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample {
+func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	spec := i.Spec.Normalized()
 	sel := i.sel(&t)
 	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: t.Cluster.MeshID != ""}
@@ -140,7 +140,7 @@ func bySource(vec prom.Vector) map[string]float64 {
 	return out
 }
 
-func (i *Istio) byPod(spec *client.TrafficSpec, vec prom.Vector) map[string]float64 {
+func (*Istio) byPod(spec *client.TrafficSpec, vec prom.Vector) map[string]float64 {
 	out := make(map[string]float64, len(vec))
 	for j := range vec {
 		if pod := spec.Metrics.PodOf(vec[j].Labels); pod != "" {

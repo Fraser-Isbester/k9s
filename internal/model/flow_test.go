@@ -174,13 +174,13 @@ func (c *fakeFlowCluster) Membership(flow.ServiceRef) ([]flow.PodInfo, bool, err
 
 func (c *fakeFlowCluster) MeshID(context.Context) string { return c.mesh }
 
-func (c *fakeFlowCluster) Target(svc flow.ServiceRef) source.Target {
+func (*fakeFlowCluster) Target(svc flow.ServiceRef) source.Target {
 	return source.Target{Service: svc, HasProm: true}
 }
 
 func (c *fakeFlowCluster) Sampler(client.TrafficSpec) model.FlowSampler { return c }
 
-func (c *fakeFlowCluster) Sample(ctx context.Context, t source.Target) flow.Sample {
+func (c *fakeFlowCluster) Sample(ctx context.Context, t source.Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	c.samples.Add(1)
 	select {
 	case c.targets <- t:
@@ -228,7 +228,7 @@ type flowEnv struct {
 	fails chan error
 }
 
-func (e *flowEnv) FlowChanged(s flow.Snapshot) { e.snaps <- s }
+func (e *flowEnv) FlowChanged(s flow.Snapshot) { e.snaps <- s } //nolint:gocritic // the listener is told by value.
 func (e *flowEnv) FlowFailed(err error)        { e.fails <- err }
 
 func newFlowEnv(t *testing.T, cc ...*fakeFlowCluster) *flowEnv {
@@ -255,24 +255,6 @@ func newFlowEnv(t *testing.T, cc ...*fakeFlowCluster) *flowEnv {
 	t.Cleanup(e.model.Stop)
 
 	return e
-}
-
-// next returns the next snapshot, or the one after it that satisfies ok.
-func (e *flowEnv) until(ok func(*flow.Snapshot) bool) flow.Snapshot {
-	e.t.Helper()
-
-	to := time.NewTimer(guard)
-	defer to.Stop()
-	for {
-		select {
-		case s := <-e.snaps:
-			if ok(&s) {
-				return s
-			}
-		case <-to.C:
-			require.FailNow(e.t, "no snapshot of the wanted kind")
-		}
-	}
 }
 
 // settle lets the debounce of the coordinator pass, and returns the snapshot it

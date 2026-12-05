@@ -85,7 +85,7 @@ func (s *Strategy) remember(k choiceKey, c choice) {
 }
 
 // Sample reads the target with the first tier that can speak for it.
-func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample {
+func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	k := choiceKey{t.Cluster.Name, t.Service}
 	if c, ok := s.recall(k); ok {
 		if c.tier < 0 {

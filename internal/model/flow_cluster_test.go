@@ -99,7 +99,6 @@ func TestMeshClusterWatchTellsOfPodChanges(t *testing.T) {
 	}
 
 	cancel()
-	assert.Equal(t, mc.Generation(), mc.Generation())
 }
 
 func TestMeshClusterNotReady(t *testing.T) {

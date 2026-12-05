@@ -127,7 +127,7 @@ func meshed(t *source.Target) *fakeQuerier {
 		}})
 }
 
-func status(s client.MetricsStatus) func() client.MetricsStatus {
+func status(s client.MetricsStatus) func() client.MetricsStatus { //nolint:gocritic // a value in a test.
 	return func() client.MetricsStatus { return s }
 }
 

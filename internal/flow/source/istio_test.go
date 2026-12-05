@@ -145,7 +145,7 @@ func TestIstioProbe(t *testing.T) {
 			why: "no istio_requests_total for this service",
 		},
 		"no prometheus": {
-			q:   func() *fakeQuerier { return newQuerier() },
+			q:   newQuerier,
 			t:   func(t source.Target) source.Target { t.HasProm = false; return t },
 			why: "no prometheus source",
 		},

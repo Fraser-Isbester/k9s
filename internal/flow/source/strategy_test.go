@@ -29,13 +29,13 @@ type tier struct {
 
 func (t *tier) Basis() flow.Basis { return t.basis }
 
-func (t *tier) Probe(context.Context, source.Target) (bool, string, error) {
+func (t *tier) Probe(context.Context, source.Target) (ok bool, why string, err error) {
 	t.probes++
 
 	return t.ok, t.why, t.err
 }
 
-func (t *tier) Sample(_ context.Context, tg source.Target) flow.Sample {
+func (t *tier) Sample(_ context.Context, tg source.Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	t.samples++
 
 	return flow.Sample{Cluster: tg.Cluster, Basis: t.basis, State: flow.LaneLive, Source: "tier"}

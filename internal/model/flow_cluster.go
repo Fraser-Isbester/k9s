@@ -103,7 +103,7 @@ func (c *MeshCluster) Membership(svc flow.ServiceRef) (pods []flow.PodInfo, ok b
 	}
 	if s, has := f.(synced); has {
 		for _, gvr := range []*client.GVR{client.SvcGVR, client.PodGVR} {
-			if ok, err := s.HasSynced(gvr, svc.Namespace); err != nil || !ok {
+			if has, herr := s.HasSynced(gvr, svc.Namespace); herr != nil || !has {
 				return nil, false, nil
 			}
 		}
@@ -197,7 +197,7 @@ func (c *MeshCluster) Target(svc flow.ServiceRef) source.Target {
 
 // Sampler implements FlowCluster. It reads the metrics source of this cluster
 // and no other.
-func (c *MeshCluster) Sampler(spec client.TrafficSpec) FlowSampler {
+func (c *MeshCluster) Sampler(spec client.TrafficSpec) FlowSampler { //nolint:gocritic // the spec is a value, as the config gives it.
 	ms := c.metrics()
 
 	return &source.Strategy{Tiers: []source.Source{&source.Istio{Q: ms, Spec: spec, Status: ms.Status}}}

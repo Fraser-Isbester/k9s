@@ -204,7 +204,7 @@ func (f *Flow) coordinate(ctx context.Context, done chan struct{}) {
 
 	f.syncLanes(ctx)
 	tick, stop := f.clk.After(f.spec.Interval)
-	defer func() { stop() }()
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
