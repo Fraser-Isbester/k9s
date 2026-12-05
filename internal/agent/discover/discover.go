@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -45,6 +46,7 @@ const (
 	probeTimeout  = 5 * time.Second
 
 	cloudPlatformScope = "https://www.googleapis.com/auth/cloud-platform"
+	vertexModels       = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models"
 )
 
 // Candidate is a model the environment has credentials for.
@@ -78,6 +80,8 @@ type Env struct {
 	HTTP      *http.Client
 	// Token signs Vertex requests made during discovery.
 	Token func(ctx context.Context) (string, error)
+	// VertexModels is where the models Vertex publishes are listed. Tests set it.
+	VertexModels string
 }
 
 // System is the environment of the process.
@@ -193,7 +197,8 @@ func (e *Env) openai() (Candidate, bool) {
 		return Candidate{}, false
 	}
 	c := Candidate{ID: OpenAI, Label: "OpenAI", Via: "OPENAI_API_KEY"}
-	c.Config = config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY"}
+	// Current OpenAI models refuse max_tokens.
+	c.Config = config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY", MaxTokensParam: "max_completion_tokens"}
 	if _, u := e.env("OPENAI_BASE_URL"); u != "" {
 		c.Config.BaseURL = u
 	}
@@ -348,7 +353,7 @@ func Resolve(ctx context.Context, e *Env, c *Candidate) error {
 			c.Config.Model = pickGemini(ids)
 		}
 	case VertexGemini:
-		ids, err = e.listVertexGemini(ctx)
+		ids, err = e.listVertexGemini(ctx, c)
 		if err == nil {
 			c.Config.Model = pickGemini(ids)
 		}
@@ -391,7 +396,7 @@ func (e *Env) listOpenAI(ctx context.Context, c *Candidate, def string) ([]strin
 }
 
 // listVertexGemini lists the Gemini models Vertex publishes.
-func (e *Env) listVertexGemini(ctx context.Context) ([]string, error) {
+func (e *Env) listVertexGemini(ctx context.Context, c *Candidate) ([]string, error) {
 	if e.Token == nil {
 		return nil, errors.New("no Google credentials")
 	}
@@ -399,11 +404,19 @@ func (e *Env) listVertexGemini(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://aiplatform.googleapis.com/v1beta1/publishers/google/models?pageSize=200", http.NoBody)
+	u := e.VertexModels
+	if u == "" {
+		u = vertexModels
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?pageSize=200", http.NoBody)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
+	if v := c.Config.Vertex; v != nil && v.Project != "" {
+		// User credentials need a project to bill the call to.
+		req.Header.Set("X-Goog-User-Project", v.Project)
+	}
 	var body struct {
 		Models []struct {
 			Name string `json:"name"`
@@ -427,6 +440,15 @@ func (e *Env) getJSON(req *http.Request, v any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		// OpenAI, Gemini and Google APIs explain a refusal in error.message.
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e) == nil && e.Error.Message != "" {
+			return fmt.Errorf("the endpoint answered %s: %s", resp.Status, e.Error.Message)
+		}
 		return fmt.Errorf("the endpoint answered %s", resp.Status)
 	}
 

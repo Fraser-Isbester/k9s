@@ -16,6 +16,7 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/view/cmd"
 	"github.com/derailed/tcell/v2"
+	"github.com/derailed/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,7 +75,7 @@ func cand(id string, c config.Agent) discover.Candidate {
 
 var (
 	claude = cand(discover.Anthropic, config.Agent{Provider: config.AgentProviderAnthropic, Model: "claude-opus-5-5", APIKeyEnv: "ANTHROPIC_API_KEY"})
-	gpt    = cand(discover.OpenAI, config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY"})
+	gpt    = cand(discover.OpenAI, config.Agent{Provider: config.AgentProviderOpenAI, APIKeyEnv: "OPENAI_API_KEY", MaxTokensParam: "max_completion_tokens"})
 )
 
 func TestZeroConfigBindsCtrlX(t *testing.T) {
@@ -135,6 +136,30 @@ func TestZeroConfigPickerOnSeveral(t *testing.T) {
 	require.True(t, dialogShown(z.app))
 	assert.Zero(t, z.opens)
 	assert.Contains(t, z.app.agentPanel.host.status, "Pick")
+
+	f := z.app.GetFocus()
+	require.NotNil(t, f)
+	assert.NotSame(t, z.app.agentPanel, f, "the picker has the keyboard")
+	press := func(k tcell.Key) {
+		z.app.GetFocus().InputHandler()(tcell.NewEventKey(k, 0, tcell.ModNone), func(p tview.Primitive) { z.app.SetFocus(p) })
+	}
+	press(tcell.KeyDown)
+	press(tcell.KeyEnter)
+	assert.False(t, dialogShown(z.app))
+	z.pump.run(t) // resolved
+	require.Len(t, z.got, 1)
+	assert.Equal(t, config.AgentProviderOpenAI, z.got[0].Provider, "the second entry")
+	assert.Equal(t, "max_completion_tokens", z.got[0].MaxTokensParam)
+}
+
+func TestZeroConfigPickerEsc(t *testing.T) {
+	z := newZeroEnv(t, claude, gpt)
+	z.ctrlX()
+	z.pump.run(t)
+	z.app.GetFocus().InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone), func(p tview.Primitive) { z.app.SetFocus(p) })
+	assert.False(t, dialogShown(z.app))
+	assert.Equal(t, "No model picked.", z.app.agentPanel.host.problem)
+	assert.Zero(t, z.opens)
 }
 
 func TestZeroConfigUseByName(t *testing.T) {
@@ -148,7 +173,7 @@ func TestZeroConfigUseByName(t *testing.T) {
 
 	z.app.agentCmd(cmd.NewInterpreter("agent use mars"))
 	z.pump.run(t)
-	assert.Contains(t, z.flashed()[len(z.flashed())-1], "no credentials for mars")
+	assert.Contains(t, z.flashed()[len(z.flashed())-1], "No credentials for mars")
 	assert.Len(t, z.got, 1, "the conversation goes on")
 }
 

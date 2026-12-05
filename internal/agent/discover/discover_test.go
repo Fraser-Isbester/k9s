@@ -269,3 +269,37 @@ func TestResolveVertexWithoutToken(t *testing.T) {
 	c := Candidate{ID: VertexGemini, Label: "Gemini on Vertex AI"}
 	require.Error(t, Resolve(context.Background(), e, &c))
 }
+
+func TestResolveVertexGemini(t *testing.T) {
+	var auth, project string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, project = r.Header.Get("Authorization"), r.Header.Get("X-Goog-User-Project")
+		if project == "off" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":403,"message":"the API is disabled in project off"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-pro"},{"name":"publishers/google/models/gemini-3-pro"},{"name":"publishers/google/models/imagen-4"}]}`))
+	}))
+	defer srv.Close()
+
+	e := fakeEnv(t, nil, "")
+	e.VertexModels = srv.URL
+	e.Token = func(context.Context) (string, error) { return "tok", nil }
+	c := Candidate{ID: VertexGemini, Label: "Gemini on Vertex AI", Config: config.Agent{Vertex: &config.AgentVertex{Project: "p"}}}
+	require.NoError(t, Resolve(context.Background(), e, &c))
+	assert.Equal(t, "gemini-3-pro", c.Config.Model)
+	assert.Equal(t, "Bearer tok", auth)
+	assert.Equal(t, "p", project)
+
+	off := Candidate{ID: VertexGemini, Label: "Gemini on Vertex AI", Config: config.Agent{Vertex: &config.AgentVertex{Project: "off"}}}
+	err := Resolve(context.Background(), e, &off)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the API is disabled in project off")
+}
+
+func TestFindOpenAIUsesMaxCompletionTokens(t *testing.T) {
+	cc := Find(context.Background(), fakeEnv(t, map[string]string{"OPENAI_API_KEY": "o"}, ""))
+	require.Len(t, cc, 1)
+	assert.Equal(t, "max_completion_tokens", cc[0].Config.MaxTokensParam)
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/derailed/k9s/internal/agent"
 	"github.com/derailed/k9s/internal/agent/discover"
@@ -25,6 +26,10 @@ import (
 const (
 	errAgentMissing = "the agent is not available in this build"
 	agentUsage      = "usage: agent [new | use [provider] | model <id> | auto [on|off] | trust <context> | untrust <context|all>]"
+
+	// dialogPage is the page of the dialogs of package dialog.
+	dialogPage          = "dialog"
+	agentResolveTimeout = 30 * time.Second
 
 	agentNoCredentials = "No model credentials were found."
 	agentHowToSetUp    = "Set one of ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY,\n" +
@@ -662,8 +667,9 @@ func (a *App) agentFound(cc []discover.Candidate, want string) {
 		for i := range cc {
 			ids = append(ids, cc[i].ID)
 		}
-		a.agentFlash(model.FlashErr, fmt.Sprintf("agent: no credentials for %s. Found: %s", want, strings.Join(ids, ", ")))
-		a.agentNotice("", "", "")
+		msg := fmt.Sprintf("No credentials for %s. Found: %s.", want, strings.Join(ids, ", "))
+		a.agentFlash(model.FlashErr, "agent: "+msg)
+		a.agentNotice(msg, "Pick one with :agent use.", "")
 
 		return
 	}
@@ -688,6 +694,9 @@ func (a *App) agentFound(cc []discover.Candidate, want string) {
 		}
 		a.agentUse(&cc[i])
 	})
+	if dlg := a.Main.GetPrimitive(dialogPage); dlg != nil {
+		a.SetFocus(dlg)
+	}
 }
 
 // agentUse makes a candidate the model of the session: it picks the model if
@@ -702,7 +711,9 @@ func (a *App) agentUse(c *discover.Candidate) {
 	}
 	cand := *c
 	go func() {
-		err := resolve(context.Background(), &cand)
+		ctx, cancel := context.WithTimeout(context.Background(), agentResolveTimeout)
+		defer cancel()
+		err := resolve(ctx, &cand)
 		a.agentOnUI(func() {
 			if err != nil {
 				a.agentNotice(err.Error(), "Set the model with :agent model <id>, or pick another with :agent use.", "")
