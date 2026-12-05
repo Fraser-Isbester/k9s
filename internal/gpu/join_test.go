@@ -135,6 +135,18 @@ func TestJoinNodeNames(t *testing.T) {
 	assert.Equal(t, "n1.dc.example", got["n1.dc.example/GPU-n1.dc.example0"])
 }
 
+func TestJoinAmbiguousNodeNameMatchesNone(t *testing.T) {
+	nodes := []gpu.Node{{Name: "n1.a.example", GPUs: 1}, {Name: "n1.b.example", GPUs: 1}}
+
+	dd := gpu.Join([]client.GPUDevice{dev("n1", "0")}, nodes, nil, spec, t0)
+
+	for _, d := range dd {
+		if d.Node == "n1" {
+			assert.Empty(t, d.NodeName, "n1 could be either node")
+		}
+	}
+}
+
 func TestJoinMakesUpTheMissingDevices(t *testing.T) {
 	nodes := []gpu.Node{{Name: "n1", GPUs: 4}, {Name: "n2", GPUs: 2}}
 	pods := []gpu.Pod{
