@@ -268,8 +268,10 @@ func TestPulseSumsAPrometheusOnlyMember(t *testing.T) {
 	p.SetFleetTimings(0, nil)
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), internal.KeyFleet, e.fl))
 	defer cancel()
-	_, mc, _, err := p.Watch(ctx)
+	hc, mc, cc, err := p.Watch(ctx)
 	require.NoError(t, err)
+	// The rounds that follow the first are only got to if all of it is read.
+	drainPulse(hc, cc)
 
 	// A member that has not answered yet is not in the sum: the rounds are
 	// read until all of them are.
