@@ -338,6 +338,7 @@ func (b *Browser) prepareContext() context.Context {
 	if b.contextFn != nil {
 		ctx = b.contextFn(ctx)
 	}
+	b.decorateGroups(ctx)
 	if path, ok := ctx.Value(internal.KeyPath).(string); ok && path != "" {
 		b.Path = path
 	}
@@ -536,6 +537,9 @@ func (b *Browser) viewCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
+	if b.app.refuseGroupRow(path) {
+		return nil
+	}
 	v := NewLiveView(b.app, yamlAction, model.NewYAML(b.GVR(), path))
 	if err := v.app.inject(v, false); err != nil {
 		v.app.Flash().Err(err)

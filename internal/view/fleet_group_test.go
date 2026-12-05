@@ -137,6 +137,9 @@ func TestGroupingSwitches(t *testing.T) {
 		s.app.setGrouping(true)
 		assert.False(t, s.app.grouping())
 		assert.False(t, s.app.groupable(client.DpGVR))
+		ctx := context.WithValue(context.Background(), internal.KeyGVR, client.DpGVR)
+		assert.Nil(t, s.app.fleetCtx(ctx).Value(internal.KeyFleetGroup), "no grouping asked of the model")
+		assert.Nil(t, s.app.groupCtx(ctx).Value(internal.KeyFleetGroup))
 	})
 }
 
@@ -258,5 +261,8 @@ func TestGroupedBrowserShowsOneRowPerObject(t *testing.T) {
 	loadRows(t, b, 1)
 
 	assert.Equal(t, []string{groupIDOf("default/api")}, rowIDs(b))
-	assert.Equal(t, "CLUSTERS", b.GetModel().Peek().Header()[0].Name)
+	hdr := b.GetModel().Peek().Header()
+	i, ok := hdr.IndexOf("CLUSTERS", true)
+	assert.True(t, ok)
+	assert.Positive(t, i, "what names the object comes first")
 }

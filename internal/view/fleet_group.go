@@ -14,6 +14,7 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/fleetgroup"
 	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
 )
@@ -91,6 +92,33 @@ func (b *Browser) groupActions(aa *ui.KeyActions) {
 	aa.Add(ui.KeyShiftG, ui.NewKeyAction("Group Clusters", b.toggleGroupingCmd, true))
 }
 
+// groupDropOrder lists the columns of a table of groups to leave out, the first
+// ones first, when it is wider than the screen. What names the object, how it
+// fares and where is never left out.
+var groupDropOrder = []string{
+	"BY-CLUSTER", "EXTERNAL-IP", "CLUSTER-IP", "AVAILABLE", "UP-TO-DATE", "CURRENT", "VS", "AGE",
+}
+
+// decorateGroups has a table whose rows are groups leave out the columns that
+// don't fit the width of the screen, and the others be as they are.
+func (b *Browser) decorateGroups(ctx context.Context) {
+	if !b.app.groupable(b.GVR()) {
+		return
+	}
+	if _, ok := ctx.Value(internal.KeyFleetGroup).(*fleetgroup.Spec); ok {
+		b.GetTable().SetDecorateFn(b.fitGroups)
+		return
+	}
+	// Rows of a cluster each are left to the table: what decorates rows makes
+	// it look for what changed in all of them.
+	b.GetTable().SetDecorateFn(nil)
+}
+
+func (b *Browser) fitGroups(data *model1.TableData) {
+	// The frame and its padding take 4 columns.
+	fitColumns(data, b.app.ScreenWidth()-4, groupDropOrder)
+}
+
 // toggleGroupingCmd switches the view between a row per object and a row per
 // cluster, for the session.
 func (b *Browser) toggleGroupingCmd(*tcell.EventKey) *tcell.EventKey {
@@ -161,6 +189,18 @@ func (a *App) groupInfo(t *Table, id string) (kind string, clusters int, ok bool
 	}
 
 	return kind, clusters, true
+}
+
+// refuseGroupRow flashes why a row that stands for several clusters can't be
+// acted on, if the path is one. It is for the actions that open a view of their
+// own, that would be left to fail with it.
+func (a *App) refuseGroupRow(path string) bool {
+	if !client.IsGroupFQN(path) {
+		return false
+	}
+	a.Flash().Err(&client.GroupRowError{ID: path})
+
+	return true
 }
 
 // groupRowMsg words the error of acting on a group row for the screen. It is

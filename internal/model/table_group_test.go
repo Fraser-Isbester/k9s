@@ -72,8 +72,9 @@ func TestGroupedTableFoldsTheClusters(t *testing.T) {
 		require.True(t, ok, n)
 		return i
 	}
-	assert.Equal(t, "CLUSTERS", hdr[0].Name)
-	assert.True(t, hdr[0].Clusters)
+	assert.Equal(t, "CLUSTERS", hdr[idx("CLUSTERS")].Name)
+	assert.True(t, hdr[idx("CLUSTERS")].Clusters)
+	assert.Equal(t, "AGE", hdr[len(hdr)-1].Name, "the clusters are behind what names the object")
 	_, ok := hdr.IndexOf("CLUSTER", true)
 	assert.False(t, ok)
 
@@ -118,7 +119,8 @@ func TestGroupedTableIsToggledByTheKey(t *testing.T) {
 
 	waitRows(groupedCtx(e, &fleetgroup.Spec{}), t, ta, 1)
 	assert.True(t, ta.Grouped())
-	assert.Equal(t, "CLUSTERS", ta.Header()[0].Name)
+	_, ok := ta.Header().IndexOf("CLUSTERS", true)
+	assert.True(t, ok)
 
 	waitRows(e.ctx(), t, ta, 2)
 	assert.False(t, ta.Grouped())

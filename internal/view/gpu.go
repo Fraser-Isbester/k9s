@@ -64,13 +64,13 @@ var gpuDropOrder = []string{"MODEL", "%MEM", "POWER", "AGE", "NAMESPACE"}
 func (g *GPU) fit(data *model1.TableData) {
 	// The frame and its padding take 4 columns. What the table measures itself
 	// to be is not known before it is drawn, and the first draw is to be right.
-	fitColumns(data, g.width()-4)
+	fitColumns(data, g.width()-4, gpuDropOrder)
 }
 
 // fitColumns leaves out the columns that don't fit the width, if it is known.
-func fitColumns(data *model1.TableData, width int) {
+func fitColumns(data *model1.TableData, width int, order []string) {
 	hdr := data.Header()
-	for _, name := range gpuDropOrder {
+	for _, name := range order {
 		if i, ok := hdr.IndexOf(name, true); ok {
 			hdr[i].Hide = false
 		}
@@ -102,7 +102,7 @@ func fitColumns(data *model1.TableData, width int) {
 		total += widths[i]
 	}
 
-	for _, name := range gpuDropOrder {
+	for _, name := range order {
 		if total <= width {
 			return
 		}
