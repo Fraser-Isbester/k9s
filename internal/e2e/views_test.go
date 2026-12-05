@@ -88,7 +88,7 @@ func TestAgentPanelExplainsSetupWithoutCredentials(t *testing.T) {
 	assert.Contains(t, s, "Or configure k9s.agent in config.yaml.")
 
 	h.Press("Esc")
-	h.WaitGone("Stop/Back")
+	h.WaitGone("Tool Details")
 	h.Type(":ctx\n")
 	h.WaitFor("HEALTH")
 

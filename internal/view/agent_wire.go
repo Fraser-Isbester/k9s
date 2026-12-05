@@ -220,7 +220,14 @@ func (a *App) hideAgent() {
 	a.focusViews()
 }
 
-// agentEscape is Esc in an idle panel: back to the views, or away if they are not in sight.
+// agentRepin shows the hints of the panel again, if it has the keyboard.
+func (a *App) agentRepin() {
+	if a.agentFocused() {
+		a.Menu().Pin(a.agentPanel.Hints())
+	}
+}
+
+// agentEscape is Esc in the panel: back to the views, or away if they are not in sight.
 func (a *App) agentEscape() {
 	if a.agentBody.takeover() {
 		a.hideAgent()
@@ -313,7 +320,8 @@ func (a *App) newAgentHost() *agentHost {
 		cluster:   a.agentTag,
 		flash:     a.agentFlash,
 		queue:     a.agentQ,
-		escape:    a.agentEscape,
+		leave:     a.agentEscape,
+		hints:     a.agentRepin,
 		preset:    a.agentCycle,
 		tickEvery: agentSpinEvery,
 	}
