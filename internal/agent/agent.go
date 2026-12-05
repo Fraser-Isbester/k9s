@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/derailed/k9s/internal/config"
@@ -218,7 +219,29 @@ type Approver interface {
 }
 
 // RowRef names a row of the current view. Cluster is blank for the primary cluster.
-type RowRef struct{ Cluster, Namespace, Name string }
+// A row that stands for the object on several clusters names none: Clusters
+// lists those that have it, and Cluster is blank because it is not the primary's.
+type RowRef struct {
+	Cluster, Namespace, Name string
+	Clusters                 []string
+}
+
+// Text says what the row is: its cluster, if it has one, and its path. A row of
+// several clusters says which.
+func (r *RowRef) Text() string {
+	name := r.Name
+	if r.Namespace != "" {
+		name = r.Namespace + "/" + name
+	}
+	if r.Clusters != nil {
+		return fmt.Sprintf("%s (one row for the object on %d clusters: %s)", name, len(r.Clusters), strings.Join(r.Clusters, ", "))
+	}
+	if r.Cluster != "" {
+		return r.Cluster + " " + name
+	}
+
+	return name
+}
 
 // ViewSnapshot is what the user is looking at.
 type ViewSnapshot struct {

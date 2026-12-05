@@ -327,8 +327,9 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 	}
 
 	prev := f.part.Load()
-	p.ver, p.hver = 1, 1
-	if prev != nil {
+	if prev == nil {
+		p.ver, p.hver = nextVersion(), nextVersion()
+	} else {
 		p.ver, p.hver = prev.ver, prev.hver
 		both := prev.contributes() && p.contributes()
 		switch {
@@ -337,16 +338,16 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 			if changed, deleted := diffRows(prev.rows, p.rows); len(changed)+len(deleted) == 0 {
 				p.rows = prev.rows
 			} else {
-				p.ver++
 				p.delta = &delta{from: prev.ver, changed: changed, deleted: deleted}
+				p.ver = nextVersion()
 			}
 		default:
-			p.ver++
+			p.ver = nextVersion()
 		}
 		if both && !prev.header.Diff(p.header) {
 			p.header = prev.header
 		} else if p.contributes() || prev.contributes() {
-			p.hver++
+			p.hver = nextVersion()
 		}
 	}
 	if p.state == ClusterFailed || p.state == ClusterStale {
@@ -364,6 +365,15 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 	a, b := prev.status(""), p.status("")
 
 	return !a.same(&b)
+}
+
+// versions numbers the rows and headers of the parts of every feed: a feed that
+// is started again for a session does not begin where the one it replaces did,
+// or what was kept of the old one would be taken for what the new one lists.
+var versions atomic.Uint64
+
+func nextVersion() uint64 {
+	return versions.Add(1)
 }
 
 // diffRows returns the ids of the rows of next that are new or differ from

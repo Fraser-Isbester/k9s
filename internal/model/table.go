@@ -217,7 +217,7 @@ func (t *Table) GetNamespace() string {
 
 // SetNamespace sets up model namespace.
 func (t *Table) SetNamespace(ns string) {
-	t.data.Reset(ns)
+	t.emptyData(&ns)
 	t.noteReset()
 }
 
@@ -420,7 +420,7 @@ func (t *Table) reconcile(ctx context.Context) error {
 	if err, ok := ctx.Value(internal.KeyUnavailable).(error); ok && err != nil {
 		// What can't be served from its own cluster is never served from another.
 		t.resetFanout()
-		t.data.Clear()
+		t.emptyData(nil)
 		t.noteReset()
 
 		return err

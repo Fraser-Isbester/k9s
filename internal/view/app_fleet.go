@@ -60,6 +60,9 @@ type fleetState struct {
 	// metricsSeen is the state each cluster's metrics source was last seen in.
 	metricsSeen metricsSeen
 	metricsMx   sync.Mutex
+	// groupPick says whether this session shows a row per object, once the user
+	// chose: until then the config does.
+	groupPick groupChoice
 }
 
 // Fleet returns the clusters the app is connected to. The primary connection

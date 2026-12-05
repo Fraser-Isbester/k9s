@@ -91,7 +91,7 @@ func TestFitColumnsOnTheFirstDraw(t *testing.T) {
 		{width: 60, want: []string{"MODEL", "%MEM", "POWER", "NAMESPACE", "AGE"}},
 	} {
 		data := gpuTable(t, g)
-		fitColumns(data, tc.width)
+		fitColumns(data, tc.width, gpuDropOrder)
 		assert.Equal(t, tc.want, hidden(data.Header()), "width %d, before anything was drawn", tc.width)
 	}
 

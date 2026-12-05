@@ -86,11 +86,73 @@ func SplitClusterFQN(p string) (cluster, rest string) {
 	return "", p
 }
 
-// PlainPath returns the ns/name path of a possibly cluster qualified one.
+// GroupSep leads the ID of a row that stands for the same object on several
+// clusters, see GroupFQN. Like ClusterSep it can't be part of a kube name.
+const GroupSep = "\x1e"
+
+// GroupFQN makes the ID of the row that stands for an object, given by its
+// ns/name path, on every cluster that has it.
+func GroupFQN(p string) string {
+	return GroupSep + p
+}
+
+// IsGroupFQN returns true if id is that of a row standing for several clusters.
+func IsGroupFQN(id string) bool {
+	return strings.HasPrefix(id, GroupSep)
+}
+
+// SplitGroupFQN returns the ns/name path of a group ID. An ID that is not one
+// is returned as it is, and ok is false.
+func SplitGroupFQN(id string) (p string, ok bool) {
+	if !IsGroupFQN(id) {
+		return id, false
+	}
+
+	return id[len(GroupSep):], true
+}
+
+// PlainPath returns the ns/name path of a possibly cluster qualified ID. The ID
+// of a group row is returned as it is: it names no object of any cluster, and
+// what is made of it is never the path of one. Use GroupPath where the path of
+// a group is meant.
 func PlainPath(id string) string {
+	if IsGroupFQN(id) {
+		return id
+	}
 	_, p := SplitClusterFQN(id)
 
 	return p
+}
+
+// GroupPath returns the ns/name path of the object a group ID stands for. A
+// plain or cluster qualified ID is treated as PlainPath does.
+func GroupPath(id string) string {
+	if p, ok := SplitGroupFQN(id); ok {
+		return p
+	}
+
+	return PlainPath(id)
+}
+
+// ErrGroupRow is what acting on a row that stands for several clusters yields:
+// there is no cluster to route such a row to, and it is never given to the
+// primary.
+var ErrGroupRow = errors.New("row stands for several clusters")
+
+// GroupRowError is the error of acting on the group row of ID. It is ErrGroupRow.
+// It holds what happened: the views word it for the screen.
+type GroupRowError struct {
+	ID string
+}
+
+// Error implements error.
+func (e *GroupRowError) Error() string {
+	return GroupPath(e.ID) + " is on several clusters"
+}
+
+// Is reports whether target is ErrGroupRow.
+func (*GroupRowError) Is(target error) bool {
+	return target == ErrGroupRow
 }
 
 // qualifiedRX matches the cluster qualified path in a text: the cluster, and
@@ -102,10 +164,12 @@ var qualifiedRX = regexp.MustCompile("([^\\s\"'`(\\[,;]+)" + ClusterSep + "([^\\
 // text sinks of the UI, where the separator must never reach the screen. Any
 // separator it can't make sense of is replaced by an at sign.
 func ScrubClusterSep(s string) string {
-	if !strings.Contains(s, ClusterSep) {
+	if !strings.Contains(s, ClusterSep) && !strings.Contains(s, GroupSep) {
 		return s
 	}
 	s = qualifiedRX.ReplaceAllString(s, "$2@$1")
+	// A group has no cluster to name: its path stands for itself.
+	s = strings.ReplaceAll(s, GroupSep, "")
 
 	return strings.ReplaceAll(s, ClusterSep, "@")
 }
@@ -137,7 +201,7 @@ func LocalPath(conn Connection, p string) (string, error) {
 // Namespaced converts a resource path to namespace and resource name. A cluster
 // qualifier, if any, is ignored.
 func Namespaced(p string) (ns, name string) {
-	ns, name = path.Split(PlainPath(p))
+	ns, name = path.Split(GroupPath(p))
 
 	return strings.Trim(ns, "/"), name
 }

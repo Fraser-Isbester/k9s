@@ -191,17 +191,7 @@ func writeView(b *strings.Builder, v *agent.ViewSnapshot) {
 	}
 }
 
-func rowText(r *agent.RowRef) string {
-	name := r.Name
-	if r.Namespace != "" {
-		name = r.Namespace + "/" + name
-	}
-	if r.Cluster != "" {
-		return r.Cluster + " " + name
-	}
-
-	return name
-}
+func rowText(r *agent.RowRef) string { return r.Text() }
 
 // externals are the tool servers of the configuration, started in the
 // background: a server that is slow or broken must not hold up the panel.

@@ -80,6 +80,7 @@ func NewApp(cfg *config.Config) *App {
 	a.Views()["statusIndicator"] = ui.NewStatusIndicator(a.App, a.Styles)
 	a.Views()["clusterInfo"] = NewClusterInfo(&a)
 	a.OnWidth(a.fitHeader)
+	a.Flash().SetHumanizer(a.groupRowMsg)
 
 	return &a
 }

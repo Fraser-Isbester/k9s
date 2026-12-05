@@ -6,6 +6,8 @@ package model_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,6 +117,19 @@ func awaitPulse(ctx context.Context, t *testing.T, p *model.Pulse, wantSeries bo
 	}, 10*time.Second, 50*time.Millisecond)
 
 	return r
+}
+
+// drainPulse reads what a test does not look at: a pulse waits for its
+// readers, and one that is not read does not get to its next round.
+func drainPulse(hc model.HealthChan, cc model.ClustersChan) {
+	go func() {
+		for range hc {
+		}
+	}()
+	go func() {
+		for range cc {
+		}
+	}()
 }
 
 func podTotal(n int) func(*round) bool {
@@ -265,6 +280,43 @@ func TestPulseFleetLoadIsTotalOverTotal(t *testing.T) {
 	assert.Equal(t, 70, client.ToPercentage(v.CurrentCPU, v.AllocatableCPU), "not the mean of 75% and 50%")
 	assert.Equal(t, "2", r.series[0].Tags[model.TagReport])
 	assert.Equal(t, "3", r.series[0].Tags[model.TagCovered], "the pulse is of three clusters")
+}
+
+// A cluster whose load is still on its way when the fleet is sampled is asked
+// again soon: the pulse does not show the fleet without it for a minute.
+func TestPulseFleetLoadAsksALateClusterAgain(t *testing.T) {
+	e := newPulseEnv(t)
+	var late atomic.Int32
+	load := func(_ context.Context, s *fleet.Session, _ string) (client.ClusterMetrics, error) {
+		if s.Name() == "stage" && late.Add(1) == 1 {
+			return client.ClusterMetrics{}, fmt.Errorf("metrics of stage: %w", client.ErrMetricsPending)
+		}
+
+		return client.ClusterMetrics{UsedCPU: 1000, AllocCPU: 4000}, nil
+	}
+	p := newPulse()
+	p.SetFleetTimings(0, load)
+	ctx, cancel := context.WithCancel(pulseCtx(e))
+	defer cancel()
+	hc, mc, cc, err := p.Watch(ctx)
+	require.NoError(t, err)
+	drainPulse(hc, cc)
+
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case s := <-mc:
+			require.NotEmpty(t, s)
+			if s[0].Tags[model.TagReport] != "3" {
+				continue
+			}
+			assert.Equal(t, int64(3000), s[0].Value.CurrentCPU)
+
+			return
+		case <-deadline:
+			require.FailNow(t, "the late cluster was not asked again before the next sample, a minute later")
+		}
+	}
 }
 
 func TestPulseFleetLoadIgnoresClustersThatAreOut(t *testing.T) {
