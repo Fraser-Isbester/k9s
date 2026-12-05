@@ -105,13 +105,6 @@ func (s *Session) Meta() *dao.Meta {
 // Health returns the current health.
 func (s *Session) Health() Health { return s.health.State() }
 
-// Readable tells whether the cluster can be asked for data right now: it is
-// connected and its last check passed. A caller that reads several clusters
-// leaves out one that is not, and names it.
-func (s *Session) Readable() bool {
-	return s.Health() == Ready && s.Factory() != nil
-}
-
 // Failures returns the current count of consecutive failed health checks.
 func (s *Session) Failures() int { return s.health.Failures() }
 

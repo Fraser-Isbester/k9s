@@ -349,20 +349,30 @@ func TestDegradedClusterIsSaidSo(t *testing.T) {
 	assert.Contains(t, res.Text, "is degraded")
 }
 
-// A cluster that is down is named: it is neither read as if it were up, nor
-// does the comparison quietly go on without it.
-func TestDriftNamesAClusterThatIsDown(t *testing.T) {
+// A degraded cluster is still asked: what it cannot tell is named, with the
+// warning that it is degraded. A failed one is refused by name: the comparison
+// does not go on without it.
+func TestDriftWithAnUnhealthyCluster(t *testing.T) {
 	e := setup(t, nil, []string{"east", "west", "north"})
-	e.cl["west"].SetReachable(false)
 	west, ok := e.fleet.Get("west")
 	require.True(t, ok)
-	require.Equal(t, fleet.Degraded, west.Check())
+	clusters := []string{"east", "west", "north"}
 
-	res := e.call("fleet_drift", map[string]any{"clusters": []string{"east", "west", "north"}})
+	e.cl["west"].SetReachable(false)
+	require.Equal(t, fleet.Degraded, west.Check())
+	res := e.call("fleet_drift", map[string]any{"clusters": clusters})
 	require.False(t, res.IsError, res.Text)
 	assert.Contains(t, res.Text, "Not read: west")
+	assert.Contains(t, res.Text, `cluster "west" is degraded`)
 
-	res = e.call("fleet_drift", map[string]any{"clusters": []string{"east", "west"}})
-	require.True(t, res.IsError)
-	assert.Contains(t, res.Text, "west is degraded")
+	for west.Check() != fleet.Failed {
+	}
+	for tool, a := range map[string]map[string]any{
+		"fleet_drift": {"clusters": clusters},
+		"drift_diff":  {"clusters": clusters, "kind": "Deployment", "namespace": "default", "name": "api"},
+	} {
+		res = e.call(tool, a)
+		require.True(t, res.IsError, tool)
+		assert.Contains(t, res.Text, `cluster "west" is unhealthy`, tool)
+	}
 }

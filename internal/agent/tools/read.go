@@ -543,11 +543,7 @@ func eventTime(o *unstructured.Unstructured) time.Time {
 // members returns the named clusters as the Istio models see them.
 func (cc *callCtx) members() ([]istio.Member, error) {
 	seen := make(map[string]bool)
-	var (
-		out      []istio.Member
-		readable int
-		down     []string
-	)
+	var out []istio.Member
 	primary := cc.r.o.Fleet.Primary()
 	for _, name := range cc.a.Clusters {
 		sess, err := cc.r.sessionOf(name)
@@ -558,28 +554,21 @@ func (cc *callCtx) members() ([]istio.Member, error) {
 			return nil, fmt.Errorf("cluster %q is named twice", sess.Context())
 		}
 		seen[sess.Context()] = true
-		if sess.Readable() {
-			readable++
-		} else {
-			down = append(down, fmt.Sprintf("%s is %s", sess.Context(), sess.Health()))
-		}
 		out = append(out, istio.Member{
 			Name:    string(sess.Name()),
 			Context: sess.Context(),
 			Display: sess.Context(),
 			Health:  sess.Health().String(),
-			Ready:   sess.Readable(),
+			// The call's clusters were vetted before it ran: one that failed
+			// or is not connected was refused by name, a degraded one is read
+			// and the answer says so.
+			Ready:   true,
 			Primary: primary != nil && primary.Name() == sess.Name(),
 			Factory: sess.Factory(),
 		})
 	}
 	if len(out) < 2 {
 		return nil, errors.New("name at least two different clusters")
-	}
-	// A cluster that cannot be read is left out by the models and named in the
-	// answer. With fewer than two left there is nothing to compare, and why.
-	if readable < 2 {
-		return nil, fmt.Errorf("fewer than two of the clusters can be read: %s", strings.Join(down, ", "))
 	}
 
 	return out, nil
