@@ -571,6 +571,7 @@ Table titles count the clusters that answered (`⎈2/3`). A fleet table is paint
 - `:mesh` (alias `:istio`) shows one row per cluster: health, east-west gateway (`EW`), how many remote clusters it holds secrets for (`PEERS`, with a `!` on a cluster that disagrees with the others on that number), network, version/revisions and region. The context and the Istio mesh ID are there with `ctrl-w`. `enter` shows the root namespace pods.
 - `:drift [ns]`, or `Shift-D` on deployments, statefulsets and daemonsets of a fleet, lists the workloads present in several clusters and what differs: `missing`, `image`, `replicas` (not flagged when an HPA targets it, shown as `~3|3|5`), `rev` (Istio revision) and `spec` (the rest of the pod template, ignoring what legitimately differs per cluster). `enter` shows the workload of every cluster, `d` diffs the pod templates, `t` shows the drifted ones only. The title reads `drift(ns)[drifted/total]`.
 - `:traffic [ns]` (alias `:tf`), or `Shift-T` on a service of a fleet, shows where traffic to a service can go across the clusters: `ENDPOINTS` ready/total, `LOCALITIES` of the ready endpoints, `FAILOVER` (`locality`, `outlier` or `none`, per cluster when they disagree) and the `VS` count, one `|`-separated slot per cluster in fleet order (summed up beyond four clusters). `FLAGS` come after where traffic can go, so that a narrow screen cuts them first. They list `no-endpoints`, `single-cluster`, `no-outlier` (locality failover without outlier detection), `dr-drift` / `vs-drift` (DestinationRules or VirtualServices that differ), `global-off` (exported to its own namespace only) and `ew-down` (a cluster holding the service has no working east-west gateway, and peers in another Istio network need one to reach it). `enter` shows the service of every cluster, `d` diffs the rules, `t` shows the flagged ones only. `:mesh` has an `EW` column for the east-west gateway of each cluster.
+- `:flow <ns>/<svc>` (alias `:inbound`), or `Shift-I` on a service of a fleet or in `:traffic`, follows the requests a service serves, one lane per cluster: a share bar, requests per second, the share of 5xx, the median and 99th percentile latency, a trend, and a cell per pod coloured by the load it serves. A table below it says which cluster calls which. See [Flow](#flow).
 - The Istio root namespace defaults to `istio-system`: `k9s.istio.rootNamespace` changes it.
 - K9s never uses the credentials of a remote secret: they are istiod's. Only the API server URL is read from them, and a peer is only used if one of your own contexts reaches the same server.
 
@@ -682,6 +683,47 @@ Clipboard behavior can also be controlled via environment variables:
         hostPath: /var/run/docker.sock
         readOnly: true
   ```
+
+### Flow
+
+`:flow <ns>/<svc>` reads the traffic a service of the mesh serves from the Prometheus bound to each cluster (see
+[Metrics sources](#metrics-sources)), and shows it side by side:
+
+- `up`/`down` or `j`/`k` move between clusters, `left`/`right` or `h`/`l` between pods.
+- `enter` on a pod shows it in the pods view, on a cluster shows the pods of the service there.
+- `d` goes on to `:traffic` for the service, `Shift-D` to the drift of the workload of the pod under the cursor.
+- `b` shows the bars only, `r` samples now, `esc` goes back.
+
+A cluster that cannot be read says so by name and why (`no data · no prometheus source`, `down`, `slow`): it is never
+shown as zero, nor as another cluster's figures. A cluster whose source stops answering shows its last figures as
+stale for as long as the source allows (`staleAfter`), then has no data. A source is only read by its own cluster.
+
+How the service is sampled is tuned under `k9s.metrics.traffic`, every key optional:
+
+```yaml
+k9s:
+  metrics:
+    traffic:
+      interval: 5s     # time between two samples
+      window: 1m       # the window of rate()
+      timeout: 4s      # bounds a sample
+      lookback: 1h     # how far back a service must have reported to count as meshed
+      history: 120     # samples kept for the trend
+      metrics:
+        requests: istio_requests_total
+        duration: istio_request_duration_milliseconds_bucket
+      labels:
+        pod: [pod, kubernetes_pod_name, pod_name]   # the first a series has wins
+```
+
+What it assumes of your Prometheus:
+
+- The series are those of the Istio sidecars, read as `reporter="destination"`, so that a request is counted once.
+- Istio does not label the pod that served a request: it comes from your scrape configuration, as one of the pod
+  labels above. Without it the lanes are drawn and the pod cells say they are not measured.
+- A Prometheus holding several clusters needs a `matchers` entry on the source (`cluster="${context}"`), and the
+  series are told apart by the mesh's own name for the cluster, `destination_cluster`.
+- Ambient mode is not supported: its ztunnel does not report these series.
 
 ### Metrics sources
 
