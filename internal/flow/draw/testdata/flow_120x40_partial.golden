@@ -1,0 +1,40 @@
+┌────────────────────────── flow(bookinfo/reviews)[3 clusters · rps · 1m window · every 5s] ───────────────────────────┐ |faa17a7c
+│   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │ |bd45f63f
+│ ▶ us-east   ██████████████████████░░░░░░░░░░░░░░  61%     412.3   0.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |9433709e
+│     7 pods  ▫▪■▪■▫□                                                                                                  │ |8ef40bef
+│   eu-west   ██████████████░░░░░░░░░░░░░░░░░░░░░░  39%     263.0   2.1%   15ms 1.40s  ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |ee9dfd69
+│     4 pods  ■!▪▫                                                                                  stale · slow (>2s) │ |aef20385
+│   ap-south  no data · prometheus: matchers required                                  ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |324f4e92
+│     3 pods  ···                                                                                                      │ |83ff3bd4
+│                                                                                                                      │ |28546bdb
+│ FLOWS  src → dst            weight       rps                                                                         │ |9fd13d2c
+│        us-east  → us-east      86%     354.3                                                                         │ |fe0f3f8a
+│        eu-west  → eu-west      81%     213.0                                                                         │ |61f619cf
+│        ap-south → eu-west      19%      50.0  east-west                                                              │ |2362c7e2
+│        eu-west  → us-east      12%      50.0  east-west                                                              │ |1a94ad7a
+│        unknown  → us-east       2%       8.0                                                                         │ |4f222b72
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│ share of 2/3 clusters (partial)                                        ▶ us-east · reviews-v1-6~c7b54-f9j4s 88.4 rps │ |83f9f44a
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ |9377cbff

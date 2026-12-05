@@ -1,0 +1,40 @@
+┌────────────────────────── flow(bookinfo/reviews)[3 clusters · rps · 1m window · every 5s] ───────────────────────────┐ |faa17a7c
+│   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │ |bd45f63f
+│   us-east   ████████████████████████████████████ 100%     412.3   0.4%   12ms  88ms  ▇▄▅▆█▅▆·▅▆▇▄▆▇█▆▇█▅▇·▅▆█        │ |491b8be0
+│     7 pods  ▫▪■▪■▫□                                                                                                  │ |194035ef
+│ ▶ eu-west   down · cluster not ready: connection refused                             ▇▅▆▇▄▆▇·▅▇█▅▇█▅▆█▅▆▇·▆▇█        │ |7a3199bb
+│     4 pods  ·!··                                                                                                     │ |50a4e4c4
+│   ap-south  down · unreachable: timeout                                              ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |770147a0
+│     3 pods  ···                                                                                                      │ |83ff3bd4
+│                                                                                                                      │ |28546bdb
+│ FLOWS  src → dst          weight       rps                                                                           │ |7604e71b
+│        us-east → us-east     86%     354.3                                                                           │ |adf0a0aa
+│        eu-west → us-east     12%      50.0  east-west                                                                │ |2f7f0268
+│        unknown → us-east      2%       8.0                                                                           │ |f9537fdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│                                                                                                                      │ |28546bdb
+│ share of 1/3 clusters (partial)                                                                            ▶ eu-west │ |046a919c
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ |9377cbff

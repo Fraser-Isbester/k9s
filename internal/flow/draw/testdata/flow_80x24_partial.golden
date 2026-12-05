@@ -1,0 +1,24 @@
+┌──────────────────── flow(bookinfo/reviews)[3 · rps · 5s] ────────────────────┐ |8c24c1ec
+│ ▶ us-east   ██████████████████░░░░░░░░░░░░  61%    412.3  0.4%               │ |7c8be455
+│   eu-west   ████████████░░░░░░░░░░░░░░░░░░  39%    263.0  2.1%  stale        │ |2ce8b68e
+│   ap-south  no data · prometheus: matchers required                          │ |ac3cd508
+│ flows: ue→ue 86%  ew→ew 81%  as→ew 19%  ew→ue 12%  ?→ue 2%                   │ |05f4af21
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│                                                                              │ |fa9f357e
+│ share of 2/3 clusters (partial)                                              │ |e481474e
+└──────────────────────────────────────────────────────────────────────────────┘ |eeb9f509
