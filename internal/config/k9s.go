@@ -68,10 +68,10 @@ type K9s struct {
 	// activeConfigOf names the context activeConfig was loaded for. It trails
 	// activeContextName while a switch is loading the next configuration.
 	activeConfigOf string
-	conn                client.Connection
-	ks                  data.KubeSettings
-	mx                  sync.RWMutex
-	contextSwitch       bool
+	conn           client.Connection
+	ks             data.KubeSettings
+	mx             sync.RWMutex
+	contextSwitch  bool
 }
 
 // NewK9s create a new K9s configuration.

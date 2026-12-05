@@ -4,6 +4,7 @@
 package config
 
 import (
+	"net/http"
 	"os"
 	"sync"
 	"testing"
@@ -102,5 +103,7 @@ func TestContextProxyMidSwitchIsNotTheLastContexts(t *testing.T) {
 	p, err = k.ContextProxy("last")
 	require.NoError(t, err)
 	require.NotNil(t, p)
-	assert.Equal(t, "socks5://last:1080", p.Address)
+	u, err := p(&http.Request{})
+	require.NoError(t, err)
+	assert.Equal(t, "socks5://last:1080", u.String())
 }
