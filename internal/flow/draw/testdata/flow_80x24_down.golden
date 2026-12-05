@@ -2,7 +2,7 @@
 │   us-east   ██████████████████████████████ 100%    412.3  0.4%               │ |ba14a78d
 │ ▶ eu-west   down · cluster not ready: connection refused                     │ |3b992760
 │   ap-south  down · unreachable: timeout                                      │ |f1ce4a29
-│ flows: ue→ue 86%  ew→ue 12%  ?→ue 2%                                         │ |241acb06
+│ flows: us→us 86%  eu→us 12%  ?→us 2%                                         │ |241acb06
 │                                                                              │ |eb55f9ec
 │                                                                              │ |eb55f9ec
 │                                                                              │ |eb55f9ec

@@ -5,8 +5,6 @@ package draw
 
 import (
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/derailed/k9s/internal/flow"
 )
@@ -16,6 +14,7 @@ const (
 	flowIndent  = 7 // "FLOWS  "
 	weightW     = 6
 	unknownAbbr = "?"
+	minPrefix   = 2 // fewest characters of a cluster name in the flows line
 )
 
 // flowsHeight is the rows the flows section would like, and the fewest that
@@ -187,7 +186,7 @@ func (r *renderer) flowLine(y int) {
 	for _, f := range r.s.Flows {
 		names = append(names, r.name(f.From), r.name(f.To))
 	}
-	short := abbreviate(names)
+	short := shortNames(names)
 	var parts []string
 	for _, f := range r.s.Flows {
 		parts = append(parts, short[r.name(f.From)]+"→"+short[r.name(f.To)]+" "+percent(f.Weight))
@@ -195,44 +194,41 @@ func (r *renderer) flowLine(y int) {
 	r.fit(x, y, r.end-x, strings.Join(parts, "  "), r.fg(r.p.Fg))
 }
 
-// abbreviate gives each name a short form from its initials: us-east is ue.
-// Names whose short forms collide keep their full name.
-func abbreviate(names []string) map[string]string {
-	out := map[string]string{}
-	count := map[string]int{}
+// shortNames gives each name its shortest prefix, of at least two characters,
+// that no other name starts with: us-east and us-west become us-e and us-w
+// while eu-west stays eu. A name that begins another keeps all of itself.
+func shortNames(names []string) map[string]string {
+	uniq := make([][]rune, 0, len(names))
+	seen := map[string]bool{}
 	for _, n := range names {
-		if _, ok := out[n]; ok {
+		if n == flow.UnknownSource || seen[n] {
 			continue
 		}
-		a := initials(n)
-		out[n] = a
-		count[a]++
+		seen[n] = true
+		uniq = append(uniq, []rune(n))
 	}
-	for n, a := range out {
-		if count[a] > 1 {
-			out[n] = n
+
+	out := map[string]string{flow.UnknownSource: unknownAbbr}
+	for i, n := range uniq {
+		k := min(minPrefix, len(n))
+		for ; k < len(n); k++ {
+			if !sharesPrefix(uniq, i, n[:k]) {
+				break
+			}
 		}
+		out[string(n)] = string(n[:k])
 	}
 
 	return out
 }
 
-func initials(name string) string {
-	if name == flow.UnknownSource {
-		return unknownAbbr
-	}
-	parts := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	switch len(parts) {
-	case 0:
-		return unknownAbbr
-	case 1:
-		return string([]rune(strings.ToLower(parts[0]))[:min(2, len([]rune(parts[0])))])
-	}
-	var b strings.Builder
-	for _, p := range parts {
-		first, _ := utf8.DecodeRuneInString(strings.ToLower(p))
-		b.WriteRune(first)
+// sharesPrefix reports whether a name other than the one at skip starts with p.
+func sharesPrefix(names [][]rune, skip int, p []rune) bool {
+	for i, n := range names {
+		if i != skip && len(n) >= len(p) && string(n[:len(p)]) == string(p) {
+			return true
+		}
 	}
 
-	return b.String()
+	return false
 }

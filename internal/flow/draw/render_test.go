@@ -302,6 +302,41 @@ func TestFormats(t *testing.T) {
 	assert.Equal(t, "3s", age(now, now.Add(-3*time.Second)))
 	assert.Equal(t, "0s", age(now, now.Add(time.Second)), "an age never goes negative")
 	assert.Equal(t, "us-~t-1", middle("us-east-1", 7))
-	assert.Equal(t, map[string]string{"us-east": "ue", "eu-west": "ew", "unknown": "?"}, abbreviate([]string{"us-east", "eu-west", "unknown"}))
-	assert.Equal(t, map[string]string{"alpha": "alpha", "altair": "altair"}, abbreviate([]string{"alpha", "altair"}))
+}
+
+func TestShortNames(t *testing.T) {
+	uu := map[string]struct {
+		in   []string
+		want map[string]string
+	}{
+		"distinct": {
+			in:   []string{"us-east", "eu-west", "unknown"},
+			want: map[string]string{"us-east": "us", "eu-west": "eu", "unknown": "?"},
+		},
+		"shared start": {
+			in:   []string{"us-east", "us-west", "eu-west"},
+			want: map[string]string{"us-east": "us-e", "us-west": "us-w", "eu-west": "eu", "unknown": "?"},
+		},
+		"long common prefix": {
+			in:   []string{"alpha", "altair"},
+			want: map[string]string{"alpha": "alp", "altair": "alt", "unknown": "?"},
+		},
+		"one name begins another": {
+			in:   []string{"prod", "prod2"},
+			want: map[string]string{"prod": "prod", "prod2": "prod2", "unknown": "?"},
+		},
+		"short names": {
+			in:   []string{"a", "b"},
+			want: map[string]string{"a": "a", "b": "b", "unknown": "?"},
+		},
+		"repeated": {
+			in:   []string{"us-east", "us-east", "eu-west"},
+			want: map[string]string{"us-east": "us", "eu-west": "eu", "unknown": "?"},
+		},
+	}
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			assert.Equal(t, u.want, shortNames(u.in))
+		})
+	}
 }
