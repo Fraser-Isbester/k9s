@@ -306,10 +306,8 @@ func TestPulseFleetLoadAsksALateClusterAgain(t *testing.T) {
 	for {
 		select {
 		case s := <-mc:
-			require.NotEmpty(t, s)
-			if s[0].Tags[model.TagReport] != "3" {
-				continue
-			}
+			require.Len(t, s, 1)
+			assert.Equal(t, "3", s[0].Tags[model.TagReport], "the short sample is not a point of the series")
 			assert.Equal(t, int64(3000), s[0].Value.CurrentCPU)
 
 			return
