@@ -559,6 +559,9 @@ func (cc *callCtx) members() ([]istio.Member, error) {
 			Context: sess.Context(),
 			Display: sess.Context(),
 			Health:  sess.Health().String(),
+			// The call's clusters were vetted before it ran: one that failed
+			// or is not connected was refused by name, a degraded one is read
+			// and the answer says so.
 			Ready:   true,
 			Primary: primary != nil && primary.Name() == sess.Name(),
 			Factory: sess.Factory(),

@@ -365,6 +365,7 @@ func (a *App) agentDeps() agent.Deps {
 		Fleet:     appFleet{a},
 		ReadOnly:  a.Config.IsReadOnlyFor,
 		Aliases:   func() map[string]string { return a.Config.FleetSelection().Aliases },
+		RootNS:    a.istioRootNS(),
 		View:      viewSource{a},
 		Approver:  panelApprover{a},
 		AuditPath: audit,
