@@ -1,0 +1,49 @@
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all       <ctrl-d>  Delete           <shift-j> Jump Owner      <r> Restart                                              ____  __ ________
+ Primary: alpha                                    <1> default   <d>       Describe         <l>       Logs            <s> Scale                                               |    |/  /   __   \______
+ K9s Rev: ~ver                                                   <shift-d> Drift            <shift-m> Logs Fleet      <f> Show PortForward                                    |       /\____    /  ___/
+ CPU:     n/a                                                    <e>       Edit             <p>       Logs Previous   <w> Warp To Namespace                                   |    \   \  /    /\___  \
+ MEM:     n/a                                                    <shift-g> Group Clusters   <shift-f> Port-Forward    <y> YAML                                                |____|\__ \/____//____  /
+                                                                 <?>       Help             <z>       ReplicaSets                                                                      \/           \/
+
+┌──────────────────────────────────────────────────────────────────────────────────── deployments(default)[5] ⎈3/3 ────────────────────────────────────────────────────────────────────────────────────┐
+│ NAME↑                                    READY              UP-TO-DATE              AVAILABLE CLUSTERS                          BY-CLUSTER                                       AGE                 │
+│ api                                        7/8                       7                      7 alpha|bravo|charlie               alpha(3/3)|bravo(2/3)|charlie(2/2)               ~age                │
+│ cache                                      3/3                       3                      3 alpha|bravo                       alpha(1/1)|bravo(2/2)                            ~age                │
+│ web-alpha-1                                1/1                       0                      1 alpha                             alpha(1/1)                                       ~age                │
+│ web-bravo-1                                1/1                       0                      1 bravo                             bravo(1/1)                                       ~age                │
+│ web-charlie-1                              1/1                       0                      1 charlie                           charlie(1/1)                                     ~age                │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+│                                                                                                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  <deployment>
