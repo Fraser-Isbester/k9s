@@ -73,6 +73,18 @@
             "gpu": { "$ref": "#/definitions/gpuMetrics" }
           }
         },
+        "fleetView": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "grouped": { "type": "boolean" },
+            "ungrouped": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "istio": {
           "type": "object",
           "additionalProperties": false,
