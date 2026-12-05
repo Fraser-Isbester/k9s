@@ -4,6 +4,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -101,8 +102,10 @@ func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration)
 }
 
 // checkClusters refuses series of several clusters, unless matchers pick one.
-func (p *promQuerier) checkClusters(vec prom.Vector) error {
-	if p.spec.Matchers != "" {
+// It is the batch that asks for it, not the cache: the same answer is fine for
+// a query that tells clusters apart itself.
+func (b *promBackend) checkClusters(vec prom.Vector) error {
+	if b.spec.Matchers != "" {
 		return nil
 	}
 	var seen string
@@ -126,17 +129,15 @@ func (p *promQuerier) wait(ctx context.Context, q string) (*cacheEntry, error) {
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.spec.Timeout)
 		defer cancel()
 
+		// The answer is as old as the request: a slow response is not a fresh one.
+		asked := time.Now()
 		vec, _, err := p.client.Instant(qctx, q, time.Time{})
 		if err != nil {
 			p.cache.Add(failedPrefix+q, &cacheEntry{err: err, at: time.Now()}, p.spec.StaleAfter)
 			return nil, err
 		}
-		if err := p.checkClusters(vec); err != nil {
-			p.cache.Add(failedPrefix+q, &cacheEntry{err: err, at: time.Now()}, p.spec.StaleAfter)
-			return nil, err
-		}
 		p.cache.Remove(failedPrefix + q)
-		e := &cacheEntry{vec: vec, at: time.Now()}
+		e := &cacheEntry{vec: vec, at: asked}
 		p.cache.Add(q, e, p.spec.StaleAfter)
 
 		return e, nil
@@ -255,7 +256,8 @@ func (*promBackend) CanReadNodes() bool { return true }
 
 // Query implements QueryBackend.
 func (b *promBackend) Query(ctx context.Context, q string) (prom.Vector, error) {
-	aa, err := b.batch(ctx, Batch{MixedClusters: true}, q)
+	// Guarded: a caller that tells clusters apart itself says so with a batch.
+	aa, err := b.batch(ctx, Batch{}, q)
 	if err != nil {
 		return nil, err
 	}
@@ -386,11 +388,18 @@ func (b *promBackend) run(ctx context.Context, maxAge time.Duration, guard bool,
 		})
 	}
 	wg.Wait()
-	if err := firstErr(failure...); err != nil {
+	if err := worstErr(failure...); err != nil {
 		return nil, nil, err
 	}
 	if n < len(qq) && len(answers[n].Vec) > 0 && answers[n].Vec[0].Value > 1 {
 		return nil, nil, errMatchersRequired
+	}
+	if guard {
+		for i := range answers[:n] {
+			if err := b.checkClusters(answers[i].Vec); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 
 	return answers[:n], firstErr(stales...), nil
@@ -431,6 +440,23 @@ func (b *promBackend) serve(fetch func() (stale, err error), fb func() error) er
 	b.status.set(MetricsFallback, cause)
 
 	return nil
+}
+
+// worstErr returns the first failure, and a query that is only pending when
+// none failed: what is known to be broken is not hidden by what is not known yet.
+func worstErr(ee ...error) error {
+	var pending error
+	for _, e := range ee {
+		switch {
+		case e == nil:
+		case errors.Is(e, ErrMetricsPending):
+			pending = cmp.Or(pending, e)
+		default:
+			return e
+		}
+	}
+
+	return pending
 }
 
 func firstErr(ee ...error) error {
