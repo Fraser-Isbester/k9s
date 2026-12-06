@@ -156,13 +156,6 @@ func (r *renderer) body() {
 		y++
 	}
 	statusY := r.c.H - 2
-	// A shared mesh ID is told on a row of its own, where it can't be missed.
-	bottom := statusY
-	if warn := r.ambiguity(); warn != "" && statusY-y > len(r.s.Lanes)+1 {
-		bottom--
-		r.fit(r.x0, bottom, r.end-r.x0, warn, r.fg(r.p.Warn))
-	}
-	avail := bottom - y
 	plans := make([]podPlan, len(r.s.Lanes))
 	heights := make([]int, len(r.s.Lanes))
 	total := 0
@@ -171,6 +164,15 @@ func (r *renderer) body() {
 		heights[i] = 1 + plans[i].rows
 		total += heights[i]
 	}
+
+	// A shared mesh ID is told on a row of its own, where it can't be missed:
+	// it takes precedence over spare rows, and over lanes but the selected one.
+	bottom := statusY
+	if warn := r.ambiguity(); warn != "" && statusY-y-1 >= r.selectedHeight(heights) {
+		bottom--
+		r.fit(r.x0, bottom, r.end-r.x0, warn, r.fg(r.p.Warn))
+	}
+	avail := bottom - y
 
 	want, least := r.flowsHeight()
 	reserve := min(want, max(avail-total, 0))
@@ -185,6 +187,16 @@ func (r *renderer) body() {
 	if statusY > 0 {
 		r.status(statusY)
 	}
+}
+
+// selectedHeight is the rows of the lane under the cursor, or of a lane row if
+// there is none.
+func (r *renderer) selectedHeight(heights []int) int {
+	if r.cur.Lane >= 0 && r.cur.Lane < len(heights) {
+		return heights[r.cur.Lane]
+	}
+
+	return 1
 }
 
 // header names the columns of the lane rows.

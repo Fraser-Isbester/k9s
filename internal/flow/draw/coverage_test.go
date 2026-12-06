@@ -4,8 +4,10 @@
 package draw
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/stretchr/testify/assert"
@@ -84,4 +86,25 @@ func TestAmbiguousSourceIsNotShownAsAMember(t *testing.T) {
 		assert.Contains(t, all, "60%", "%dx%d", sz.w, sz.h)
 		assert.Contains(t, all, "40%", "%dx%d", sz.w, sz.h)
 	}
+}
+
+// Spare rows are not needed to tell of a shared mesh ID: a fleet too big for
+// the screen still says it, at the price of a lane.
+func TestSharedMeshIDIsToldWhenTheLanesFillTheScreen(t *testing.T) {
+	var mm []flow.Member
+	for i := range 20 {
+		n := fmt.Sprintf("c%02d", i)
+		m := flow.Member{Ref: flow.ClusterRef{Name: n, MeshID: n}, Synced: true}
+		if i < 2 {
+			m.Ref.MeshID = "Kubernetes"
+		}
+		mm = append(mm, m)
+	}
+	s := flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, nil, nil)
+
+	c, _ := Render(&s, Cursor{Lane: 15, Pod: -1}, 80, 24, testPalette())
+
+	all := strings.Join(rows(c), "\n")
+	assert.Contains(t, all, `mesh ID "Kubernetes" shared by c00, c01`)
+	assert.Contains(t, all, "c15", "the selected lane is still on screen")
 }
