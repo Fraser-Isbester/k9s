@@ -362,10 +362,11 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 				short++
 			case withLoad:
 				sampled, short, measured, early = at, 0, okClusters(r.statuses), false
-			case joined(measured, r.statuses):
+			case !early && joined(measured, r.statuses):
 				// A cluster that was out when the load was sampled is back:
 				// the sample is of a fleet without it, and the next one is
-				// not waited for.
+				// not waited for. Once brought forward it stays where it is:
+				// sampled no longer tells when the last sample was.
 				// Not before pulseResample after the last one.
 				next := sampled.Add(pulseResample)
 				if next.Before(at) {
