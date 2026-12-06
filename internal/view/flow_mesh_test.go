@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 var reviews = flow.ServiceRef{Namespace: "bookinfo", Name: "reviews"}
@@ -139,6 +141,45 @@ func TestMeshFlowClusterNotReady(t *testing.T) {
 
 	require.EqualError(t, mc.Ready(), "not connected")
 	assert.Empty(t, mc.MeshID(context.Background()))
+}
+
+// Why a cluster is not there is told with it, when it is known.
+func TestMeshFlowClusterNotReadySaysWhy(t *testing.T) {
+	m := istio.Member{Name: "alpha", Health: "failed", Why: "x509: certificate has expired"}
+	mc := newMeshFlowCluster(&m, flow.ClusterRef{Name: "alpha"}, "", nil)
+	require.EqualError(t, mc.Ready(), "not connected: x509: certificate has expired")
+
+	_, mc = alphaFlowCluster(t)
+	mc.member.Ready, mc.member.Health, mc.member.Why = false, "failed", "dial tcp: i/o timeout"
+	require.EqualError(t, mc.Ready(), "cluster failed: dial tcp: i/o timeout")
+}
+
+// cacheOnly is a factory that must not be asked for one object: a Get asks the
+// cluster when its cache is not synced.
+type cacheOnly struct {
+	dao.Factory
+	t *testing.T
+}
+
+func (c cacheOnly) Get(*client.GVR, string, bool, labels.Selector) (runtime.Object, error) {
+	c.t.Error("the cluster may be asked")
+
+	return nil, errors.New("asked")
+}
+
+func TestMeshFlowClusterMembershipReadsTheCachesOnly(t *testing.T) {
+	c, mc := alphaFlowCluster(t)
+	c.Add(meshSvc(map[string]any{"app": "reviews"}), meshPod("reviews-a", true, "Running"))
+	mc.member.Factory = cacheOnly{Factory: mc.member.Factory, t: t}
+
+	require.Eventually(t, func() bool {
+		pods, synced, err := mc.Membership(reviews)
+		return err == nil && synced && len(pods) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, _, err := mc.Membership(flow.ServiceRef{Namespace: reviews.Namespace, Name: "nope"})
+	var none *model.FlowNoService
+	require.ErrorAs(t, err, &none)
 }
 
 // A cluster that went away between the check and the read does not panic: it

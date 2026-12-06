@@ -298,6 +298,14 @@ func TestFormats(t *testing.T) {
 	assert.Equal(t, "12ms", millis(12))
 	assert.Equal(t, "1.40s", millis(1400))
 	assert.Equal(t, "<1ms", millis(0.2))
+	// What rounds up to the next unit or digit is written in it.
+	for ms, want := range map[float64]string{
+		999.4: "999ms", 999.9: "1.00s", 9994: "9.99s", 9999: "10.0s",
+		99949: "99.9s", 99999: "100s", 9999400: "9999s", 1e9: ">9999",
+	} {
+		assert.Equal(t, want, millis(ms), "%v", ms)
+		assert.LessOrEqual(t, len(millis(ms)), 5, "%v", ms)
+	}
 	assert.Equal(t, "1m", span(time.Minute))
 	assert.Equal(t, "5s", span(5*time.Second))
 	assert.Equal(t, "–", age(now, time.Time{}))

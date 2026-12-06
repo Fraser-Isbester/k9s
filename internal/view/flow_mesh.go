@@ -11,11 +11,11 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/flow/source"
 	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -63,14 +63,20 @@ func (c *meshFlowCluster) Ref() flow.ClusterRef { return c.ref }
 
 // Ready implements model.FlowCluster.
 func (c *meshFlowCluster) Ready() error {
+	var what string
 	switch {
+	case c.member.Ready && c.member.Factory != nil:
+		return nil
 	case c.member.Factory == nil:
-		return errors.New("not connected")
-	case !c.member.Ready:
-		return fmt.Errorf("cluster %s", c.member.Health)
+		what = "not connected"
+	default:
+		what = "cluster " + c.member.Health
+	}
+	if c.member.Why != "" {
+		what += ": " + c.member.Why
 	}
 
-	return nil
+	return errors.New(what)
 }
 
 // Generation implements model.FlowCluster.
@@ -127,17 +133,9 @@ func (c *meshFlowCluster) Membership(svc flow.ServiceRef) (pods []flow.PodInfo, 
 		}
 	}
 
-	o, err := f.Get(client.SvcGVR, client.FQN(svc.Namespace, svc.Name), false, nil)
+	u, err := cachedService(f, svc)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, true, &model.FlowNoService{Service: svc}
-		}
-
 		return nil, true, err
-	}
-	u, isU := o.(*unstructured.Unstructured)
-	if !isU {
-		return nil, true, fmt.Errorf("unexpected service object %T", o)
 	}
 	sel, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
 	if len(sel) == 0 {
@@ -156,6 +154,28 @@ func (c *meshFlowCluster) Membership(svc flow.ServiceRef) (pods []flow.PodInfo, 
 	slices.SortFunc(pods, func(a, b flow.PodInfo) int { return strings.Compare(a.Name, b.Name) })
 
 	return pods, true, nil
+}
+
+// cachedService reads a service from the cache, and only from it. A Get of the
+// factory asks the cluster when its cache is not synced, with nothing to stop
+// it: a factory that a redial ended after it was found synced would hold the
+// lane for as long as the cluster takes to answer.
+func cachedService(f dao.Factory, svc flow.ServiceRef) (*unstructured.Unstructured, error) {
+	oo, err := f.List(client.SvcGVR, svc.Namespace, false, labels.Everything())
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range oo {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return nil, fmt.Errorf("unexpected service object %T", o)
+		}
+		if u.GetName() == svc.Name {
+			return u, nil
+		}
+	}
+
+	return nil, &model.FlowNoService{Service: svc}
 }
 
 // podCounts is false for the pods that are done: they take no traffic.

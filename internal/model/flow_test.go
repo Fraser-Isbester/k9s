@@ -787,6 +787,38 @@ func TestFlowStaleHasItsOwnBound(t *testing.T) {
 	}
 }
 
+// A stale answer that is older than the source keeps one (it aged while the
+// rest of its batch was awaited) is not shown: the bound holds for it too.
+func TestFlowStaleAnswerPastItsBoundIsNotShown(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	a.staleAfter = 12 * time.Second
+	var clk atomic.Pointer[fakeClock]
+	var age atomic.Int64
+	age.Store(int64(11 * time.Second))
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		s := liveSample(&t, 7)
+		s.State, s.Reason = flow.LaneStale, "prometheus: 503"
+		if c := clk.Load(); c != nil {
+			s.At = c.Now().Add(-time.Duration(age.Load()))
+		}
+
+		return s
+	}
+	e := newFlowEnv(t, a)
+	clk.Store(e.clk)
+	e.model.Start(context.Background())
+	s := e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneStale })
+	assert.True(t, lane(&s, "alpha").RPS.Known(), "within the bound it is shown, as stale")
+
+	age.Store(int64(13 * time.Second))
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	s = e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LaneFailed })
+	l := lane(&s, "alpha")
+	assert.Contains(t, l.Reason, "no answer for 13s: prometheus: 503")
+	assert.False(t, l.RPS.Known())
+}
+
 // A query that failed is a failure with its reason, and the lane does not go on
 // showing what it said before.
 func TestFlowFailedQueryIsFailedNotNoData(t *testing.T) {

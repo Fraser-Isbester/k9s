@@ -234,6 +234,7 @@ func (a *App) meshMembers() []istio.Member {
 			Context: s.Context(),
 			Display: display(s.Context()),
 			Health:  s.Health().String(),
+			Why:     strings.TrimPrefix(reasonOf(s), ": "),
 			Ready:   s.Health() == fleet.Ready && s.Factory() != nil,
 			Primary: s == primary,
 		}

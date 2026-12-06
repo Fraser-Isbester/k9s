@@ -867,6 +867,12 @@ func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfte
 	case flow.LanePending:
 		shown = l.pendingLocked(s, now, staleAfter)
 	case flow.LaneStale:
+		// The source serves its last answer for staleAfter and no longer. One
+		// that got that old while the rest of the batch was awaited is past it.
+		if age := now.Sub(s.At); !s.At.IsZero() && age >= staleAfter {
+			l.good, shown = nil, unanswered(s, age)
+			break
+		}
 		g := *s
 		l.good = &g
 	default:
@@ -890,15 +896,21 @@ func (l *flowLane) pendingLocked(s *flow.Sample, now time.Time, bound time.Durat
 	if age := now.Sub(g.At); age >= bound {
 		l.good = nil
 
-		return flow.Sample{
-			Cluster: s.Cluster, Basis: s.Basis, State: flow.LaneFailed, Source: s.Source,
-			Reason: fmt.Sprintf("no answer for %s: %s", age.Round(time.Second), s.Reason),
-		}
+		return unanswered(s, age)
 	}
 	shown := *g
 	shown.State, shown.Reason = flow.LaneStale, s.Reason
 
 	return shown
+}
+
+// unanswered is the lane of a source whose last good answer is older than it
+// keeps one: s says why it has no newer.
+func unanswered(s *flow.Sample, age time.Duration) flow.Sample {
+	return flow.Sample{
+		Cluster: s.Cluster, Basis: s.Basis, State: flow.LaneFailed, Source: s.Source,
+		Reason: fmt.Sprintf("no answer for %s: %s", age.Round(time.Second), s.Reason),
+	}
 }
 
 // view takes what the lane holds. The history is a copy.

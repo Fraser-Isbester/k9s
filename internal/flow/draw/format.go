@@ -72,17 +72,21 @@ func errPercent(f float64) string {
 	return fmt.Sprintf("%.0f%%", p)
 }
 
-// millis is a latency in milliseconds, at most 5 columns.
+// millis is a latency in milliseconds, at most 5 columns. The unit and the
+// decimals are picked by what the figure rounds to, not by what it is: 999.9
+// is 1.00s, not a 1000ms that would lose its unit to the column.
 func millis(ms float64) string {
 	switch {
 	case ms < 1:
 		return "<1ms"
-	case ms < 1000:
+	case ms < 999.5:
 		return fmt.Sprintf("%.0fms", ms)
-	case ms < 10000:
+	case ms < 9995:
 		return fmt.Sprintf("%.2fs", ms/1000)
-	case ms < 100000:
+	case ms < 99950:
 		return fmt.Sprintf("%.1fs", ms/1000)
+	case ms >= 9999500:
+		return ">9999"
 	}
 
 	return fmt.Sprintf("%.0fs", ms/1000)

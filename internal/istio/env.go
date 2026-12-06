@@ -32,6 +32,9 @@ type Member struct {
 	Display string
 	// Health tells how the connection to the cluster is doing.
 	Health string
+	// Why is what the last dial or check of the cluster failed with, blank if
+	// it did not fail. It is for people to read.
+	Why string
 	// Ready is true if the cluster can be asked for data.
 	Ready bool
 	// Primary is true for the primary cluster.
