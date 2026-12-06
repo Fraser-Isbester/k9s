@@ -212,11 +212,32 @@ func (h *Harness) env(extra map[string]string) []string {
 		env[k] = v
 	}
 	out := make([]string, 0, len(env))
+	// What the agent finds credentials in must not leak in from the machine
+	// the tests run on, whatever the options say.
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, ok := env[k]; !ok && credentialVar(k) {
+			out = append(out, "-u", k)
+		}
+	}
 	for k, v := range env {
 		out = append(out, k+"="+v)
 	}
 
 	return out
+}
+
+// credentialPrefixes start the variables the agent looks for credentials in.
+var credentialPrefixes = []string{"ANTHROPIC_", "OPENAI_", "GEMINI_", "GOOGLE_", "GCLOUD_", "CLOUDSDK_", "CLOUD_ML_", "VERTEX_"}
+
+func credentialVar(name string) bool {
+	for _, p := range credentialPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (h *Harness) writeFiles(opts Options) string { //nolint:gocritic // options are a value type by design.

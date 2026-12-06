@@ -256,16 +256,16 @@ func TestMouseFocusPinsTheMenuAsTheKeysDo(t *testing.T) {
 	e.app.showAgent(false)
 	drawLines(t, e.app.agentBody, 160, 40)
 	require.False(t, e.app.agentFocused())
-	assert.NotContains(t, e.menuText(), "Stop/Back")
+	assert.NotContains(t, e.menuText(), "Back")
 
 	e.click(150, 10)
 	assert.True(t, e.app.agentFocused(), "a click in the panel gives it the keyboard")
-	assert.Contains(t, e.menuText(), "Stop/Back", "and its keys are the ones the menu shows")
+	assert.Contains(t, e.menuText(), "Back", "and its keys are the ones the menu shows")
 
 	e.click(10, 10)
 	assert.False(t, e.app.agentFocused())
 	assert.True(t, v.HasFocus())
-	assert.NotContains(t, e.menuText(), "Stop/Back", "back to the keys of the view")
+	assert.NotContains(t, e.menuText(), "Back", "back to the keys of the view")
 }
 
 func TestKeysTypedInThePanelReachTheInput(t *testing.T) {
@@ -545,4 +545,76 @@ func TestCloseAgentReleasesTheConversation(t *testing.T) {
 	assert.True(t, e.conv.Closed())
 	assert.Nil(t, e.app.agentPanel)
 	assert.False(t, e.app.agentFocused())
+}
+
+// panelKey sends a key to the panel, as the application does when it has the keyboard.
+func (e *wireEnv) panelKey(k tcell.Key) {
+	e.t.Helper()
+	require.True(e.t, e.app.agentFocused())
+	e.app.agentPanel.InputHandler()(tcell.NewEventKey(k, 0, tcell.ModNone), func(tview.Primitive) {})
+}
+
+// working opens the panel beside a view and starts a turn.
+func (e *wireEnv) working() *fakeView {
+	e.t.Helper()
+	e.open()
+	v := e.push("pods")
+	e.size(160, 40)
+	e.ctrlX()
+	e.app.agentPanel.submit("go")
+	require.True(e.t, e.app.agentPanel.Busy())
+
+	return v
+}
+
+func TestEscWhileATurnRunsGivesTheKeyboardBack(t *testing.T) {
+	e := newWireEnv(t, true)
+	v := e.working()
+
+	e.panelKey(tcell.KeyEscape)
+	assert.True(t, v.HasFocus())
+	assert.False(t, e.app.agentFocused())
+	assert.True(t, e.app.agentBody.shown, "the panel stays in sight")
+	assert.True(t, e.app.agentPanel.Busy(), "and the turn goes on")
+	assert.Zero(t, e.conv.Cancels())
+}
+
+func TestStopKeyStopsTheTurnAndKeepsTheKeyboard(t *testing.T) {
+	e := newWireEnv(t, true)
+	e.working()
+	assert.Contains(t, strings.ToLower(e.menuText()), strings.ToLower(tcell.KeyNames[agentStopKey]), "the menu says how to stop")
+
+	e.panelKey(agentStopKey)
+	assert.Equal(t, 1, e.conv.Cancels())
+	assert.True(t, e.app.agentFocused())
+}
+
+func TestStopKeyWhenIdleDoesNothing(t *testing.T) {
+	e := newWireEnv(t, true)
+	e.open()
+	e.push("pods")
+	e.size(160, 40)
+	e.ctrlX()
+	assert.NotContains(t, strings.ToLower(e.menuText()), strings.ToLower(tcell.KeyNames[agentStopKey]))
+
+	e.panelKey(agentStopKey)
+	assert.Zero(t, e.conv.Cancels())
+	assert.True(t, e.app.agentFocused())
+}
+
+func TestApprovalTakesTheFocusFromTheViewsWhileTheTurnRuns(t *testing.T) {
+	e := newWireEnv(t, true)
+	v := e.working()
+	e.panelKey(tcell.KeyEscape)
+	require.True(t, v.HasFocus())
+
+	got := askAsync(e.app, context.Background(), scaleApproval(true))
+	e.pump.run(t)
+	assert.True(t, e.app.Main.IsTopDialog())
+	assert.False(t, v.HasFocus(), "the dialog has the keyboard")
+
+	e.dialogKey(tcell.KeyEscape)
+	assert.Equal(t, agent.Deny, <-got)
+	assert.True(t, v.HasFocus(), "and gives it back to the views")
+	assert.Zero(t, e.conv.Cancels())
 }
