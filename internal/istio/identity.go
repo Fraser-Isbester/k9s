@@ -5,9 +5,11 @@ package istio
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
@@ -92,6 +94,33 @@ func Identify(ctx context.Context, f dao.Factory, rootNS string) (Identity, erro
 	}
 
 	return id, nil
+}
+
+// errNoClusterID says istiod tells no cluster ID: it is not there, not
+// readable, or has none.
+var errNoClusterID = errors.New("istiod tells no cluster ID")
+
+// ClusterID resolves the Istio cluster ID of a cluster, and nothing else: only
+// istiod is read. It is an error if it can't be told.
+func ClusterID(ctx context.Context, f dao.Factory, rootNS string) (string, error) {
+	if f == nil || f.Client() == nil {
+		return "", errNoClusterID
+	}
+	if rootNS == "" {
+		rootNS = DefaultRootNS
+	}
+	dial, err := f.Client().DynDial()
+	if err != nil {
+		return "", err
+	}
+	if id := istiodOf(ctx, f, dial, rootNS).id; id != "" {
+		return id, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	return "", errNoClusterID
 }
 
 func allowed(f dao.Factory, ns string, gvr *client.GVR, verbs []string) bool {
@@ -220,12 +249,119 @@ func regionsOf(ctx context.Context, f dao.Factory, dial dynamic.Interface) strin
 type Cache struct {
 	mx sync.Mutex
 	m  map[string]cached
+	// ids are the cluster IDs looked up on their own, by ClusterID.
+	ids map[string]*idLookup
+	// lookupID resolves a cluster ID. ClusterID if nil.
+	lookupID func(ctx context.Context, f dao.Factory, rootNS string) (string, error)
 }
 
 type cached struct {
 	f    dao.Factory
 	root string
 	id   Identity
+}
+
+const (
+	// idTimeout bounds a lookup of a cluster ID. It does not end with the
+	// caller that started it: an answer that comes late is kept.
+	idTimeout = 30 * time.Second
+	// idRetryMin and idRetryMax bound the wait before a lookup that failed is
+	// made again. It doubles with each failure.
+	idRetryMin = 5 * time.Second
+	idRetryMax = 5 * time.Minute
+)
+
+// idLookup is what is known of the cluster ID of a cluster, for one factory.
+type idLookup struct {
+	f    dao.Factory
+	root string
+	id   string
+	// busy is closed when the lookup in flight ends, nil when none is.
+	busy chan struct{}
+	// fails counts the failed lookups in a row, err is the last one's error,
+	// and retryAt is when the next one may go.
+	fails   int
+	err     error
+	retryAt time.Time
+}
+
+// idRetry is the wait after fails failed lookups in a row.
+func idRetry(fails int) time.Duration {
+	d := idRetryMin
+	for i := 1; i < fails && d < idRetryMax; i++ {
+		d *= 2
+	}
+
+	return min(d, idRetryMax)
+}
+
+// ClusterID returns the Istio cluster ID of the cluster known as key: what was
+// resolved of it with this factory, or what istiod tells, which is all that is
+// read. There is one lookup in flight per cluster, whoever asks; the caller
+// waits for it until ctx is done, and the lookup goes on without it. A lookup
+// that failed is not made again until its backoff passed: the error is told
+// meanwhile. A cluster ID that was found is kept.
+func (c *Cache) ClusterID(ctx context.Context, key string, f dao.Factory, rootNS string) (string, error) {
+	c.mx.Lock()
+	if e, ok := c.m[key]; ok && e.f == f && e.root == rootNS && e.id.ClusterID != "" {
+		c.mx.Unlock()
+		return e.id.ClusterID, nil
+	}
+	if c.ids == nil {
+		c.ids = make(map[string]*idLookup)
+	}
+	l, ok := c.ids[key]
+	if !ok || l.f != f || l.root != rootNS {
+		l = &idLookup{f: f, root: rootNS}
+		c.ids[key] = l
+	}
+	switch {
+	case l.id != "":
+		c.mx.Unlock()
+		return l.id, nil
+	case l.busy == nil && time.Now().Before(l.retryAt):
+		err := l.err
+		c.mx.Unlock()
+		return "", err
+	case l.busy == nil:
+		l.busy = make(chan struct{})
+		go c.lookup(l)
+	}
+	busy := l.busy
+	c.mx.Unlock()
+
+	select {
+	case <-busy:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	return l.id, l.err
+}
+
+// lookup resolves the cluster ID of l, and keeps what it found.
+func (c *Cache) lookup(l *idLookup) {
+	ctx, cancel := context.WithTimeout(context.Background(), idTimeout)
+	defer cancel()
+
+	fn := c.lookupID
+	if fn == nil {
+		fn = ClusterID
+	}
+	id, err := fn(ctx, l.f, l.root)
+
+	c.mx.Lock()
+	defer c.mx.Unlock()
+	if err == nil {
+		l.id, l.fails, l.err, l.retryAt = id, 0, nil, time.Time{}
+	} else {
+		l.fails++
+		l.err, l.retryAt = err, time.Now().Add(idRetry(l.fails))
+	}
+	close(l.busy)
+	l.busy = nil
 }
 
 // Identify returns the identity of the cluster known as key, resolving it once
@@ -254,11 +390,15 @@ func (c *Cache) Identify(ctx context.Context, key string, f dao.Factory, rootNS 
 
 // Cached returns what is kept of the cluster known as key, whatever factory it
 // was resolved with, without asking the cluster: for one that can't be reached.
+// A cluster whose ID only was looked up has that only.
 func (c *Cache) Cached(key string) (Identity, bool) {
 	c.mx.Lock()
 	defer c.mx.Unlock()
 
 	e, ok := c.m[key]
+	if l, has := c.ids[key]; has && l.id != "" && e.id.ClusterID == "" {
+		e.id.ClusterID, ok = l.id, true
+	}
 
 	return e.id, ok
 }
@@ -269,4 +409,5 @@ func (c *Cache) Forget(key string) {
 	defer c.mx.Unlock()
 
 	delete(c.m, key)
+	delete(c.ids, key)
 }

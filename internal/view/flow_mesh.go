@@ -197,7 +197,9 @@ func podReady(p *unstructured.Unstructured) bool {
 	return false
 }
 
-// MeshID implements model.FlowCluster.
+// MeshID implements model.FlowCluster. Only istiod's cluster ID is looked up,
+// once per cluster at a time whoever asks, and a lookup that failed is not made
+// again before its backoff passed.
 func (c *meshFlowCluster) MeshID(ctx context.Context) string {
 	if c.cache == nil {
 		return ""
@@ -209,12 +211,12 @@ func (c *meshFlowCluster) MeshID(ctx context.Context) string {
 
 		return id.ClusterID
 	}
-	id, err := c.cache.Identify(ctx, c.member.Name, c.member.Factory, c.rootNS)
+	id, err := c.cache.ClusterID(ctx, c.member.Name, c.member.Factory, c.rootNS)
 	if err != nil {
 		return ""
 	}
 
-	return id.ClusterID
+	return id
 }
 
 // metrics is the metrics source of the cluster, or nil if it is not connected.

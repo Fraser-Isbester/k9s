@@ -5,6 +5,7 @@ package istio_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -193,4 +194,95 @@ func TestIdentityCacheCached(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "use1", id.ClusterID)
 	assert.Len(t, c.Requests(), before, "no request was made")
+}
+
+const istiodPath = "/apis/apps/v1/namespaces/istio-system/deployments"
+
+// The cluster ID alone is read from istiod: no node is listed, no namespace
+// read. Once found, it is not asked again.
+func TestCacheClusterIDReadsIstiodOnly(t *testing.T) {
+	c := meshCluster(t, "use1")
+	f := newFactory(t, c)
+	var cache istio.Cache
+
+	id, err := cache.ClusterID(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "use1", id)
+	assert.Zero(t, c.RequestCount("/api/v1/nodes"), "no node is listed")
+	assert.Zero(t, c.RequestCount("/api/v1/namespaces/istio-system"), "the network is not looked up")
+	before := len(c.Requests())
+
+	id, err = cache.ClusterID(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "use1", id)
+	assert.Len(t, c.Requests(), before, "a found ID is kept")
+
+	kept, ok := cache.Cached("use1")
+	assert.True(t, ok)
+	assert.Equal(t, istio.Identity{ClusterID: "use1"}, kept, "what is kept is the ID only")
+}
+
+// Callers that ask at once share one lookup.
+func TestCacheClusterIDOneLookupPerCluster(t *testing.T) {
+	c := meshCluster(t, "use1")
+	f := newFactory(t, c)
+	c.SetLatency(200 * time.Millisecond)
+	var cache istio.Cache
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			id, err := cache.ClusterID(ctx5(t), "use1", f, "istio-system")
+			assert.NoError(t, err)
+			assert.Equal(t, "use1", id)
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, 1, c.RequestCount(istiodPath))
+}
+
+// A caller that stops waiting does not stop the lookup: what it finds is kept
+// for the next one.
+func TestCacheClusterIDKeepsALateAnswer(t *testing.T) {
+	c := meshCluster(t, "use1")
+	f := newFactory(t, c)
+	c.SetLatency(300 * time.Millisecond)
+	var cache istio.Cache
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := cache.ClusterID(ctx, "use1", f, "istio-system")
+	require.Error(t, err)
+
+	assert.Eventually(t, func() bool {
+		_, ok := cache.Cached("use1")
+		return ok
+	}, 5*time.Second, 10*time.Millisecond)
+	c.SetLatency(0)
+	id, err := cache.ClusterID(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "use1", id)
+	assert.Equal(t, 1, c.RequestCount(istiodPath), "the cluster was asked once")
+}
+
+// A lookup that failed is not made again before its backoff passed: the error
+// is told meanwhile.
+func TestCacheClusterIDBacksOffAFailure(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "bare"})
+	f := newFactory(t, c)
+	var cache istio.Cache
+
+	_, err := cache.ClusterID(ctx5(t), "bare", f, "istio-system")
+	require.Error(t, err)
+	before := c.RequestCount(istiodPath)
+	require.Positive(t, before)
+
+	_, err = cache.ClusterID(ctx5(t), "bare", f, "istio-system")
+	require.Error(t, err)
+	assert.Equal(t, before, c.RequestCount(istiodPath), "not asked again yet")
+
+	// A new factory is a new session: it is asked.
+	_, err = cache.ClusterID(ctx5(t), "bare", newFactory(t, c), "istio-system")
+	require.Error(t, err)
+	assert.Greater(t, c.RequestCount(istiodPath), before)
 }

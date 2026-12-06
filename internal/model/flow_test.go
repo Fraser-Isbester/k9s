@@ -35,6 +35,7 @@ type fakeClock struct {
 
 type fakeTimer struct {
 	at time.Time
+	d  time.Duration
 	c  chan time.Time
 }
 
@@ -55,7 +56,7 @@ func (c *fakeClock) Now() time.Time {
 
 func (c *fakeClock) After(d time.Duration) (ch <-chan time.Time, stop func()) {
 	c.mx.Lock()
-	t := &fakeTimer{at: c.now.Add(d), c: make(chan time.Time, 1)}
+	t := &fakeTimer{at: c.now.Add(d), d: d, c: make(chan time.Time, 1)}
 	c.timers[t] = struct{}{}
 	c.mx.Unlock()
 	c.armed <- struct{}{}
@@ -67,26 +68,57 @@ func (c *fakeClock) After(d time.Duration) (ch <-chan time.Time, stop func()) {
 	}
 }
 
-func (c *fakeClock) pending() int {
+// debounce is how long the model waits for a burst of changes to settle.
+const debounce = 100 * time.Millisecond
+
+// debouncing tells whether the model waits for a burst of changes to settle.
+func (c *fakeClock) debouncing() bool {
 	c.mx.Lock()
 	defer c.mx.Unlock()
 
-	return len(c.timers)
+	for t := range c.timers {
+		if t.d == debounce {
+			return true
+		}
+	}
+
+	return false
 }
 
-// blockUntil waits until n timers are armed.
+// blockUntil waits until n ticks are armed. The timers of the debounce are not
+// ticks: they are let pass meanwhile, as the coordinator does not arm its tick
+// again before it is done with one.
 func (c *fakeClock) blockUntil(t *testing.T, n int) {
 	t.Helper()
 
 	to := time.NewTimer(guard)
 	defer to.Stop()
-	for c.pending() < n {
+	for c.ticks() < n {
+		if c.debouncing() {
+			c.advance(debounce)
+			continue
+		}
 		select {
 		case <-c.armed:
+		case <-time.After(10 * time.Millisecond):
 		case <-to.C:
-			require.FailNowf(t, "timers", "%d armed, wanted %d", c.pending(), n)
+			require.FailNowf(t, "timers", "%d ticks armed, wanted %d", c.ticks(), n)
 		}
 	}
+}
+
+func (c *fakeClock) ticks() int {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	var n int
+	for t := range c.timers {
+		if t.d != debounce {
+			n++
+		}
+	}
+
+	return n
 }
 
 // advance moves the time on and fires the timers that are due.
@@ -116,8 +148,10 @@ type fakeFlowCluster struct {
 	cancels atomic.Int64
 	subs    atomic.Int64
 	mesh    string
-	// meshBlock has the identity of the cluster wait for its context.
+	// meshBlock has the identity of the cluster wait for its context, and
+	// meshCalls counts the times it is asked for.
 	meshBlock bool
+	meshCalls atomic.Int64
 	matchers  string
 	// memErr and watchErr make the cluster fail to tell its pods, and to
 	// follow them; staleAfter is what its source serves a good answer for.
@@ -194,6 +228,7 @@ func (c *fakeFlowCluster) Membership(flow.ServiceRef) ([]flow.PodInfo, bool, err
 }
 
 func (c *fakeFlowCluster) MeshID(ctx context.Context) string {
+	c.meshCalls.Add(1)
 	c.mx.Lock()
 	block, mesh := c.meshBlock, c.mesh
 	c.mx.Unlock()
@@ -311,9 +346,10 @@ func (e *flowEnv) settleUntil(ok func(*flow.Snapshot) bool) flow.Snapshot {
 		case <-to.C:
 			require.FailNow(e.t, "no snapshot of the wanted kind")
 		default:
-			// A debounce timer waits for the clock.
-			if e.clk.pending() > e.lanes()+1 {
-				e.clk.advance(100 * time.Millisecond)
+			// A debounce timer waits for the clock. It is told by its duration:
+			// a tick that fired and was not taken yet leaves the count short.
+			if e.clk.debouncing() {
+				e.clk.advance(debounce)
 			} else {
 				runtime.Gosched()
 			}
@@ -321,11 +357,12 @@ func (e *flowEnv) settleUntil(ok func(*flow.Snapshot) bool) flow.Snapshot {
 	}
 }
 
-func (e *flowEnv) lanes() int {
-	e.mx.Lock()
-	defer e.mx.Unlock()
+// tick waits until n ticks are armed, and fires them.
+func (e *flowEnv) tick(n int) {
+	e.t.Helper()
 
-	return len(e.cc)
+	e.clk.blockUntil(e.t, n)
+	e.clk.advance(5 * time.Second)
 }
 
 func (e *flowEnv) setMembers(cc ...*fakeFlowCluster) {
@@ -351,7 +388,7 @@ func TestFlowPublishesEveryLane(t *testing.T) {
 
 	s := e.settleUntil(func(s *flow.Snapshot) bool {
 		la, lb := lane(s, "alpha"), lane(s, "bravo")
-		return la != nil && lb != nil && la.State == flow.LaneLive && lb.State == flow.LaneLive
+		return la != nil && lb != nil && la.State == flow.LaneLive && lb.State == flow.LaneLive && la.Cluster.MeshID != ""
 	})
 
 	assert.Equal(t, flowSvc, s.Service)
@@ -361,9 +398,52 @@ func TestFlowPublishesEveryLane(t *testing.T) {
 	assert.Len(t, s.Lanes[0].Pods, 2)
 	assert.Equal(t, flow.Some(10), s.Lanes[0].RPS)
 	assert.Equal(t, 2, s.Coverage.Live)
-	tg := <-a.targets
+	tg := e.tickUntil(a, 3, func(t *source.Target) bool { return t.Cluster.MeshID != "" })
 	assert.Equal(t, "alpha-mesh", tg.Cluster.MeshID, "the sample is asked for with the mesh ID of its own cluster")
 	assert.Equal(t, "alpha", tg.Cluster.Name)
+}
+
+// nextTarget returns the first target a cluster is sampled with that satisfies ok.
+func nextTarget(t *testing.T, c *fakeFlowCluster, ok func(*source.Target) bool) source.Target {
+	t.Helper()
+
+	tg, found := targetWithin(c, guard, ok)
+	require.True(t, found, "no sample with the wanted target")
+
+	return tg
+}
+
+// tickUntil fires the n ticks of the model until a cluster is sampled with a
+// target that satisfies ok.
+func (e *flowEnv) tickUntil(c *fakeFlowCluster, n int, ok func(*source.Target) bool) source.Target {
+	e.t.Helper()
+
+	for range 10 {
+		if tg, found := targetWithin(c, 200*time.Millisecond, ok); found {
+			return tg
+		}
+		e.tick(n)
+	}
+	require.FailNow(e.t, "no sample with the wanted target")
+
+	return source.Target{}
+}
+
+// targetWithin returns the first target a cluster is sampled with within d that
+// satisfies ok.
+func targetWithin(c *fakeFlowCluster, d time.Duration, ok func(*source.Target) bool) (source.Target, bool) {
+	to := time.NewTimer(d)
+	defer to.Stop()
+	for {
+		select {
+		case tg := <-c.targets:
+			if ok(&tg) {
+				return tg, true
+			}
+		case <-to.C:
+			return source.Target{}, false
+		}
+	}
 }
 
 func TestFlowBlockedLaneDoesNotStallTheOthers(t *testing.T) {
@@ -672,9 +752,21 @@ func TestFlowTellsWhetherTheMeshIDIsUnique(t *testing.T) {
 			e := newFlowEnv(t, a, b, c)
 			e.model.Start(context.Background())
 
-			e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
-
-			assert.Equal(t, u.want, (<-a.targets).MeshIDUnique)
+			if u.want {
+				// Once every ID is known, the next samples go with them.
+				e.tickUntil(a, 4, func(t *source.Target) bool { return t.MeshIDUnique })
+				return
+			}
+			// Sampled once every ID that can be told is known: never unique.
+			e.settleUntil(func(s *flow.Snapshot) bool {
+				la, lb := lane(s, "alpha"), lane(s, "bravo")
+				return la != nil && lb != nil && la.Cluster.MeshID != "" && lb.Cluster.MeshID != ""
+			})
+			for len(a.targets) > 0 {
+				<-a.targets
+			}
+			e.tick(4)
+			assert.False(t, nextTarget(t, a, func(*source.Target) bool { return true }).MeshIDUnique)
 		})
 	}
 }
@@ -718,6 +810,96 @@ func TestFlowMemberThatCannotTellItsIdentityDoesNotDelayOthers(t *testing.T) {
 		return l != nil && l.State == flow.LaneLive && l.Cluster.MeshID != ""
 	})
 	assert.Equal(t, []string{"bravo"}, s.UnknownIDs)
+}
+
+// A member that is slow to tell its mesh ID holds no sample back, not even one
+// of a cluster whose source has nothing but the IDs to tell the clusters apart
+// by: the lane goes without the ID, and its sample is not cut short by a wait.
+func TestFlowSlowMeshIDDoesNotDelaySamples(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
+	b.meshBlock = true
+	a.sample = func(ctx context.Context, t source.Target) flow.Sample {
+		if err := ctx.Err(); err != nil {
+			return flow.Sample{Cluster: t.Cluster, State: flow.LaneFailed, Reason: err.Error()}
+		}
+
+		return liveSample(&t, 1)
+	}
+	e := newFlowEnv(t, a, b)
+	e.model.Start(context.Background())
+
+	select {
+	case tg := <-a.targets:
+		assert.False(t, tg.MeshIDUnique, "an ID that is not known to be unique is not used")
+	case <-time.After(time.Second):
+		require.FailNow(t, "the sample waited for the mesh ID of another member")
+	}
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+}
+
+// A member that tells no mesh ID is asked again after a backoff that grows, not
+// on every tick.
+func TestFlowFailingMeshIDIsNotAskedEveryTick(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	a.mesh = ""
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	require.Eventually(t, func() bool { return a.meshCalls.Load() == 1 }, guard, time.Millisecond)
+
+	// Over 40s, with the backoff at 10s then 20s: asked again at 10s and 30s.
+	for range 8 {
+		before := a.meshCalls.Load()
+		e.tick(2)
+		// A lookup the tick starts is let end before the next tick.
+		for end := time.Now().Add(100 * time.Millisecond); a.meshCalls.Load() == before && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	calls := a.meshCalls.Load()
+	assert.LessOrEqual(t, calls, int64(4), "not asked on every tick")
+	assert.GreaterOrEqual(t, calls, int64(2), "but asked again")
+}
+
+// An ID that is told after the first samples is used from the next one on, and
+// that one is taken as soon as the ID is known.
+func TestFlowMeshIDFoundLateIsUsedFromTheNextSample(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	a.mesh = ""
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	tg := nextTarget(t, a, func(*source.Target) bool { return true })
+	assert.Empty(t, tg.Cluster.MeshID)
+	require.Eventually(t, func() bool { return a.meshCalls.Load() == 1 }, guard, time.Millisecond)
+
+	a.mx.Lock()
+	a.mesh = "alpha-mesh"
+	a.mx.Unlock()
+	// It is asked again once its backoff passed, and the lane samples with it.
+	var found bool
+	for range 6 {
+		e.tick(2)
+		if tg, found = targetWithin(a, 500*time.Millisecond, func(t *source.Target) bool { return t.Cluster.MeshID != "" }); found {
+			break
+		}
+	}
+	require.True(t, found, "the ID found late is not used")
+	assert.Equal(t, "alpha-mesh", tg.Cluster.MeshID)
+	assert.True(t, tg.MeshIDUnique)
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.Cluster.MeshID == "alpha-mesh" })
+
+	// A lookup that tells nothing later does not make it unknown.
+	a.mx.Lock()
+	a.mesh = ""
+	a.mx.Unlock()
+	e.tick(2)
+	require.Eventually(t, func() bool { return a.meshCalls.Load() >= 3 }, guard, time.Millisecond)
+	e.model.Poke()
+	for len(a.targets) > 0 {
+		assert.Equal(t, "alpha-mesh", (<-a.targets).Cluster.MeshID)
+	}
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.Cluster.MeshID == "alpha-mesh" })
 }
 
 // What a cluster has been shown as ready when it was checked is what is read:
