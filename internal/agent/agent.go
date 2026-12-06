@@ -275,6 +275,7 @@ type Deps struct {
 	Fleet     Fleet
 	ReadOnly  func(contextName string) bool
 	Aliases   func() map[string]string // context -> alias
+	RootNS    string                   // Istio root namespace, "" for the default
 	View      ViewSource               // nil: no current_view tool
 	Approver  Approver
 	AuditPath string

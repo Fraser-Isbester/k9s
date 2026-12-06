@@ -1,0 +1,62 @@
+# GPU workloads of hack/gpu-kind.sh. On two nodes of 4 GPUs they take 7 of 8,
+# one of each kind of load (see exporter.py).
+apiVersion: v1
+kind: Namespace
+metadata: {name: ml}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: inference}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: train, namespace: ml}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: train}}
+  template:
+    metadata: {labels: {app: train}, annotations: {fake-gpu.k9s.io/load: busy}}
+    spec:
+      containers:
+      - name: trainer
+        image: registry.k8s.io/pause:3.10
+        resources: {limits: {nvidia.com/gpu: "2"}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: notebook, namespace: ml}
+spec:
+  selector: {matchLabels: {app: notebook}}
+  template:
+    metadata: {labels: {app: notebook}, annotations: {fake-gpu.k9s.io/load: idle}}
+    spec:
+      containers:
+      - name: jupyter
+        image: registry.k8s.io/pause:3.10
+        resources: {limits: {nvidia.com/gpu: "1"}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hot, namespace: ml}
+spec:
+  selector: {matchLabels: {app: hot}}
+  template:
+    metadata: {labels: {app: hot}, annotations: {fake-gpu.k9s.io/load: hot}}
+    spec:
+      containers:
+      - name: trainer
+        image: registry.k8s.io/pause:3.10
+        resources: {limits: {nvidia.com/gpu: "1"}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: serve, namespace: inference}
+spec:
+  selector: {matchLabels: {app: serve}}
+  template:
+    metadata: {labels: {app: serve}, annotations: {fake-gpu.k9s.io/load: wave}}
+    spec:
+      containers:
+      - name: server
+        image: registry.k8s.io/pause:3.10
+        resources: {limits: {nvidia.com/gpu: "1"}}
