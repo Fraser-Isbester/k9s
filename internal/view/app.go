@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,9 +51,12 @@ const (
 type App struct {
 	version string
 	*ui.App
-	Content       *PageStack
-	command       *Command
-	factory       *watch.Factory
+	Content *PageStack
+	command *Command
+	factory *watch.Factory
+	// factoryMx guards the factory as it is replaced, for who reads it off the
+	// screen's thread: see setFactory and sharedFactory.
+	factoryMx     sync.RWMutex
 	cancelFn      context.CancelFunc
 	clusterModel  *model.ClusterInfo
 	cmdHistory    *model.History
@@ -128,7 +132,7 @@ func (a *App) Init(version string, _ int) error {
 	if a.Conn() != nil {
 		ns := a.Config.ActiveNamespace()
 		bindMetrics(a.Conn(), a.metricsSpecFor(a.Config.ActiveContextName()))
-		a.factory = watch.NewFactory(a.Conn())
+		a.setFactory(watch.NewFactory(a.Conn()))
 		a.initFleet()
 		a.initFactory(ns)
 

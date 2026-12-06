@@ -604,7 +604,35 @@ func TestFlowFollowsTheMembersOfTheFleet(t *testing.T) {
 	e.clk.advance(5 * time.Second)
 	s := e.settleUntil(func(s *flow.Snapshot) bool { return len(s.Lanes) == 1 })
 	assert.Equal(t, "bravo", s.Lanes[0].Cluster.Name)
-	assert.EqualValues(t, 1, a.cancels.Load(), "the lane of a cluster that left lets go of its subscriptions")
+	assert.Eventually(t, func() bool { return a.cancels.Load() == 1 }, guard, time.Millisecond,
+		"the lane of a cluster that left lets go of its subscriptions")
+}
+
+// A lane that sits in a call to its cluster does not hold the others back when
+// its cluster leaves the fleet: it ends in its own time.
+func TestFlowALaneThatLeftDoesNotHoldTheOthers(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
+	e := newFlowEnv(t, a, b)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { return len(s.Lanes) == 2 })
+
+	// Alpha's next check of its cluster hangs, as an access review may.
+	release, entered := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	a.mx.Lock()
+	a.onReady = func() {
+		once.Do(func() { close(entered) })
+		<-release
+	}
+	a.mx.Unlock()
+	defer close(release)
+	e.tick(3)
+	<-entered
+
+	e.setMembers(b)
+	e.tick(2)
+	s := e.settleUntil(func(s *flow.Snapshot) bool { return len(s.Lanes) == 1 })
+	assert.Equal(t, "bravo", s.Lanes[0].Cluster.Name)
 }
 
 func TestFlowTellsOfNoClusters(t *testing.T) {

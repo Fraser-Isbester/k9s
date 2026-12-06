@@ -76,7 +76,7 @@ func (a *App) swapConnectionTo(name string, sel *config.FleetSelection) (*data.C
 	}
 
 	oldFactory := a.factory
-	a.factory = watch.NewFactory(newConn)
+	a.setFactory(watch.NewFactory(newConn))
 	a.replaceFleet(oldFactory, newConn, name, sel)
 	if a.clusterModel == nil {
 		a.clusterModel = model.NewClusterInfo(a.factory, a.version, a.Config.K9s)

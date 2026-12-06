@@ -17,6 +17,7 @@ import (
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/watch"
 )
 
 // istioTimeout bounds the discovery of the clusters of a mesh.
@@ -188,8 +189,28 @@ func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg
 	}
 }
 
+// setFactory replaces the factory of the primary. It is called on the screen's
+// thread, which reads the factory as it is.
+func (a *App) setFactory(f *watch.Factory) {
+	a.factoryMx.Lock()
+	defer a.factoryMx.Unlock()
+
+	a.factory = f
+}
+
+// sharedFactory is the factory of the primary, for who reads it off the
+// screen's thread, such as the models of the Istio and flow views.
+func (a *App) sharedFactory() *watch.Factory {
+	a.factoryMx.RLock()
+	defer a.factoryMx.RUnlock()
+
+	return a.factory
+}
+
 // meshMembers describes the clusters of the fleet to the Istio views, the
-// primary first. Without a fleet, it is the one cluster the app talks to.
+// primary first. Without a fleet, it is the one cluster the app talks to. It is
+// read from the goroutines of their models: the fleet is made once, at start,
+// and the factory is read through its lock.
 func (a *App) meshMembers() []istio.Member {
 	sel := a.Config.FleetSelection()
 	display := func(ctx string) string {
@@ -205,14 +226,15 @@ func (a *App) meshMembers() []istio.Member {
 		ss = a.fleet.Sessions()
 	}
 	if len(ss) == 0 {
-		if a.factory == nil {
+		f := a.sharedFactory()
+		if f == nil {
 			return nil
 		}
 		ctx := a.Config.ActiveContextName()
 
 		return []istio.Member{{
 			Name: ctx, Context: ctx, Display: display(ctx), Health: fleet.Ready.String(),
-			Ready: true, Primary: true, Factory: a.factory,
+			Ready: true, Primary: true, Factory: f,
 		}}
 	}
 

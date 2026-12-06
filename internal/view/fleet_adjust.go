@@ -318,7 +318,7 @@ func (a *App) makePrimary(sel config.FleetSelection) error {
 	cur.Primary = sel.Primary
 	a.Config.SetFleetSelection(cur)
 
-	a.factory = s.Factory()
+	a.setFactory(s.Factory())
 	if a.clusterModel != nil {
 		a.clusterModel.Rebind(a.factory)
 	}
