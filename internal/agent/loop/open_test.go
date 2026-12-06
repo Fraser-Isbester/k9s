@@ -5,6 +5,7 @@ package loop_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -220,4 +221,72 @@ func TestOpenRefusesChangesWithoutAnAuditLog(t *testing.T) {
 
 	_, err = loop.Open(context.Background(), agent.Deps{})
 	require.Error(t, err)
+}
+
+// The mesh tools look where Istio is installed, which the config tells.
+func TestOpenPassesTheIstioRootNamespace(t *testing.T) {
+	const rootNS, peerToken = "mesh-root", "peer-token-not-to-be-seen" //nolint:gosec // a made-up value the test looks for in the output.
+	east := fakecluster.New(t, fakecluster.Options{Name: "east"})
+	east.Add(fakecluster.NewObject("v1", "Namespace", "", rootNS))
+	remote := fakecluster.NewObject("v1", "Secret", rootNS, "istio-remote-secret-west")
+	remote.SetLabels(map[string]string{"istio/multiCluster": "true"})
+	remote.Object["data"] = map[string]any{"west": base64.StdEncoding.EncodeToString([]byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: remote
+  cluster: {server: "https://10.9.8.7:6443"}
+contexts:
+- name: remote
+  context: {cluster: remote, user: remote}
+current-context: remote
+users:
+- name: remote
+  user: {token: ` + peerToken + `}
+`))}
+	east.Add(remote)
+	f := fleet.New(fakecluster.Config(t, fakecluster.Kubeconfig(t, east), "east"), fleet.Options{DialTimeout: 5 * time.Second})
+	t.Cleanup(f.Close)
+	require.NoError(t, f.Dial(context.Background(), "east"))
+
+	model := newModel(t, anthropicToolUse("mesh_identity", `{"cluster":"east"}`), anthropicDone)
+	writes := false
+	cfg := &config.Agent{
+		Provider: config.AgentProviderAnthropic, Model: "test-model", BaseURL: model.srv.URL,
+		Writes: &writes, AuditLog: filepath.Join(t.TempDir(), "audit.log"),
+	}
+	require.NoError(t, cfg.Validate())
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	cfg.APIKeyEnv = "ANTHROPIC_API_KEY"
+
+	open := func(ns string) string {
+		conv, err := loop.Open(context.Background(), agent.Deps{
+			Config: cfg, Fleet: f, RootNS: ns,
+			ReadOnly: func(string) bool { return false },
+			Aliases:  func() map[string]string { return nil },
+			Approver: agenttest.Always(agent.Deny), AuditPath: cfg.AuditLog, Source: "panel",
+		})
+		require.NoError(t, err)
+		defer func() { _ = conv.Close() }()
+
+		ended := make(chan agent.Event, 1)
+		conv.Subscribe(func(ev agent.Event) {
+			if ev.Kind == agent.EventTurnEnded {
+				ended <- ev
+			}
+		})
+		require.NoError(t, conv.Submit("which peers does east know?"))
+		select {
+		case ev := <-ended:
+			require.NoError(t, ev.Err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the turn did not end")
+		}
+
+		return model.request(t, 1)
+	}
+
+	got := open(rootNS)
+	assert.Contains(t, got, "istio-remote-secret-west")
+	assert.Contains(t, got, "https://10.9.8.7:6443")
+	assert.NotContains(t, got, peerToken)
 }
