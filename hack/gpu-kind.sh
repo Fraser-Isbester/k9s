@@ -73,7 +73,23 @@ case "$cmd" in
       name="gpu-$i"
       with_gpus=yes
       if [ "$i" -eq "$n" ] && [ "$n" -gt 1 ]; then with_gpus=no; fi
-      if ! kind get clusters 2>/dev/null | grep -qx "$name"; then
+      if kind get clusters 2>/dev/null | grep -qx "$name"; then
+        # A cluster left by an earlier run with another N has the wrong shape:
+        # 3 nodes with GPUs, 1 node without. Say so rather than build on it.
+        want=1
+        [ "$with_gpus" = yes ] && want=3
+        have="$(kubectl --context "kind-$name" get nodes -o name | wc -l | tr -d ' ')"
+        if [ "$have" != "$want" ]; then
+          echo "kind-$name has $have nodes, but with 'up $n' it should have $want." >&2
+          echo "Remove it (kind delete cluster --name $name) and run 'up $n' again." >&2
+          exit 1
+        fi
+        if [ "$with_gpus" = no ] && kubectl --context "kind-$name" get nodes -l nvidia.com/gpu.present=true -o name | grep -q .; then
+          echo "kind-$name has fake GPUs, but with 'up $n' it should have none." >&2
+          echo "Remove it (kind delete cluster --name $name) and run 'up $n' again." >&2
+          exit 1
+        fi
+      else
         if [ "$with_gpus" = yes ]; then
           printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n- role: worker\n- role: worker\n' |
             kind create cluster --name "$name" --wait 120s --config -
@@ -99,8 +115,13 @@ case "$cmd" in
   load)
     [ $# -eq 4 ] || { echo "usage: $0 load CONTEXT NS/DEPLOY busy|wave|idle|hot" >&2; exit 1; }
     ns="${3%%/*}"; deploy="${3#*/}"
-    kubectl --context "$2" -n "$ns" patch deployment "$deploy" --type=merge \
-      -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"fake-gpu.k9s.io/load\":\"$4\"}}}}}"
+    # The running pods are annotated, not the pod template: a change of the
+    # template rolls the deployment, and a replacement that needs GPUs the old
+    # pod still holds would never be scheduled. (A pod started later has the
+    # load of the template.)
+    sel="$(kubectl --context "$2" -n "$ns" get deployment "$deploy" \
+      -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}')"
+    kubectl --context "$2" -n "$ns" annotate pods -l "${sel%,}" --overwrite "fake-gpu.k9s.io/load=$4"
     ;;
   down)
     n="${2:-2}"
