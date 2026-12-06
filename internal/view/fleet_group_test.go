@@ -401,6 +401,51 @@ func TestGroupRowHasNoEnvForPluginsAndHotkeys(t *testing.T) {
 	require.ErrorIs(t, err, client.ErrGroupRow)
 	assert.Nil(t, env, "no CONTEXT, CLUSTER or NAME of the primary")
 
+	const refused = "default/api is on several clusters"
+	refusals := func() int { return len(e.flashes.matching(refused)) }
+
+	t.Run("plugin", func(t *testing.T) {
+		n := refusals()
+		marker := filepath.Join(t.TempDir(), "ran")
+		p := &config.Plugin{Description: "touch", Command: "touch", Args: []string{marker}}
+		assert.Nil(t, pluginAction(b, p)(tcell.NewEventKey(tcell.KeyRune, 'x', tcell.ModNone)))
+		eventually(t, "refusal", func() bool { return refusals() > n })
+		assert.NoFileExists(t, marker, "even one that uses no variable")
+	})
+
+	t.Run("hotkeys", func(t *testing.T) {
+		path := e.app.Config.ContextHotkeysPath()
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		// What the hotkeys run shows on screen: the command tells it ran.
+		require.NoError(t, os.WriteFile(path, []byte(`hotKeys:
+  plain:
+    shortCut: F5
+    description: plain
+    command: cow moo
+  row:
+    shortCut: F6
+    description: of the row
+    command: cow $NAME
+`), 0o600))
+		aa := ui.NewKeyActions()
+		require.NoError(t, hotKeyActions(b, aa))
+		n := refusals()
+
+		// One that uses a variable of the row is refused.
+		a, ok := aa.Get(tcell.KeyF6)
+		require.True(t, ok)
+		a.Action(nil)
+		eventually(t, "refusal", func() bool { return refusals() > n })
+		assert.False(t, e.app.Content.IsTopDialog(), "nothing was run")
+
+		// One that does not is not about the row, and runs.
+		a, ok = aa.Get(tcell.KeyF5)
+		require.True(t, ok)
+		a.Action(nil)
+		assert.True(t, e.app.Content.IsTopDialog(), "it ran")
+		assert.Equal(t, n+1, refusals(), "and was not refused")
+	})
+
 	// A row of one cluster still has it.
 	e.app.setGrouping(false)
 	b2 := e.browser(t, client.DpGVR)
