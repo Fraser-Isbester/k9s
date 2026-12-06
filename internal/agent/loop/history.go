@@ -29,7 +29,7 @@ func tokensOf(msgs []agent.Message) int {
 	for i := range msgs {
 		for j := range msgs[i].Blocks {
 			b := &msgs[i].Blocks[j]
-			n += len(b.Text) + len(b.Call.Name) + len(b.Call.Args) + len(b.Result.Text)
+			n += len(b.Text) + len(b.Call.Name) + len(b.Call.Args) + len(b.Result.Text) + len(b.Raw)
 		}
 	}
 

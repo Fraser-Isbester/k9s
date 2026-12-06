@@ -70,7 +70,33 @@
               "propertyNames": { "minLength": 1 },
               "additionalProperties": { "$ref": "#/definitions/metricsBinding" }
             },
-            "gpu": { "$ref": "#/definitions/gpuMetrics" }
+            "gpu": { "$ref": "#/definitions/gpuMetrics" },
+            "traffic": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "interval": { "type": "string" },
+                "window": { "type": "string" },
+                "timeout": { "type": "string" },
+                "lookback": { "type": "string" },
+                "history": { "type": "integer", "minimum": 1 },
+                "metrics": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "requests": { "type": "string", "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$" },
+                    "duration": { "type": "string", "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$" }
+                  }
+                },
+                "labels": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "pod": { "$ref": "#/definitions/labelNames" }
+                  }
+                }
+              }
+            }
           }
         },
         "istio": {
@@ -91,6 +117,16 @@
             "apiKeyEnv": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
             "apiKeyCommand": { "type": "string", "minLength": 1 },
             "authHeader": { "type": "string" },
+            "authScheme": { "type": "string" },
+            "vertex": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["project"],
+              "properties": {
+                "project": { "type": "string" },
+                "region": { "type": "string" }
+              }
+            },
             "headers": {
               "type": "object",
               "propertyNames": { "not": { "pattern": "^(?i)(authorization|x-api-key|api-key)$" } },

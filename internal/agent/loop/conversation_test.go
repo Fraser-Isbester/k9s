@@ -444,9 +444,10 @@ func TestContextBlockIsPrependedButNotShown(t *testing.T) {
 }
 
 type fakeAuto struct {
-	mx  sync.Mutex
-	on  map[string]bool
-	err error
+	mx   sync.Mutex
+	on   map[string]bool
+	mode bool
+	err  error
 }
 
 func (f *fakeAuto) SetAutoApprove(name string, on bool) error {
@@ -466,6 +467,21 @@ func (f *fakeAuto) SetAutoApprove(name string, on bool) error {
 	}
 
 	return nil
+}
+
+func (f *fakeAuto) SetAutoMode(on bool) error {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	f.mode = on
+
+	return nil
+}
+
+func (f *fakeAuto) AutoMode() bool {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+
+	return f.mode
 }
 
 func (f *fakeAuto) AutoApproved() []string {

@@ -43,13 +43,6 @@ func clusterOf(path string) (cluster, plain string) {
 	return client.SplitClusterFQN(path)
 }
 
-// plainOf returns the path without its cluster qualifier.
-func plainOf(path string) string {
-	_, p := clusterOf(path)
-
-	return p
-}
-
 // displayPath renders a possibly qualified path for humans, naming the cluster
 // as the user knows it: by its alias, if it has one.
 func (a *App) displayPath(path string) string {
@@ -91,7 +84,7 @@ func (a *App) resolve(path string) (*fleet.Session, string, error) {
 	}
 	// Single cluster mode keeps going on a cluster that fails its checks: it
 	// is the only one there is. With several, don't act on one that is down.
-	if a.fleetMode() && s.Health() == fleet.Failed {
+	if a.multiCluster() && s.Health() == fleet.Failed {
 		return s, plain, fmt.Errorf("cluster %q is unreachable%s", s.Name(), reasonOf(s))
 	}
 
@@ -416,7 +409,7 @@ func (a *App) perRow(action string, paths []string, f func(r rowRef, path string
 		}
 		for _, p := range g.paths {
 			r := g.ref
-			r.Path = plainOf(p)
+			r.Path = client.PlainPath(p)
 			if err := f(r, p); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", a.displayPath(p), err))
 				continue
@@ -511,7 +504,7 @@ func (a *App) crdGVR(cluster, crd string) (*client.GVR, error) {
 // primaryTag names the primary cluster in fleet mode, for the title of a view
 // that only ever shows the primary. It is blank with a single cluster.
 func (a *App) primaryTag() string {
-	if !a.fleetMode() {
+	if !a.multiCluster() {
 		return ""
 	}
 

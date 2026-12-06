@@ -415,7 +415,7 @@ func (a *App) Resume() {
 }
 
 func (a *App) clusterUpdater(ctx context.Context) {
-	if a.Conn() == nil || (!a.Conn().ConnectionOK() && !a.fleetMode()) || a.factory == nil || a.clusterModel == nil {
+	if a.Conn() == nil || (!a.Conn().ConnectionOK() && !a.multiCluster()) || a.factory == nil || a.clusterModel == nil {
 		slog.Debug("Skipping cluster updater - no valid connection")
 		return
 	}
@@ -475,7 +475,7 @@ func (a *App) refreshCluster(ctx context.Context) error {
 			a.ClearStatus(true)
 		}
 		a.factory.ValidatePortForwards()
-		if prev == fleet.Failed && a.fleetMode() {
+		if prev == fleet.Failed && a.multiCluster() {
 			// A primary that was down at startup has no informers yet.
 			a.wg.Add(1)
 			go func() {

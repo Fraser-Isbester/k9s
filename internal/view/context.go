@@ -162,7 +162,7 @@ func (c *Context) makePrimaryCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if name == "" {
 		return evt
 	}
-	if !app.fleetMode() {
+	if !app.multiCluster() {
 		app.Flash().Warn("Not in a fleet: mark contexts and press u, or use `ctx +<name>`")
 		return nil
 	}

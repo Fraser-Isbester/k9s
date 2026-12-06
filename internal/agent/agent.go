@@ -145,7 +145,10 @@ type Info struct {
 	Tools           int
 	Servers         []ServerInfo
 	AutoApproved    []string
-	WritesEnabled   bool
+	// AutoMode approves the changes of every context without asking, but for
+	// those that always ask: see SetAutoMode.
+	AutoMode      bool
+	WritesEnabled bool
 }
 
 // Conversation errors.
@@ -178,6 +181,11 @@ type Conversation interface {
 	// conversation. Only the host's user may call it: no tool can. Deletes and
 	// exec always ask. It fails for unknown or read-only contexts.
 	SetAutoApprove(contextName string, on bool) error
+	// SetAutoMode runs changes without asking, on every context that is not
+	// read-only. Deletes, exec, and changes to RBAC, Secrets or cluster-scoped
+	// objects still ask. Only the host's user may call it. It fails when writes
+	// are disabled. Reset leaves it as it is.
+	SetAutoMode(on bool) error
 	// Close ends the conversation and releases its resources.
 	Close() error
 }
@@ -273,6 +281,9 @@ const (
 	BlockText BlockKind = iota
 	BlockToolUse
 	BlockToolResult
+	// BlockOpaque is a block only its provider understands, such as a thinking
+	// block. It is sent back as it came, to the provider that wrote it.
+	BlockOpaque
 )
 
 // ToolCall is a request of the model to run a tool.
@@ -290,12 +301,16 @@ type ToolResult struct {
 	Truncated bool
 }
 
-// Block is a part of a message. Kind says which of Text, Call and Result is set.
+// Block is a part of a message. Kind says which of Text, Call, Result and Raw is set.
 type Block struct {
 	Kind   BlockKind
 	Text   string
 	Call   ToolCall
 	Result ToolResult
+	// Raw is the block of an opaque kind, as the provider sent it.
+	Raw json.RawMessage
+	// Provider names who wrote an opaque block; no other provider is sent it.
+	Provider string
 }
 
 // Message is a turn of the history sent to a provider.

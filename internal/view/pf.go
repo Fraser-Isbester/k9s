@@ -86,7 +86,7 @@ func (p *PortForward) getContext(ctx context.Context) context.Context {
 		return ctx
 	}
 
-	return context.WithValue(ctx, internal.KeyPath, plainOf(path))
+	return context.WithValue(ctx, internal.KeyPath, client.PlainPath(path))
 }
 
 func (p *PortForward) toggleBenchCmd(*tcell.EventKey) *tcell.EventKey {
@@ -106,7 +106,7 @@ func (p *PortForward) toggleBenchCmd(*tcell.EventKey) *tcell.EventKey {
 		p.App().Flash().Err(err)
 		return nil
 	}
-	plain := plainOf(path)
+	plain := client.PlainPath(path)
 	cfg := dao.BenchConfigFor(bs.File, plain)
 	cfg.Name = plain
 
@@ -140,7 +140,7 @@ func (p *PortForward) urlOf(path string) (string, error) {
 	}
 	row, ok := data.FindRow(path)
 	if !ok {
-		row, ok = data.FindRow(plainOf(path))
+		row, ok = data.FindRow(client.PlainPath(path))
 	}
 	if !ok || idx >= len(row.Row.Fields) {
 		return "", fmt.Errorf("port-forward %s is gone", p.App().displayPath(path))
@@ -187,7 +187,7 @@ func (p *PortForward) deleteCmd(evt *tcell.EventKey) *tcell.EventKey {
 	var msg string
 	if len(selections) > 1 {
 		msg = fmt.Sprintf("Delete %d marked %s?", len(selections), p.GVR())
-	} else if h, err := pfToHuman(plainOf(selections[0])); err == nil {
+	} else if h, err := pfToHuman(client.PlainPath(selections[0])); err == nil {
 		msg = fmt.Sprintf("Delete %s %s?", p.GVR().R(), h)
 	} else {
 		p.App().Flash().Err(err)

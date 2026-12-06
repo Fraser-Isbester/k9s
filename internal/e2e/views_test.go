@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/derailed/k9s/internal/e2e"
 	"github.com/stretchr/testify/assert"
@@ -75,33 +74,24 @@ func TestDriftKeys(t *testing.T) {
 	assert.Contains(t, s, "api")
 }
 
-// Without a k9s.agent section nothing of the agent shows: not in the menu, the
-// help, nor behind its key or its command.
-func TestNoAgentWithoutConfig(t *testing.T) {
+// Without k9s.agent the panel still opens: it looks for model credentials, and
+// without any says how to set one up. Esc gives the keyboard back to the views.
+// The harness keeps the host's own model credentials out of the child.
+func TestAgentWithoutConfigOrCredentials(t *testing.T) {
 	h := startFleet(t, e2e.Options{})
 	allReady(h)
 
 	s := h.Screen()
-	assert.NotContains(t, strings.ToLower(s), "agent")
+	assert.NotContains(t, strings.ToLower(s), "agent", "nothing is shown before it is asked for")
 
-	h.Press("?")
-	s = h.WaitFor("GENERAL")
-	assert.NotContains(t, strings.ToLower(s), "agent", "the help lists no agent key")
-	h.Press("Esc")
-	h.WaitFor("CLUSTER")
-
-	before := h.Screen()
 	h.Press("Ctrl-X")
-	h.Never("the agent key did something", func() bool {
-		return normalizedDiffers(h, before)
-	}, 1500*time.Millisecond)
+	h.WaitFor("No model credentials were found")
+	h.WaitFor("ANTHROPIC_API_KEY")
 
-	h.Type(":agent\n")
-	h.WaitFlash("agent not configured")
-}
-
-func normalizedDiffers(h *e2e.Harness, before string) bool {
-	return e2e.Normalize(h.Screen()) != e2e.Normalize(before)
+	h.Press("Esc")
+	h.WaitGone("Tool Details")
+	h.Type(":ctx\n")
+	h.WaitFor("HEALTH")
 }
 
 // The look of the fleet on a light skin: the same screens, in the colors of

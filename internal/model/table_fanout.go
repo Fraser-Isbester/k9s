@@ -329,11 +329,31 @@ func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
 	ns := t.data.GetNamespace()
 	epoch := t.feedEpoch(ctx, vs, ns)
 
-	var (
-		in       = make([]mergeIn, 0, len(feeds))
-		statuses = make([]ClusterStatus, len(feeds))
-		pending  int
-	)
+	in, statuses, pending := collectParts(feeds, epoch)
+	t.updateStatuses(statuses)
+
+	if len(in) == 0 {
+		if pending == 0 {
+			return noClusterData(t.gvr, statuses)
+		}
+		// Whatever the table holds is not about the clusters it lists now.
+		if !t.data.Empty() {
+			t.data.Clear()
+			t.noteReset()
+		}
+		t.fan.holding.Store(true)
+
+		return nil
+	}
+
+	return t.applyMerged(ns, pos, in, pending)
+}
+
+// collectParts returns what the feeds hold for an epoch, and how each cluster
+// fares. pending counts the clusters with nothing to offer yet.
+func collectParts(feeds []*clusterFeed, epoch string) (in []mergeIn, statuses []ClusterStatus, pending int) {
+	in = make([]mergeIn, 0, len(feeds))
+	statuses = make([]ClusterStatus, len(feeds))
 	for i, f := range feeds {
 		name := string(f.name)
 		p := f.part.Load()
@@ -352,22 +372,13 @@ func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
 			in = append(in, mergeIn{clusterPart: clusterPart{name: name, header: p.header, rows: p.rows}, ver: p.ver, hver: p.hver})
 		}
 	}
-	t.updateStatuses(statuses)
 
-	if len(in) == 0 {
-		if pending == 0 {
-			return noClusterData(t.gvr, statuses)
-		}
-		// Whatever the table holds is not about the clusters it lists now.
-		if !t.data.Empty() {
-			t.data.Clear()
-			t.noteReset()
-		}
-		t.fan.holding.Store(true)
+	return in, statuses, pending
+}
 
-		return nil
-	}
-
+// applyMerged merges the parts behind a cluster column, at index pos, into the
+// table.
+func (t *Table) applyMerged(ns string, pos int, in []mergeIn, pending int) error {
 	hdr, rows := t.fan.mg.merge(in, pos)
 	if len(hdr) == 0 {
 		return fmt.Errorf("no data found for resource %s", t.gvr)

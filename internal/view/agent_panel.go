@@ -29,6 +29,14 @@ const (
 	agentSpinEvery  = 100 * time.Millisecond
 )
 
+// agentStopKey stops the turn that runs. It is not Ctrl-G, which the views use
+// to toggle the breadcrumbs.
+const agentStopKey = tcell.KeyCtrlN
+
+// agentStopHint tells how to stop a turn, for the hints, the status line and
+// the flashes.
+func agentStopHint() string { return tcell.KeyNames[agentStopKey] + " to stop" }
+
 // agentHost is what the panel needs from the application around it.
 type agentHost struct {
 	styles    *config.Styles
@@ -36,10 +44,14 @@ type agentHost struct {
 	cluster   clusterTag
 	flash     func(level model.FlashLevel, msg string)
 	queue     func(f func()) // runs f on the UI goroutine, then redraws
-	escape    func()         // Esc while idle
+	leave     func()         // Esc: give the keyboard back to the views
+	hints     func()         // the hints of the panel changed
 	preset    func()         // Ctrl-O
 	auditPath string
 	problem   string // why there is no conversation
+	fix       string // what to do about the problem
+	status    string // what is being done to get a conversation
+	autoMode  func() // Shift-Tab: auto mode on or off
 	tickEvery time.Duration
 }
 
@@ -212,7 +224,10 @@ func (p *agentPanel) setBusy(b bool) {
 	if p.conv == nil {
 		return
 	}
-	p.in.hint = "Esc to stop"
+	p.in.hint = agentStopHint()
+	if p.host.hints != nil {
+		p.host.hints()
+	}
 	if b {
 		p.startTicker()
 
@@ -262,6 +277,12 @@ func (p *agentPanel) stopTicker() {
 // Busy tells whether a turn is running, as far as the panel knows.
 func (p *agentPanel) Busy() bool { return p.busy }
 
+// notice changes what a panel without a conversation says.
+func (p *agentPanel) notice(problem, fix, status string) {
+	p.host.problem, p.host.fix, p.host.status = problem, fix, status
+	p.tr.rebuild()
+}
+
 // Conversation returns the conversation the panel shows.
 func (p *agentPanel) Conversation() agent.Conversation { return p.conv }
 
@@ -270,7 +291,7 @@ func (p *agentPanel) submit(text string) {
 		return
 	}
 	if p.busy {
-		p.host.flash(model.FlashWarn, "turn in progress — Esc to stop")
+		p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
 
 		return
 	}
@@ -281,13 +302,14 @@ func (p *agentPanel) submit(text string) {
 		p.tr.ScrollEnd()
 		p.setBusy(true)
 	case errors.Is(err, agent.ErrBusy):
-		p.host.flash(model.FlashWarn, "turn in progress — Esc to stop")
+		p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
 	default:
 		p.host.flash(model.FlashErr, err.Error())
 	}
 }
 
-func (p *agentPanel) cancel() {
+// stop ends the running turn. The panel and the keyboard stay where they are.
+func (p *agentPanel) stop() {
 	if p.conv == nil || !p.busy {
 		return
 	}
@@ -295,16 +317,30 @@ func (p *agentPanel) cancel() {
 	p.conv.Cancel()
 }
 
+// leave gives the keyboard back to the views. A running turn goes on.
+func (p *agentPanel) leave() {
+	if p.host.leave != nil {
+		p.host.leave()
+	}
+}
+
 // Hints returns the keys the menu shows while the panel has the focus.
-func (*agentPanel) Hints() model.MenuHints {
-	return model.MenuHints{
+func (p *agentPanel) Hints() model.MenuHints {
+	hh := model.MenuHints{
 		{Mnemonic: "Enter", Description: "Send", Visible: true},
-		{Mnemonic: "Esc", Description: "Stop/Back", Visible: true},
+		{Mnemonic: "Esc", Description: "Back", Visible: true},
+	}
+	if p.busy && p.conv != nil {
+		hh = append(hh, model.MenuHint{Mnemonic: tcell.KeyNames[agentStopKey], Description: "Stop", Visible: true})
+	}
+
+	return append(hh, model.MenuHints{
 		{Mnemonic: "Ctrl-T", Description: "Tool Details", Visible: true},
 		{Mnemonic: "Ctrl-O", Description: "Resize", Visible: true},
 		{Mnemonic: "Ctrl-L", Description: "New Chat", Visible: true},
+		{Mnemonic: "Shift-Tab", Description: "Auto Mode", Visible: true},
 		{Mnemonic: "Ctrl-X", Description: "Hide", Visible: true},
-	}
+	}...)
 }
 
 // ------------------------------------------------------------------- input
@@ -326,14 +362,12 @@ func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive))
 	return p.WrapInputHandler(func(evt *tcell.EventKey, setFocus func(tview.Primitive)) {
 		switch evt.Key() {
 		case tcell.KeyEscape:
-			if p.busy {
-				p.cancel()
-			} else if p.host.escape != nil {
-				p.host.escape()
-			}
+			p.leave()
+		case agentStopKey:
+			p.stop()
 		case tcell.KeyEnter:
 			if p.busy && p.conv != nil {
-				p.host.flash(model.FlashWarn, "turn in progress — Esc to stop")
+				p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
 
 				return
 			}
@@ -354,6 +388,10 @@ func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive))
 		case tcell.KeyCtrlL:
 			if p.conv != nil {
 				p.conv.Reset()
+			}
+		case tcell.KeyBacktab:
+			if p.host.autoMode != nil {
+				p.host.autoMode()
 			}
 		default:
 			p.in.InputHandler()(evt, setFocus)
@@ -426,7 +464,9 @@ func (p *agentPanel) title() string {
 	if m := p.info.Model; m != "" {
 		fmt.Fprintf(&b, " [::d]·[-::-] %s", tview.Escape(ui.PlainText(m)))
 	}
-	if len(p.info.AutoApproved) > 0 {
+	if p.info.AutoMode {
+		fmt.Fprintf(&b, " [::d]·[-::-] [%s::b]auto mode[-::-]", p.host.styles.Frame().Status.ModifyColor.String())
+	} else if len(p.info.AutoApproved) > 0 {
 		fmt.Fprintf(&b, " [::d]·[-::-] [%s::]auto: %s[-::-]", p.host.styles.Frame().Status.ModifyColor.String(), tview.Escape(strings.Join(p.info.AutoApproved, ",")))
 	}
 	if !p.info.WritesEnabled {
@@ -515,6 +555,11 @@ func (p *agentPanel) drawStatus(screen tcell.Screen, x, y, w int) {
 	case p.conv == nil:
 	case p.busy:
 		left, lst = p.state()
+		// The key comes first: a long activity is cut short by the panel's
+		// width, and the way to stop must not be what is cut.
+		if !p.stopping {
+			left = agentStopHint() + "  ·  " + left
+		}
 		left = p.frame() + " " + left
 	case p.HasFocus():
 		left = "Enter send  ·  Ctrl-J new line"
@@ -599,12 +644,23 @@ func (p *agentPanel) introRows(width int) []row {
 		add(wrapRuns([]span{{text, st}}, w, first, rest))
 	}
 
+	if p.host.status != "" {
+		line(nil, nil, th.dim, p.host.status)
+
+		return out
+	}
 	if p.host.problem != "" {
 		line(nil, nil, th.bold, "The agent can't start.")
 		out = append(out, row{})
 		add(wrapPlain(ui.PlainText(p.host.problem), th.errorStyle, w))
 		out = append(out, row{})
-		line(nil, nil, th.dim, "Fix k9s.agent in config.yaml and start k9s again.")
+		fix := p.host.fix
+		if fix == "" {
+			fix = "Fix k9s.agent in config.yaml and start k9s again."
+		}
+		for _, l := range strings.Split(fix, "\n") {
+			line(nil, nil, th.dim, l)
+		}
 
 		return out
 	}
@@ -614,9 +670,12 @@ func (p *agentPanel) introRows(width int) []row {
 	if info.Endpoint != "" {
 		line(row{bullet}, row{hang}, th.base, "What the tools return is sent to "+ui.PlainText(info.Endpoint)+".")
 	}
-	if info.WritesEnabled {
-		line(row{bullet}, row{hang}, th.base, "Writes ask first, naming the cluster. Deletes and exec always do.")
-	} else {
+	switch {
+	case info.WritesEnabled && info.AutoMode:
+		line(row{bullet}, row{hang}, th.warn, "Auto mode: changes run without asking. Deletes, exec, RBAC, Secrets and cluster-wide objects still ask. Shift-Tab turns it off.")
+	case info.WritesEnabled:
+		line(row{bullet}, row{hang}, th.base, "Writes ask first, naming the cluster. Deletes and exec always do. Shift-Tab for auto mode.")
+	default:
 		line(row{bullet}, row{hang}, th.base, "Writes are off: the agent can only read.")
 	}
 	if p.host.auditPath != "" {
