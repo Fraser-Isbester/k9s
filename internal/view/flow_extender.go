@@ -29,7 +29,9 @@ func NewFlowExtender(r ResourceViewer) ResourceViewer {
 func (v *FlowExtender) bindKeys(aa *ui.KeyActions) {
 	// Bound outside a fleet too, with no hint: the key says why it can't work
 	// instead of doing nothing.
-	aa.Add(ui.KeyShiftI, ui.NewKeyAction("Inbound", v.flowCmd, v.App().isFleet()))
+	// A row that stands for the service on several clusters is what the view
+	// is about, and nothing is written.
+	aa.Add(ui.KeyShiftI, ui.NewKeyActionWithOpts("Inbound", v.flowCmd, ui.ActionOpts{Visible: v.App().isFleet(), OnGroups: true}))
 }
 
 func (v *FlowExtender) flowCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -45,12 +47,11 @@ func (v *FlowExtender) flowCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return showFlow(v.App(), path)
 }
 
-// showFlow shows the inbound traffic of the service of a row, whose path may
-// carry the cluster it belongs to: the view is of the service in every cluster
-// of the fleet.
+// showFlow shows the inbound traffic of the service of a row. The row may be
+// that of one cluster or stand for the service on several: either way the view
+// is of the service in every cluster of the fleet, and reads only.
 func showFlow(app *App, path string) *tcell.EventKey {
-	_, plain := clusterOf(path)
-	ns, name := client.Namespaced(plain)
+	ns, name := client.Namespaced(client.GroupPath(path))
 	if ns == "" || name == "" {
 		app.Flash().Err(errFlowNeedsService)
 		return nil

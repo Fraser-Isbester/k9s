@@ -159,7 +159,7 @@ func TestShiftIShowsTheInboundTrafficOfTheService(t *testing.T) {
 	e := flowApp(t)
 	a := e.app
 
-	for _, path := range []string{"shop/web", client.ClusterFQN("beta", "shop/web")} {
+	for _, path := range []string{"shop/web", client.ClusterFQN("beta", "shop/web"), client.GroupFQN("shop/web")} {
 		showFlow(a, path)
 
 		f, ok := a.Content.Top().(*Flow)
@@ -174,6 +174,7 @@ func TestShiftIShowsTheInboundTrafficOfTheService(t *testing.T) {
 		act, ok := sv.Actions().Get(ui.KeyShiftI)
 		require.True(t, ok)
 		assert.Equal(t, "Inbound", act.Description)
+		assert.True(t, act.Opts.OnGroups, "a row for the service on several clusters is what the view is of")
 
 		tv := NewTraffic(client.TrafficGVR)
 		require.NoError(t, tv.Init(istioCtx(a)))

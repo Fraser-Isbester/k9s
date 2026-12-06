@@ -28,7 +28,8 @@ type (
 		HotKey    bool
 		Dangerous bool
 		// OnGroups tells the action is fine with a row that stands for the
-		// object on several clusters, for it does not act on rows.
+		// object on several clusters: it does not act on rows, or it reads the
+		// object on all of them and writes nothing.
 		OnGroups bool
 	}
 

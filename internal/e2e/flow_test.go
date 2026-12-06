@@ -110,10 +110,11 @@ var (
 func TestFlowView(t *testing.T) {
 	h, f := startFlowFleet(t, 120, 40, flowConfig)
 
-	// From the services, with Shift-I on the one under the cursor.
+	// From the services, with Shift-I on the one under the cursor: one row for
+	// the service on the three clusters.
 	h.Type(":svc shop\n")
 	h.WaitFor("services(shop)")
-	filterTo(h, "web", 3)
+	filterTo(h, "web", 1)
 	h.Press("Shift-I")
 	h.WaitFor(flowTitle)
 	h.WaitFor(charlieNo)
