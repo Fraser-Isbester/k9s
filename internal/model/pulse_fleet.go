@@ -372,7 +372,10 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 					return
 				}
 			}
-			if r.load != nil {
+			// A sample that is taken again is not shown: the series has a
+			// point per sample, and one that is short would be a point of its
+			// own, seconds before the whole one.
+			if r.load != nil && !again {
 				pt := loadPoint(at, r)
 				f.remember(ns, &pt)
 				select {
