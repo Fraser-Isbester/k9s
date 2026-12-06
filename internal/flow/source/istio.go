@@ -6,6 +6,7 @@ package source
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/client/prom"
@@ -41,6 +42,10 @@ func (*Istio) sel(t *Target) prom.TrafficSel {
 		Matchers:  t.Matchers,
 	}
 }
+
+// errSeveralDestinations is the refusal of readings that no selector scoped to
+// the cluster, from a source that holds the service on several.
+var errSeveralDestinations = errors.New("matchers required: the source holds this service on several clusters, and the mesh ID of this one is not known")
 
 // tellsClustersApart is true when the selector alone picks the cluster out of
 // a Prometheus that holds several. A mesh ID that another cluster reports too
@@ -120,12 +125,19 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	sel := i.sel(&t)
 	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: tellsClustersApart(&t)}
 
-	aa, err := i.Q.QueryBatch(ctx, o,
+	qq := []string{
 		prom.TrafficInbound(spec.Metrics, sel, spec.Window),
 		prom.TrafficErrors(spec.Metrics, sel, spec.Window),
 		prom.TrafficPods(spec.Metrics, sel, spec.Window),
 		prom.TrafficLatency(spec.Metrics, sel, spec.Window),
-	)
+	}
+	// A selector that names no cluster reads every cluster the source holds
+	// the service of: it is asked how many these are, with the readings.
+	unscoped := sel.MeshID == "" && strings.TrimSpace(sel.Matchers) == ""
+	if unscoped {
+		qq = append(qq, prom.TrafficDestinations(spec.Metrics, sel, spec.Window))
+	}
+	aa, err := i.Q.QueryBatch(ctx, o, qq...)
 	src := i.source()
 	switch {
 	case errors.Is(err, client.ErrMetricsPending):
@@ -133,8 +145,11 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 		return pending(&t, flow.BasisRequests, src)
 	case err != nil:
 		return failed(&t, flow.BasisRequests, src, err)
-	case len(aa) != 4:
+	case len(aa) != len(qq):
 		return failed(&t, flow.BasisRequests, src, errors.New("incomplete answer"))
+	case unscoped && len(aa[4].Vec) > 0 && aa[4].Vec[0].Value > 1:
+		// Not the traffic of this cluster: the total of all of them.
+		return failed(&t, flow.BasisRequests, src, errSeveralDestinations)
 	}
 
 	// What a failing source served from its cache, and empty, is no reading:
