@@ -230,7 +230,15 @@ func (a *App) meshMembers() []istio.Member {
 		if f == nil {
 			return nil
 		}
-		ctx := a.Config.ActiveContextName()
+		// The context is the one the factory talks to: the active one may
+		// have been switched since the factory was read.
+		var ctx string
+		if c := f.Client(); c != nil {
+			ctx = c.ActiveContext()
+		}
+		if ctx == "" {
+			ctx = a.Config.ActiveContextName()
+		}
 
 		return []istio.Member{{
 			Name: ctx, Context: ctx, Display: display(ctx), Health: fleet.Ready.String(),

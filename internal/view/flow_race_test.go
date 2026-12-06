@@ -38,3 +38,31 @@ func TestFlowClustersReadWhileTheConnectionSwitches(t *testing.T) {
 	stop.Store(true)
 	wg.Wait()
 }
+
+// Without a session, the one member is named after the cluster its factory talks
+// to, not the context the app was switched to meanwhile: the two are read
+// apart, and a switch may come between.
+func TestFlowClusterIsNamedAfterItsFactory(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	a := e.app
+	dropSessions := func() {
+		for _, s := range a.fleet.Sessions() {
+			a.fleet.Remove(s.Name())
+		}
+	}
+	_, err := a.swapConnection("alpha")
+	require.NoError(t, err)
+	dropSessions()
+	alpha := a.sharedFactory()
+	_, err = a.swapConnection("beta")
+	require.NoError(t, err)
+	dropSessions()
+	require.Equal(t, "beta", a.Config.ActiveContextName())
+
+	// The factory was read before the switch, the context after.
+	a.setFactory(alpha)
+	mm := a.meshMembers()
+	require.Len(t, mm, 1)
+	require.Equal(t, "alpha", mm[0].Name)
+	require.Equal(t, "alpha", mm[0].Context)
+}
