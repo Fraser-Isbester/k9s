@@ -585,3 +585,15 @@ func TestGroupFitForgetsATableThatIsNotOfGroups(t *testing.T) {
 	assert.False(t, f.resized(40))
 	assert.False(t, f.resized(120))
 }
+
+// A view that was grouped and now lists one cluster is not drawn again for every
+// draw after the screen is resized.
+func TestPinnedViewIsNotRefitOnResize(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := groupedDeployments(t, e, 300)
+	require.False(t, b.gfit.resized(296), "fit to the screen")
+
+	b.pinTo(cA)
+	drawAt(t, e.app, b, 40)
+	assert.False(t, b.gfit.resized(36), "nothing is left to fit")
+}

@@ -198,6 +198,14 @@ func (f *groupFit) invalidate() {
 	f.stale = true
 }
 
+// forget tells that what is shown is not a table of groups, for the view
+// stopped being one.
+func (f *groupFit) forget() {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	f.grouped = false
+}
+
 // resized tells that a table was measured for another width.
 func (f *groupFit) resized(width int) bool {
 	f.mx.Lock()
@@ -248,6 +256,8 @@ func (b *Browser) groupWidth() int {
 // is left as it is. The table runs it on all it decorates, see SetFitFn.
 func (b *Browser) fitGroups(data *model1.TableData) {
 	if b.Pin() != "" || !b.app.groupable(b.GVR()) {
+		b.gfit.forget()
+
 		return
 	}
 	b.gfit.fit(data, b.groupWidth())
