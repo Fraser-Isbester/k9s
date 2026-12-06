@@ -27,10 +27,9 @@ func NewFlowExtender(r ResourceViewer) ResourceViewer {
 }
 
 func (v *FlowExtender) bindKeys(aa *ui.KeyActions) {
-	if !v.App().isFleet() {
-		return
-	}
-	aa.Add(ui.KeyShiftI, ui.NewKeyAction("Inbound", v.flowCmd, true))
+	// Bound outside a fleet too, with no hint: the key says why it can't work
+	// instead of doing nothing.
+	aa.Add(ui.KeyShiftI, ui.NewKeyAction("Inbound", v.flowCmd, v.App().isFleet()))
 }
 
 func (v *FlowExtender) flowCmd(evt *tcell.EventKey) *tcell.EventKey {

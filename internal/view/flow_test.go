@@ -135,6 +135,26 @@ func TestFlowIsRefusedOutsideAFleet(t *testing.T) {
 	}
 }
 
+// Outside a fleet the key is not offered, but pressing it says why there is
+// nothing to see, as a key that does nothing would not.
+func TestShiftIOutsideAFleetExplainsItself(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	require.NoError(t, e.app.resMeta().LoadResources(e.app.factory))
+	a := e.app
+	sv := NewService(client.SvcGVR)
+	require.NoError(t, sv.Init(istioCtx(a)))
+
+	act, ok := sv.Actions().Get(ui.KeyShiftI)
+	require.True(t, ok, "the key is bound")
+	assert.False(t, act.Opts.Visible, "and not offered")
+
+	act.Action(nil)
+
+	m := nextFlash(t, a)
+	assert.Equal(t, model.FlashErr, m.Level)
+	assert.Contains(t, m.Text, "start k9s with several contexts")
+}
+
 func TestShiftIShowsTheInboundTrafficOfTheService(t *testing.T) {
 	e := flowApp(t)
 	a := e.app
