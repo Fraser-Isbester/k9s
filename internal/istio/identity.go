@@ -5,12 +5,16 @@ package istio
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -50,8 +54,10 @@ type Identity struct {
 }
 
 // Identify resolves the mesh identity of a cluster. A source that is not
-// there or not readable blanks its fields and nothing else. The call returns
-// when ctx is done with what was resolved by then, and ctx's error.
+// there or not readable blanks its fields and nothing else. One that failed
+// to answer blanks them too, and the identity comes with an error: it is what
+// was resolved, and not all there is. The call returns when ctx is done with
+// what was resolved by then, and ctx's error.
 func Identify(ctx context.Context, f dao.Factory, rootNS string) (Identity, error) {
 	var id Identity
 	if f == nil || f.Client() == nil {
@@ -70,17 +76,26 @@ func Identify(ctx context.Context, f dao.Factory, rootNS string) (Identity, erro
 	run := func(fn func() part) {
 		go func() { parts <- fn() }()
 	}
+	var errs []error
+	fail := func(what string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", what, err))
+		}
+	}
 	run(func() part {
-		net := networkOf(ctx, f, dial, rootNS)
-		return func(i *Identity) { i.Network = net }
+		net, err := networkOf(ctx, f, dial, rootNS)
+		return func(i *Identity) { i.Network = net; fail("network", err) }
 	})
 	run(func() part {
-		istiod := istiodOf(ctx, f, dial, rootNS)
-		return func(i *Identity) { i.ClusterID, i.Revisions, i.Version = istiod.id, istiod.revs, istiod.version }
+		istiod, err := istiodOf(ctx, f, dial, rootNS)
+		return func(i *Identity) {
+			i.ClusterID, i.Revisions, i.Version = istiod.id, istiod.revs, istiod.version
+			fail("istiod", err)
+		}
 	})
 	run(func() part {
-		regions := regionsOf(ctx, f, dial)
-		return func(i *Identity) { i.Regions = regions }
+		regions, err := regionsOf(ctx, f, dial)
+		return func(i *Identity) { i.Regions = regions; fail("regions", err) }
 	})
 	for range 3 {
 		select {
@@ -91,37 +106,52 @@ func Identify(ctx context.Context, f dao.Factory, rootNS string) (Identity, erro
 		}
 	}
 
-	return id, nil
+	return id, errors.Join(errs...)
 }
 
-func allowed(f dao.Factory, ns string, gvr *client.GVR, verbs []string) bool {
-	ok, err := f.Client().CanI(ns, gvr, "", verbs)
+// unanswered returns err unless it is an answer of its own: what is not there,
+// or may not be read, is known not to be.
+func unanswered(err error) error {
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return nil
+	}
 
-	return err == nil && ok
+	return err
 }
 
-func networkOf(ctx context.Context, f dao.Factory, dial dynamic.Interface, rootNS string) string {
-	if ok, err := f.Client().CanI(client.ClusterScope, client.NsGVR, rootNS, client.GetAccess); err != nil || !ok {
-		return ""
+// may tells if the user may do verbs. An error is a check that was not
+// answered: a no is an answer.
+func may(f dao.Factory, ns string, gvr *client.GVR, name string, verbs []string) (bool, error) {
+	ok, err := f.Client().CanI(ns, gvr, name, verbs)
+	if errors.Is(err, client.ErrAccessDenied) {
+		return false, nil
+	}
+
+	return ok && err == nil, err
+}
+
+func networkOf(ctx context.Context, f dao.Factory, dial dynamic.Interface, rootNS string) (string, error) {
+	if ok, err := may(f, client.ClusterScope, client.NsGVR, rootNS, client.GetAccess); !ok {
+		return "", err
 	}
 	o, err := dial.Resource(client.NsGVR.GVR()).Get(ctx, rootNS, metav1.GetOptions{})
 	if err != nil {
-		return ""
+		return "", unanswered(err)
 	}
 
-	return o.GetLabels()[networkLabel]
+	return o.GetLabels()[networkLabel], nil
 }
 
 type istiodInfo struct{ id, revs, version string }
 
-func istiodOf(ctx context.Context, f dao.Factory, dial dynamic.Interface, rootNS string) istiodInfo {
+func istiodOf(ctx context.Context, f dao.Factory, dial dynamic.Interface, rootNS string) (istiodInfo, error) {
 	var out istiodInfo
-	if !allowed(f, rootNS, client.DpGVR, client.ListAccess) {
-		return out
+	if ok, err := may(f, rootNS, client.DpGVR, "", client.ListAccess); !ok {
+		return out, err
 	}
 	ll, err := dial.Resource(deployGVR).Namespace(rootNS).List(ctx, metav1.ListOptions{LabelSelector: istiodSelector})
 	if err != nil {
-		return out
+		return out, unanswered(err)
 	}
 
 	var ids, revs, vers []string
@@ -155,7 +185,7 @@ func istiodOf(ctx context.Context, f dao.Factory, dial dynamic.Interface, rootNS
 	}
 	out.id, out.revs, out.version = first(ids), joinSet(revs), joinSet(vers)
 
-	return out
+	return out, nil
 }
 
 func first(ss []string) string {
@@ -188,17 +218,19 @@ func imageTag(img string) string {
 	return img[colon+1:]
 }
 
-func regionsOf(ctx context.Context, f dao.Factory, dial dynamic.Interface) string {
-	if !allowed(f, client.ClusterScope, client.NodeGVR, client.ListAccess) {
-		return ""
+func regionsOf(ctx context.Context, f dao.Factory, dial dynamic.Interface) (string, error) {
+	if ok, err := may(f, client.ClusterScope, client.NodeGVR, "", client.ListAccess); !ok {
+		return "", err
 	}
 	var (
 		regions []string
 		cont    string
+		failed  error
 	)
 	for range maxNodePages {
 		ll, err := dial.Resource(client.NodeGVR.GVR()).List(ctx, metav1.ListOptions{Limit: nodePage, Continue: cont})
 		if err != nil {
+			failed = unanswered(err)
 			break
 		}
 		for i := range ll.Items {
@@ -211,7 +243,7 @@ func regionsOf(ctx context.Context, f dao.Factory, dial dynamic.Interface) strin
 		}
 	}
 
-	return joinSet(regions)
+	return joinSet(regions), failed
 }
 
 // Cache keeps identities for the life of a session. An entry is only good for
@@ -226,13 +258,28 @@ type cached struct {
 	f    dao.Factory
 	root string
 	id   Identity
+	at   time.Time
+}
+
+// noIDFor is how long an identity without a cluster ID is kept. Nothing tells
+// a cluster that has no istiod from one whose access check was answered wrong
+// once, so the first is asked again now and then rather than the second never.
+var noIDFor = time.Minute
+
+func (e *cached) good(f dao.Factory, rootNS string) bool {
+	if e.f != f || e.root != rootNS {
+		return false
+	}
+
+	return e.id.ClusterID != "" || time.Since(e.at) < noIDFor
 }
 
 // Identify returns the identity of the cluster known as key, resolving it once
-// per factory. Only complete resolutions are kept: one cut short is not.
+// per factory. Only complete resolutions are kept: one cut short, or that a
+// source failed to answer, is not, and the next call asks again.
 func (c *Cache) Identify(ctx context.Context, key string, f dao.Factory, rootNS string) (Identity, error) {
 	c.mx.Lock()
-	if e, ok := c.m[key]; ok && e.f == f && e.root == rootNS {
+	if e, ok := c.m[key]; ok && e.good(f, rootNS) {
 		c.mx.Unlock()
 		return e.id, nil
 	}
@@ -247,7 +294,7 @@ func (c *Cache) Identify(ctx context.Context, key string, f dao.Factory, rootNS 
 	if c.m == nil {
 		c.m = make(map[string]cached)
 	}
-	c.m[key] = cached{f: f, root: rootNS, id: id}
+	c.m[key] = cached{f: f, root: rootNS, id: id, at: time.Now()}
 
 	return id, nil
 }

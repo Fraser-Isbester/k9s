@@ -209,10 +209,8 @@ func (c *meshFlowCluster) MeshID(ctx context.Context) string {
 
 		return id.ClusterID
 	}
-	id, err := c.cache.Identify(ctx, c.member.Name, c.member.Factory, c.rootNS)
-	if err != nil {
-		return ""
-	}
+	// An identity that is not whole still has the ID that was read, if it was.
+	id, _ := c.cache.Identify(ctx, c.member.Name, c.member.Factory, c.rootNS)
 
 	return id.ClusterID
 }

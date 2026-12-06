@@ -173,7 +173,12 @@ func (a *APIClient) clearCache() {
 	}
 }
 
+// ErrAccessDenied is the error of an access check that was answered with a no.
+var ErrAccessDenied = errors.New("access denied")
+
 // CanI checks if user has access to a certain resource.
+// A check the api server answered with a no fails with ErrAccessDenied; any
+// other error is a check that was not answered.
 func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth bool, err error) {
 	if !a.getConnOK() {
 		return false, errors.New("ACCESS -- No API server connection")
@@ -228,7 +233,7 @@ func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth
 		}
 		if !resp.Status.Allowed {
 			a.cache.Add(key, false, cacheExpiry)
-			return auth, fmt.Errorf("(%s) access denied for user on resource %q:%s in namespace %q", v, name, gvr, ns)
+			return auth, fmt.Errorf("(%s) %w for user on resource %q:%s in namespace %q", v, ErrAccessDenied, name, gvr, ns)
 		}
 	}
 	auth = true

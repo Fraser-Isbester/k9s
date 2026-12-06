@@ -177,6 +177,53 @@ func TestIdentityCache(t *testing.T) {
 	assert.Equal(t, "use1", id3.ClusterID)
 }
 
+// A source that failed to answer is not an answer: the identity says so, is
+// not kept, and the next call asks again.
+func TestIdentityCacheDoesNotKeepWhatFailedToAnswer(t *testing.T) {
+	c := meshCluster(t, "use1")
+	f := newFactory(t, c)
+	var cache istio.Cache
+
+	// What may be read is settled while the cluster answers.
+	_, err := cache.Identify(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	cache.Forget("use1")
+
+	c.SetReachable(false)
+	id, err := cache.Identify(ctx5(t), "use1", f, "istio-system")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "istiod: ")
+	assert.Empty(t, id.ClusterID)
+	_, kept := cache.Cached("use1")
+	assert.False(t, kept)
+
+	c.SetReachable(true)
+	id, err = cache.Identify(ctx5(t), "use1", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "use1", id.ClusterID)
+}
+
+// A cluster with no ID to read is asked again after a while, and not before.
+func TestIdentityCacheAsksAgainForAMissingID(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "bare"})
+	f := newFactory(t, c)
+	var cache istio.Cache
+
+	id, err := cache.Identify(ctx5(t), "bare", f, "istio-system")
+	require.NoError(t, err, "what is not there is an answer")
+	assert.Empty(t, id.ClusterID)
+	before := len(c.Requests())
+	_, err = cache.Identify(ctx5(t), "bare", f, "istio-system")
+	require.NoError(t, err)
+	assert.Len(t, c.Requests(), before, "kept for now")
+
+	c.Add(istiodDeployment("istiod", "default", "docker.io/istio/pilot:1.22.3", "bare"))
+	istio.SetNoIDFor(t, 0)
+	id, err = cache.Identify(ctx5(t), "bare", f, "istio-system")
+	require.NoError(t, err)
+	assert.Equal(t, "bare", id.ClusterID)
+}
+
 // What is kept of a cluster is told without asking it.
 func TestIdentityCacheCached(t *testing.T) {
 	c := meshCluster(t, "use1")
