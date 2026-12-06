@@ -53,9 +53,11 @@ const (
 type Delta struct {
 	// From is the version the delta applies to.
 	From uint64
-	// Changed holds the IDs of the rows that were added or changed, and Deleted
-	// those of the rows removed.
-	Changed, Deleted []string
+	// Changed holds the rows that were added or changed, as the part has them,
+	// so that applying the delta needs no look at the rows of the part. Deleted
+	// holds the IDs of the rows removed.
+	Changed model1.Rows
+	Deleted []string
 }
 
 // Part is what a cluster holds of the table. The rows are never modified.
@@ -144,9 +146,8 @@ type stats struct {
 	// deltas counts the parts applied from the delta they came with, and diffs
 	// those compared with what was seen of them.
 	deltas, diffs int
-	// compared counts the rows looked at to tell what changed, and scanned
-	// those walked over to find the rows of a delta.
-	compared, scanned int
+	// compared counts the rows looked at to tell what changed.
+	compared int
 	// aggregated counts the groups that were reduced again.
 	aggregated int
 }
@@ -469,23 +470,8 @@ func (g *Grouper) applyDelta(ci int, p *Part, dirty map[string]struct{}) {
 	for _, id := range p.Delta.Deleted {
 		g.dropRow(ci, id, dirty)
 	}
-	want := make(map[string]struct{}, len(p.Delta.Changed))
-	for _, id := range p.Delta.Changed {
-		want[id] = struct{}{}
-	}
-	for i := range p.Rows {
-		if len(want) == 0 {
-			break
-		}
-		g.stats.scanned++
-		if _, ok := want[p.Rows[i].ID]; ok {
-			delete(want, p.Rows[i].ID)
-			g.setRow(ci, &p.Rows[i], dirty)
-		}
-	}
-	// A row the delta names and the part lacks is gone.
-	for id := range want {
-		g.dropRow(ci, id, dirty)
+	for i := range p.Delta.Changed {
+		g.setRow(ci, &p.Delta.Changed[i], dirty)
 	}
 }
 

@@ -67,8 +67,9 @@ type feedPart struct {
 // added or changed, and the ids of those removed.
 type delta struct {
 	// from is the version the delta applies to.
-	from             uint64
-	changed, deleted []string
+	from    uint64
+	changed model1.Rows
+	deleted []string
 }
 
 // contributes returns true if the part has rows to show.
@@ -376,17 +377,17 @@ func nextVersion() uint64 {
 	return versions.Add(1)
 }
 
-// diffRows returns the ids of the rows of next that are new or differ from
-// those of prev, and the ids of the rows of prev that next lacks, in one pass.
+// diffRows returns the rows of next that are new or differ from those of prev,
+// and the ids of the rows of prev that next lacks, in one pass.
 // The order of the rows is not looked at: a table keeps the rows where they are.
-func diffRows(prev, next model1.Rows) (changed, deleted []string) {
+func diffRows(prev, next model1.Rows) (changed model1.Rows, deleted []string) {
 	// A listing mostly returns the rows it returned before, in the same order:
 	// those are compared in place, and only what follows the first row out of
 	// place pays for an index.
 	lead := 0
 	for lead < len(prev) && lead < len(next) && prev[lead].ID == next[lead].ID {
 		if rowDiffers(&prev[lead], &next[lead]) {
-			changed = append(changed, next[lead].ID)
+			changed = append(changed, next[lead])
 		}
 		lead++
 	}
@@ -403,7 +404,7 @@ func diffRows(prev, next model1.Rows) (changed, deleted []string) {
 		n := &next[i]
 		j, ok := index[n.ID]
 		if !ok {
-			changed = append(changed, n.ID)
+			changed = append(changed, *n)
 			continue
 		}
 		seen[j] = true
@@ -411,7 +412,7 @@ func diffRows(prev, next model1.Rows) (changed, deleted []string) {
 			continue // Compared in place already.
 		}
 		if rowDiffers(&prev[j], n) {
-			changed = append(changed, n.ID)
+			changed = append(changed, *n)
 		}
 	}
 	for i := range prev {

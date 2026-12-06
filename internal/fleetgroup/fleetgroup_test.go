@@ -151,7 +151,7 @@ func TestDeltaTouchesOnlyItsRows(t *testing.T) {
 	next := slices.Clone(rows)
 	next[7] = row("d", "w007", "0/1", "ClusterIP", 1)
 	p := part("east", 2, next...)
-	p.Delta = &Delta{From: 1, Changed: []string{"d/w007"}}
+	p.Delta = &Delta{From: 1, Changed: model1.Rows{next[7]}}
 	out := g.Update([]Part{p, part("west", 1, rows[:10]...)})
 
 	require.Len(t, out.Upserts, 1)
@@ -167,7 +167,7 @@ func TestDeltaTouchesOnlyItsRows(t *testing.T) {
 	// A delta to another version is not trusted: the part is compared.
 	g.stats = stats{}
 	q := part("east", 3, slices.Delete(slices.Clone(next), 0, 1)...)
-	q.Delta = &Delta{From: 99, Changed: []string{"d/w001"}}
+	q.Delta = &Delta{From: 99, Changed: model1.Rows{next[1]}}
 	out = g.Update([]Part{q, part("west", 1, rows[:10]...)})
 
 	assert.Equal(t, 1, g.stats.diffs)
@@ -177,6 +177,30 @@ func TestDeltaTouchesOnlyItsRows(t *testing.T) {
 	assert.Equal(t, 1, g.stats.aggregated)
 	require.Len(t, out.Upserts, 1)
 	assert.Equal(t, "west", out.Upserts[0].Fields[0])
+}
+
+func TestDeltaOfTheLastRowScansNothing(t *testing.T) {
+	const n = 500
+	var rows []model1.Row
+	for i := range n {
+		rows = append(rows, row("d", fmt.Sprintf("w%03d", i), "1/1", "ClusterIP", 1))
+	}
+	g := New(testSpec, []string{"east"})
+	g.Update([]Part{part("east", 1, rows...)})
+	g.stats = stats{}
+
+	next := slices.Clone(rows)
+	next[n-1] = row("d", "w499", "0/1", "ClusterIP", 1)
+	p := part("east", 2, next...)
+	p.Delta = &Delta{From: 1, Changed: model1.Rows{next[n-1]}}
+	// What the delta holds is all it takes: the rows of the part are not looked at.
+	p.Rows = nil
+	out := g.Update([]Part{p})
+
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, GroupID(Key{NS: "d", Name: "w499"}), out.Upserts[0].ID)
+	assert.Equal(t, "east(0/1)", out.Upserts[0].Fields[1])
+	assert.Equal(t, 1, g.stats.compared)
 }
 
 func TestGroupGoesWhenItsLastMemberDoes(t *testing.T) {
@@ -463,7 +487,7 @@ func (s *simPart) touch(id string, deleted bool) {
 		s.delta.Deleted = append(s.delta.Deleted, id)
 		return
 	}
-	s.delta.Changed = append(s.delta.Changed, id)
+	s.delta.Changed = append(s.delta.Changed, model1.Row{ID: id})
 }
 
 func (s *simPart) upsert(rnd *rand.Rand) {
@@ -554,7 +578,15 @@ func (s *simPart) part() Part {
 		p.Rows = append(p.Rows, s.rows[id])
 	}
 	if s.delta != nil && !s.dropDelta {
-		p.Delta = &Delta{From: s.delta.From, Changed: slices.Clone(s.delta.Changed), Deleted: slices.Clone(s.delta.Deleted)}
+		p.Delta = &Delta{From: s.delta.From, Deleted: slices.Clone(s.delta.Deleted)}
+		// A row that was changed and removed since is among the deleted.
+		seen := map[string]bool{}
+		for _, c := range s.delta.Changed {
+			if r, ok := s.rows[c.ID]; ok && !seen[c.ID] {
+				seen[c.ID] = true
+				p.Delta.Changed = append(p.Delta.Changed, r)
+			}
+		}
 	}
 
 	return p
