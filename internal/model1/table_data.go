@@ -57,6 +57,8 @@ type TableData struct {
 	// UpdateAt. seen is scratch space UpdateAt reuses.
 	changedAt map[string]time.Time
 	seen      []bool
+	// lit holds the latest row of each row that is still highlighted, see Apply.
+	lit map[string]Row
 }
 
 // NewTableData returns a new table.
@@ -429,6 +431,7 @@ func (t *TableData) Clear() {
 	t.header = t.header.Clear()
 	t.rowEvents.Clear()
 	clear(t.changedAt)
+	clear(t.lit)
 }
 
 // Fork returns a copy of the table that can be decorated, filtered and sorted
@@ -498,58 +501,20 @@ func (t *TableData) UpdateAt(rows Rows, now time.Time, hold time.Duration) (chan
 	defer t.mx.Unlock()
 
 	if t.rowEvents.Empty() {
-		changed = make([]string, 0, len(rows))
-		for i := range rows {
-			re := NewRowEvent(EventAdd, rows[i])
-			t.rowEvents.Add(&re)
-			changed = append(changed, rows[i].ID)
-			t.stamp(rows[i].ID, now, hold)
-		}
-		return changed, nil
+		return t.addAll(rows, now, hold), nil
 	}
 
 	known := t.rowEvents.Len()
 	t.seen = slices.Grow(t.seen[:0], known)[:known]
 	clear(t.seen)
 	for i := range rows {
-		row := &rows[i]
-		index, ok := t.rowEvents.FindIndex(row.ID)
-		if !ok {
-			re := NewRowEvent(EventAdd, *row)
-			t.rowEvents.Add(&re)
-			changed = append(changed, row.ID)
-			t.stamp(row.ID, now, hold)
-			continue
-		}
-		if index < known {
+		index, existed, ch := t.upsert(&rows[i], now, hold)
+		if existed && index < known {
 			t.seen[index] = true
 		}
-		ev := &t.rowEvents.events[index]
-		same := ev.Row.Fields.Equal(row.Fields)
-		if same && ev.Kind == EventUnchanged && ev.Row.Age.Equal(row.Age) && ev.Row.Cluster == row.Cluster {
-			continue
+		if ch {
+			changed = append(changed, rows[i].ID)
 		}
-		var delta DeltaRow
-		if !same {
-			delta = NewDeltaRow(ev.Row, *row, t.header)
-		}
-		if !delta.IsBlank() {
-			re := NewRowEventWithDeltas(*row, delta)
-			t.rowEvents.Set(index, &re)
-			changed = append(changed, row.ID)
-			t.stamp(row.ID, now, hold)
-			continue
-		}
-		if ev.Kind != EventUnchanged && hold > 0 && now.Sub(t.changedAt[row.ID]) < hold {
-			if !same {
-				ev.Row = *row
-				changed = append(changed, row.ID)
-			}
-			continue
-		}
-		ev.Kind, ev.Deltas, ev.Row = EventUnchanged, nil, *row
-		delete(t.changedAt, row.ID)
-		changed = append(changed, row.ID)
 	}
 
 	for i, ok := range t.seen {
@@ -557,12 +522,146 @@ func (t *TableData) UpdateAt(rows Rows, now time.Time, hold time.Duration) (chan
 			deleted = append(deleted, t.rowEvents.events[i].Row.ID)
 		}
 	}
-	for _, id := range deleted {
-		delete(t.changedAt, id)
-	}
-	t.rowEvents.DeleteBatch(deleted)
+	t.remove(deleted)
 
 	return changed, deleted
+}
+
+// Apply is UpdateAt for a table that is told what changed instead of what it
+// holds: the rows to add or update, and the ids of those to remove. The table
+// ends up as UpdateAt of the rows that result gives, at a cost that follows
+// the rows told of, not those held. A removed id the table does not hold is
+// ignored. A table is to be fed either by UpdateAt or by Apply, a mix of the
+// two is not supported once rows were changed outside of them.
+func (t *TableData) Apply(upserts Rows, deleted []string, now time.Time, hold time.Duration) (changed, removed []string) {
+	t.mx.Lock()
+	defer t.mx.Unlock()
+
+	// Removal wins over an upsert of the same id, which addAll knows nothing of.
+	if t.rowEvents.Empty() && len(deleted) == 0 {
+		return t.addAll(upserts, now, hold), nil
+	}
+
+	told := make(map[string]struct{}, len(upserts)+len(deleted))
+	for _, id := range deleted {
+		told[id] = struct{}{}
+	}
+	for i := range upserts {
+		if _, ok := told[upserts[i].ID]; ok {
+			continue
+		}
+		told[upserts[i].ID] = struct{}{}
+		if _, _, ch := t.upsert(&upserts[i], now, hold); ch {
+			changed = append(changed, upserts[i].ID)
+		}
+	}
+
+	// A highlighted row is looked at by every update, told of or not.
+	lit := make([]string, 0, len(t.lit))
+	for id := range t.lit {
+		if _, ok := told[id]; !ok {
+			lit = append(lit, id)
+		}
+	}
+	slices.Sort(lit)
+	for _, id := range lit {
+		row := t.lit[id]
+		if _, _, ch := t.upsert(&row, now, hold); ch {
+			changed = append(changed, id)
+		}
+	}
+
+	idx := make([]int, 0, len(deleted))
+	for _, id := range deleted {
+		if i, ok := t.rowEvents.FindIndex(id); ok {
+			idx = append(idx, i)
+		}
+	}
+	slices.Sort(idx)
+	idx = slices.Compact(idx) // An id told of twice is removed, and reported, once.
+	for _, i := range idx {
+		removed = append(removed, t.rowEvents.events[i].Row.ID)
+	}
+	t.remove(removed)
+
+	return changed, removed
+}
+
+// addAll adds rows to a table that has none, and returns their ids.
+func (t *TableData) addAll(rows Rows, now time.Time, hold time.Duration) []string {
+	ids := make([]string, 0, len(rows))
+	for i := range rows {
+		re := NewRowEvent(EventAdd, rows[i])
+		t.rowEvents.Add(&re)
+		ids = append(ids, rows[i].ID)
+		t.stamp(rows[i].ID, now, hold)
+		t.light(&rows[i])
+	}
+
+	return ids
+}
+
+// upsert adds a row, or updates the event of the row of the same id. It tells
+// where the event is, whether it existed, and whether the row changed.
+func (t *TableData) upsert(row *Row, now time.Time, hold time.Duration) (index int, existed, changed bool) {
+	index, ok := t.rowEvents.FindIndex(row.ID)
+	if !ok {
+		re := NewRowEvent(EventAdd, *row)
+		t.rowEvents.Add(&re)
+		t.stamp(row.ID, now, hold)
+		t.light(row)
+
+		return t.rowEvents.Len() - 1, false, true
+	}
+	ev := &t.rowEvents.events[index]
+	same := ev.Row.Fields.Equal(row.Fields)
+	if same && ev.Kind == EventUnchanged && ev.Row.Age.Equal(row.Age) && ev.Row.Cluster == row.Cluster {
+		return index, true, false
+	}
+	var delta DeltaRow
+	if !same {
+		delta = NewDeltaRow(ev.Row, *row, t.header)
+	}
+	if !delta.IsBlank() {
+		re := NewRowEventWithDeltas(*row, delta)
+		t.rowEvents.Set(index, &re)
+		t.stamp(row.ID, now, hold)
+		t.light(row)
+
+		return index, true, true
+	}
+	if ev.Kind != EventUnchanged && hold > 0 && now.Sub(t.changedAt[row.ID]) < hold {
+		t.light(row)
+		if !same {
+			ev.Row = *row
+
+			return index, true, true
+		}
+
+		return index, true, false
+	}
+	ev.Kind, ev.Deltas, ev.Row = EventUnchanged, nil, *row
+	delete(t.changedAt, row.ID)
+	delete(t.lit, row.ID)
+
+	return index, true, true
+}
+
+// light remembers the latest of a row that is highlighted, see Apply.
+func (t *TableData) light(row *Row) {
+	if t.lit == nil {
+		t.lit = make(map[string]Row)
+	}
+	t.lit[row.ID] = *row
+}
+
+// remove drops the rows of ids, and what is remembered of them.
+func (t *TableData) remove(ids []string) {
+	for _, id := range ids {
+		delete(t.changedAt, id)
+		delete(t.lit, id)
+	}
+	t.rowEvents.DeleteBatch(ids)
 }
 
 // stamp remembers when a row changed, if rows are held highlighted.

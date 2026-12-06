@@ -32,6 +32,12 @@ const (
 	defaultGPUIdleWindow     = 10 * time.Minute
 	defaultGPUTempWarn       = 80
 	defaultGPUTempCritical   = 90
+
+	defaultTrafficInterval = 5 * time.Second
+	defaultTrafficWindow   = time.Minute
+	defaultTrafficTimeout  = 4 * time.Second
+	defaultTrafficLookback = time.Hour
+	defaultTrafficHistory  = 120
 )
 
 const schemeHTTP = "http"
@@ -96,6 +102,42 @@ type GPUSpec struct {
 	IdleWindow time.Duration
 	// TempWarn and TempCritical are temperatures in °C, default 80 and 90.
 	TempWarn, TempCritical float64
+}
+
+// TrafficSpec tells how often and from which series the traffic of a service is
+// sampled. It is the same for every source.
+type TrafficSpec struct {
+	// Interval is the time between two samples, default 5s.
+	Interval time.Duration
+	// Window is the window of rate(), default 1m.
+	Window time.Duration
+	// Timeout bounds a sample, default 4s.
+	Timeout time.Duration
+	// Lookback is how far back a service must have reported to count as meshed, default 1h.
+	Lookback time.Duration
+	// History is the number of samples kept, default 120.
+	History int
+	Metrics prom.TrafficMetrics
+	// Err is a misconfiguration: sampling fails visibly with it.
+	Err error
+}
+
+// Normalized returns a copy of s with every unset knob defaulted.
+func (s *TrafficSpec) Normalized() TrafficSpec {
+	n := *s
+	n.Interval = orDur(n.Interval, defaultTrafficInterval)
+	n.Window = orDur(n.Window, defaultTrafficWindow)
+	n.Timeout = orDur(n.Timeout, defaultTrafficTimeout)
+	n.Lookback = orDur(n.Lookback, defaultTrafficLookback)
+	if n.History <= 0 {
+		n.History = defaultTrafficHistory
+	}
+	d := prom.DefaultTrafficMetrics()
+	n.Metrics.Requests = orStr(n.Metrics.Requests, d.Requests)
+	n.Metrics.Duration = orStr(n.Metrics.Duration, d.Duration)
+	n.Metrics.PodLabels = orList(n.Metrics.PodLabels, d.PodLabels)
+
+	return n
 }
 
 // normalized returns a copy of s with every unset knob defaulted. Fallback is
@@ -255,11 +297,41 @@ type QueryBackend interface {
 	Query(ctx context.Context, q string) (prom.Vector, error)
 }
 
+// Answer is what a query got.
+type Answer struct {
+	Vec prom.Vector
+	// At is when the answer was fetched.
+	At time.Time
+	// Stale is the reason the answer is not a fresh one: it is the last good
+	// answer, served because the source is failing or slow.
+	Stale error
+}
+
+// Batch says how queries that belong together are run.
+type Batch struct {
+	// MaxAge is how old an answer may be and still be served as fresh. The
+	// source's TTL when it is not positive.
+	MaxAge time.Duration
+	// MixedClusters is set when the queries tell clusters apart themselves.
+	// Otherwise a source that holds series of several clusters and has no
+	// matchers to pick one is refused: aggregations over it would mix them.
+	MixedClusters bool
+}
+
+// batchBackend is a QueryBackend that runs queries together and tells how
+// fresh each answer is.
+type batchBackend interface {
+	batch(ctx context.Context, o Batch, qq ...string) ([]Answer, error)
+}
+
 var (
 	// ErrNoQuerySource is returned when the metrics source can't run queries.
 	ErrNoQuerySource = errors.New("metrics source does not run queries")
 	// ErrNoGPUSource is returned when no source can tell about GPUs.
 	ErrNoGPUSource = errors.New("no GPU metrics source configured")
+	// errSlowAnswer marks an answer that took longer than the age asked for.
+	errSlowAnswer = errors.New("the answer took longer than the age asked for")
+
 	// ErrMetricsPending is returned when a source is still answering.
 	ErrMetricsPending = errors.New("metrics not ready yet")
 )
@@ -313,6 +385,29 @@ func (m *MetricsServer) Query(ctx context.Context, q string) (prom.Vector, error
 	}
 
 	return qb.Query(ctx, q)
+}
+
+// QueryBatch runs instant PromQL queries on the metrics source together: one
+// answer per query, in order. The status is settled once for all of them, the
+// way the pods and nodes metrics settle it, so that a fresh answer cannot hide
+// a stale or failed one. It never falls back to metrics-server.
+func (m *MetricsServer) QueryBatch(ctx context.Context, o Batch, qq ...string) ([]Answer, error) {
+	bb, ok := m.src.(batchBackend)
+	if !ok {
+		return nil, ErrNoQuerySource
+	}
+
+	return bb.batch(ctx, o, qq...)
+}
+
+// QueryAnswer runs one query that tells clusters apart itself. See QueryBatch.
+func (m *MetricsServer) QueryAnswer(ctx context.Context, q string, maxAge time.Duration) (Answer, error) {
+	aa, err := m.QueryBatch(ctx, Batch{MaxAge: maxAge, MixedClusters: true}, q)
+	if err != nil {
+		return Answer{}, err
+	}
+
+	return aa[0], nil
 }
 
 // GPUSpec returns how to read GPU metrics. It is false when the source runs no queries.

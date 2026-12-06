@@ -29,6 +29,9 @@ const (
 	pulseMetricsRate = time.Minute
 	// pulseRetry is how soon a fleet that is still connecting is read again.
 	pulseRetry = 2 * time.Second
+	// pulseLoadRetries is how many times in a row a sample of the load is
+	// taken again because a cluster was late for it.
+	pulseLoadRetries = 3
 	// pulseHistory is how much of the load series is shown again when the view
 	// comes back.
 	pulseHistory = time.Hour
@@ -99,7 +102,10 @@ func (f *pulseFleet) sessions() (ss []*fleet.Session, skipped []ClusterStatus) {
 type clusterPulse struct {
 	points []HealthPoint
 	load   *client.ClusterMetrics
-	err    error
+	// loadPending is true if the load did not come in time: it is on its way,
+	// which is not the same as a cluster that has none to tell.
+	loadPending bool
+	err         error
 }
 
 // gather reads the health of every pulse resource on a cluster, within the
@@ -152,7 +158,9 @@ func (f *pulseFleet) gather(ctx context.Context, s *fleet.Session, ns string, wi
 		if l.err == nil {
 			out.load = &l.mx
 		}
+		out.loadPending = errors.Is(l.err, client.ErrMetricsPending) || errors.Is(l.err, context.DeadlineExceeded)
 	case <-cctx.Done():
+		out.loadPending = ctx.Err() == nil
 	}
 
 	return out
@@ -190,6 +198,9 @@ type sums struct {
 	reported, covered int
 	// connecting is true if a cluster is still being dialed.
 	connecting bool
+	// loadPending is true if the load of a cluster was asked for and did not
+	// come in time: the sum is short of it.
+	loadPending bool
 }
 
 // cycle reads the clusters at once, a few at a time, and sums what they
@@ -242,6 +253,7 @@ func (f *pulseFleet) cycle(ctx context.Context, ns string, withLoad bool) *sums 
 			out.points[j].Total += r.points[j].Total
 			out.points[j].Faults += r.points[j].Faults
 		}
+		out.loadPending = out.loadPending || r.loadPending
 		if r.load != nil {
 			total.Add(r.load)
 			out.reported++
@@ -322,6 +334,8 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 		var (
 			prev    []ClusterStatus
 			sampled time.Time
+			// short counts the samples in a row that a cluster was late for.
+			short int
 		)
 		for {
 			withLoad := time.Since(sampled) >= pulseMetricsRate
@@ -329,8 +343,17 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			if ctx.Err() != nil {
 				return
 			}
-			if withLoad {
-				sampled = time.Now()
+			// A sample that is short of a cluster whose load is on its way is
+			// taken again soon, or the pulse would show the fleet without it
+			// until the next sample. A source that stays late is left to the
+			// usual rate.
+			again := withLoad && r.loadPending && short < pulseLoadRetries
+			at := time.Now()
+			switch {
+			case again:
+				short++
+			case withLoad:
+				sampled, short = at, 0
 			}
 
 			if !sameStatuses(prev, r.statuses) {
@@ -348,8 +371,11 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 					return
 				}
 			}
-			if r.load != nil {
-				pt := loadPoint(sampled, r)
+			// A sample that is taken again is not shown: the series has a
+			// point per sample, and one that is short would be a point of its
+			// own, seconds before the whole one.
+			if r.load != nil && !again {
+				pt := loadPoint(at, r)
 				f.remember(ns, &pt)
 				select {
 				case mc <- dao.TimeSeries{pt}:
@@ -359,7 +385,7 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			}
 
 			wait := pulseRate
-			if r.connecting {
+			if r.connecting || again {
 				wait = pulseRetry
 			}
 			select {

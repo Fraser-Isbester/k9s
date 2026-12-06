@@ -176,6 +176,7 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 		Fleet:         fl,
 		ReadOnly:      cfg.IsReadOnlyFor,
 		Aliases:       func() map[string]string { return cfg.FleetSelection().Aliases },
+		RootNS:        cfg.K9s.IstioRootNamespace(),
 		Approver:      tools.Preauthorized{},
 		Auditor:       auditor,
 		Writes:        len(allowed) > 0,

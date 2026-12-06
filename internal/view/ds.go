@@ -51,7 +51,7 @@ func (d *DaemonSet) logOptions(path string, prev bool) (*dao.LogOptions, error) 
 		return nil, err
 	}
 
-	return podLogOptions(d.App(), plainOf(path), prev, &ds.ObjectMeta, &ds.Spec.Template.Spec), nil
+	return podLogOptions(d.App(), client.PlainPath(path), prev, &ds.ObjectMeta, &ds.Spec.Template.Spec), nil
 }
 
 func (d *DaemonSet) getInstance(fqn string) (*appsv1.DaemonSet, error) {

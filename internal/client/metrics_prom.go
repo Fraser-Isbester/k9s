@@ -4,6 +4,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,74 +57,75 @@ func newPromQuerier(d prom.Doer, spec *MetricsSpec) *promQuerier {
 	}
 }
 
-// query returns the answer to q. An answer fresher than the TTL is returned
-// as is. Otherwise the query runs, and a caller waits for it no longer than
-// spec.Wait (or half the time left on ctx): past that, the last good answer is
-// returned with the reason it is not a fresh one in stale, or when there is
-// none the error is ErrMetricsPending. The query goes on to fill the cache.
-func (p *promQuerier) query(ctx context.Context, q string) (vec prom.Vector, stale, err error) {
-	var last *cacheEntry
-	if v, ok := p.cache.Get(q); ok {
-		last = v.(*cacheEntry)
-		if time.Since(last.at) < p.spec.TTL {
-			return last.vec, nil, nil
-		}
+// query returns the answer to q. An answer fresher than maxAge (the TTL when
+// maxAge is not positive) is returned as is. Otherwise the query runs, and a
+// caller waits for it no longer than spec.Wait (or half the time left on ctx):
+// past that, the last good answer is returned with the reason it is not a
+// fresh one in Stale, or when there is none the error is ErrMetricsPending.
+// The query goes on to fill the cache.
+func (p *promQuerier) query(ctx context.Context, q string, maxAge time.Duration) (Answer, error) {
+	if maxAge <= 0 {
+		maxAge = p.spec.TTL
 	}
 
+	var (
+		last, failed *cacheEntry
+		err          error
+	)
+	// The cache keeps an entry from the moment the response came in, which is
+	// later than the moment it is stamped with: its age is checked here.
+	if v, ok := p.cache.Get(q); ok && time.Since(v.(*cacheEntry).at) < p.spec.StaleAfter {
+		last = v.(*cacheEntry)
+	}
+	// A failure is forgotten on the next success, so one that is remembered is
+	// newer than the answer: the answer is not fresh, however young it is.
 	if v, ok := p.cache.Get(failedPrefix + q); ok {
-		err = v.(*cacheEntry).err
+		failed = v.(*cacheEntry)
+	}
+	if last != nil && failed == nil && time.Since(last.at) < maxAge {
+		return Answer{Vec: last.vec, At: last.at}, nil
+	}
+
+	// A failure is retried once the caller's max age has passed, or a fast
+	// poller would not see the source recover.
+	if failed != nil && time.Since(failed.at) < maxAge {
+		err = failed.err
 	} else {
-		vec, err = p.wait(ctx, q)
-		if err == nil {
-			return vec, nil, nil
+		var e *cacheEntry
+		if e, err = p.wait(ctx, q); err == nil {
+			// A response that took longer than answers are kept for is not
+			// one to serve, as the newest or as the last good one.
+			if time.Since(e.at) < p.spec.StaleAfter {
+				return Answer{Vec: e.vec, At: e.at}, nil
+			}
+			last, err = nil, errSlowAnswer
 		}
 	}
 	if last != nil && !errors.Is(err, errMatchersRequired) {
-		return last.vec, err, nil
+		return Answer{Vec: last.vec, At: last.at, Stale: err}, nil
 	}
 
-	return nil, nil, err
-}
-
-// checkClusters refuses series of several clusters, unless matchers pick one.
-func (p *promQuerier) checkClusters(vec prom.Vector) error {
-	if p.spec.Matchers != "" {
-		return nil
-	}
-	var seen string
-	for i := range vec {
-		c := vec[i].Labels["cluster"]
-		if c == "" {
-			continue
-		}
-		if seen != "" && c != seen {
-			return errMatchersRequired
-		}
-		seen = c
-	}
-
-	return nil
+	return Answer{}, err
 }
 
 // wait joins or starts the query and waits for it within the wait budget.
-func (p *promQuerier) wait(ctx context.Context, q string) (prom.Vector, error) {
+func (p *promQuerier) wait(ctx context.Context, q string) (*cacheEntry, error) {
 	ch := p.flight.DoChan(q, func() (any, error) {
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.spec.Timeout)
 		defer cancel()
 
+		// The answer is as old as the request: a slow response is not a fresh one.
+		asked := time.Now()
 		vec, _, err := p.client.Instant(qctx, q, time.Time{})
 		if err != nil {
-			p.cache.Add(failedPrefix+q, &cacheEntry{err: err, at: time.Now()}, p.spec.TTL)
-			return nil, err
-		}
-		if err := p.checkClusters(vec); err != nil {
-			p.cache.Add(failedPrefix+q, &cacheEntry{err: err, at: time.Now()}, p.spec.TTL)
+			p.cache.Add(failedPrefix+q, &cacheEntry{err: err, at: time.Now()}, p.spec.StaleAfter)
 			return nil, err
 		}
 		p.cache.Remove(failedPrefix + q)
-		p.cache.Add(q, &cacheEntry{vec: vec, at: time.Now()}, p.spec.StaleAfter)
+		e := &cacheEntry{vec: vec, at: asked}
+		p.cache.Add(q, e, p.spec.StaleAfter)
 
-		return vec, nil
+		return e, nil
 	})
 
 	budget := p.spec.Wait
@@ -138,7 +140,7 @@ func (p *promQuerier) wait(ctx context.Context, q string) (prom.Vector, error) {
 		if r.Err != nil {
 			return nil, r.Err
 		}
-		return r.Val.(prom.Vector), nil
+		return r.Val.(*cacheEntry), nil
 	case <-t.C:
 		return nil, ErrMetricsPending
 	case <-ctx.Done():
@@ -155,6 +157,28 @@ type promBackend struct {
 	fallback MetricsBackend
 	status   *statusTracker
 	err      error
+}
+
+// checkClusters refuses series of several clusters, unless matchers pick one.
+// It is the batch that asks for it, not the cache: the same answer is fine for
+// a query that tells clusters apart itself.
+func (b *promBackend) checkClusters(vec prom.Vector) error {
+	if b.spec.Matchers != "" {
+		return nil
+	}
+	var seen string
+	for i := range vec {
+		c := vec[i].Labels["cluster"]
+		if c == "" {
+			continue
+		}
+		if seen != "" && c != seen {
+			return errMatchersRequired
+		}
+		seen = c
+	}
+
+	return nil
 }
 
 func newPromBackend(c Connection, spec *MetricsSpec, fallback MetricsBackend, st *statusTracker) *promBackend {
@@ -239,28 +263,51 @@ func (*promBackend) CanReadNodes() bool { return true }
 
 // Query implements QueryBackend.
 func (b *promBackend) Query(ctx context.Context, q string) (prom.Vector, error) {
-	if b.err != nil {
-		return nil, b.wrap(b.err)
-	}
-	vec, _, err := b.q.query(ctx, q)
+	// Guarded: a caller that tells clusters apart itself says so with a batch.
+	aa, err := b.batch(ctx, Batch{}, q)
 	if err != nil {
-		return nil, b.wrap(err)
+		return nil, err
 	}
 
-	return vec, nil
+	return aa[0].Vec, nil
 }
 
-// failMatchers settles the status on a source that needs matchers to tell the
-// clusters it holds apart.
-func (m *MetricsServer) failMatchers() error {
-	b, ok := m.src.(*promBackend)
-	if !ok {
-		return errMatchersRequired
+// batch runs the queries together and settles the status once for all of
+// them: queries that each settled it would leave it to the last to finish, and
+// a fresh answer could hide a stale or failed one. It never falls back to
+// metrics-server, which has no answer to a query.
+func (b *promBackend) batch(ctx context.Context, o Batch, qq ...string) ([]Answer, error) {
+	if b.err != nil {
+		err := b.wrap(b.err)
+		b.status.set(MetricsFailed, err)
+		return nil, err
 	}
-	err := b.wrap(errMatchersRequired)
-	b.status.set(MetricsFailed, err)
 
-	return err
+	aa, stale, err := b.run(ctx, o.MaxAge, !o.MixedClusters, qq...)
+	switch {
+	case err == nil && stale == nil:
+		b.status.set(MetricsOK, nil)
+	case err == nil:
+		b.status.set(MetricsStale, b.wrap(stale))
+		for i := range aa {
+			if aa[i].Stale != nil {
+				aa[i].Stale = b.wrap(aa[i].Stale)
+			}
+		}
+	case errors.Is(err, ErrMetricsPending):
+		// Nothing to hand out yet. The status stays what it was, unless one of
+		// the queries is already known to be served stale.
+		if stale != nil {
+			b.status.set(MetricsStale, b.wrap(stale))
+		}
+		return nil, b.wrap(err)
+	default:
+		err = b.wrap(err)
+		b.status.set(MetricsFailed, err)
+		return nil, err
+	}
+
+	return aa, nil
 }
 
 func (b *promBackend) wrap(err error) error {
@@ -291,11 +338,11 @@ func activeContext(c Connection) string {
 func (b *promBackend) FetchNodesMetrics(ctx context.Context) (*mv1beta1.NodeMetricsList, error) {
 	out := new(mv1beta1.NodeMetricsList)
 	err := b.serve(func() (stale, err error) {
-		vv, stale, err := b.run(ctx,
+		aa, stale, err := b.run(ctx, 0, true,
 			b.spec.Queries.BuildNodeCPU(b.spec.Matchers, b.spec.RateWindow),
 			b.spec.Queries.BuildNodeMEM(b.spec.Matchers))
 		if err == nil {
-			out = b.nodesList(vv[0], vv[1])
+			out = b.nodesList(aa[0].Vec, aa[1].Vec)
 		}
 
 		return stale, err
@@ -315,11 +362,11 @@ func (b *promBackend) FetchPodsMetrics(ctx context.Context, ns string) (*mv1beta
 
 	out := new(mv1beta1.PodMetricsList)
 	err := b.serve(func() (stale, err error) {
-		vv, stale, err := b.run(ctx,
+		aa, stale, err := b.run(ctx, 0, true,
 			b.spec.Queries.BuildPodCPU(ns, b.spec.Matchers, b.spec.RateWindow),
 			b.spec.Queries.BuildPodMEM(ns, b.spec.Matchers))
 		if err == nil {
-			out = b.podsList(vv[0], vv[1])
+			out = b.podsList(aa[0].Vec, aa[1].Vec)
 		}
 
 		return stale, err
@@ -334,29 +381,56 @@ func (b *promBackend) FetchPodsMetrics(ctx context.Context, ns string) (*mv1beta
 // run runs the queries concurrently, so a refresh waits for the slowest one
 // only. Unless matchers scope the source to a cluster, it also checks that the
 // source doesn't mix several. stale is the reason the answer isn't a fresh one.
-func (b *promBackend) run(ctx context.Context, qq ...string) (vv []prom.Vector, stale, err error) {
+func (b *promBackend) run(ctx context.Context, maxAge time.Duration, guard bool, qq ...string) (aa []Answer, stale, err error) {
 	n := len(qq)
-	if b.spec.Matchers == "" {
-		qq = append(qq, clustersQuery)
+	if guard && b.spec.Matchers == "" {
+		qq = append(qq[:n:n], clustersQuery)
 	}
 	var (
 		wg      sync.WaitGroup
-		vecs    = make([]prom.Vector, len(qq))
+		answers = make([]Answer, len(qq))
 		stales  = make([]error, len(qq))
 		failure = make([]error, len(qq))
 	)
 	for i := range qq {
-		wg.Go(func() { vecs[i], stales[i], failure[i] = b.q.query(ctx, qq[i]) })
+		wg.Go(func() {
+			answers[i], failure[i] = b.q.query(ctx, qq[i], maxAge)
+			stales[i] = answers[i].Stale
+		})
 	}
 	wg.Wait()
-	if err := firstErr(failure...); err != nil {
+	// Ages are settled once the slowest query is in: an answer that was young
+	// enough when it was picked may have aged past what was asked for while
+	// the others were waited on, and a slow response is born that old.
+	if maxAge <= 0 {
+		maxAge = b.spec.TTL
+	}
+	for i := range answers {
+		if failure[i] == nil && stales[i] == nil && time.Since(answers[i].At) >= maxAge {
+			answers[i].Stale = errSlowAnswer
+			stales[i] = errSlowAnswer
+		}
+	}
+	if err := worstErr(failure...); err != nil {
+		// What is known of the answers that did come goes with a pending
+		// batch: the status must not stay healthy over a refresh that failed.
+		if errors.Is(err, ErrMetricsPending) {
+			return nil, firstErr(stales...), err
+		}
 		return nil, nil, err
 	}
-	if n < len(qq) && len(vecs[n]) > 0 && vecs[n][0].Value > 1 {
+	if n < len(qq) && len(answers[n].Vec) > 0 && answers[n].Vec[0].Value > 1 {
 		return nil, nil, errMatchersRequired
 	}
+	if guard {
+		for i := range answers[:n] {
+			if err := b.checkClusters(answers[i].Vec); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 
-	return vecs[:n], firstErr(stales...), nil
+	return answers[:n], firstErr(stales...), nil
 }
 
 // serve runs fetch and settles the status. A source that fails is replaced by
@@ -394,6 +468,23 @@ func (b *promBackend) serve(fetch func() (stale, err error), fb func() error) er
 	b.status.set(MetricsFallback, cause)
 
 	return nil
+}
+
+// worstErr returns the first failure, and a query that is only pending when
+// none failed: what is known to be broken is not hidden by what is not known yet.
+func worstErr(ee ...error) error {
+	var pending error
+	for _, e := range ee {
+		switch {
+		case e == nil:
+		case errors.Is(e, ErrMetricsPending):
+			pending = cmp.Or(pending, e)
+		default:
+			return e
+		}
+	}
+
+	return pending
 }
 
 func firstErr(ee ...error) error {
