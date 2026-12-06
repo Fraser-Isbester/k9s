@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -267,6 +268,32 @@ func (f *Flow) breakHistory() {
 	}
 }
 
+// resample has the lanes whose last sample was asked with other IDs than are
+// known now take one with these: a lane that is reading a sample takes another
+// when it is done.
+func (f *Flow) resample() {
+	f.mx.Lock()
+	lanes := slices.Collect(maps.Values(f.lanes))
+	f.mx.Unlock()
+
+	for _, l := range lanes {
+		if was := l.asked.Load(); was != nil && *was != f.idsFor(l.name) {
+			l.again.Store(true)
+			nudge(l.redo)
+		}
+	}
+}
+
+// askedWith is what a sample is told of the mesh IDs.
+type askedWith struct {
+	id     string
+	unique bool
+}
+
+func (f *Flow) idsFor(name string) askedWith {
+	return askedWith{id: f.meshID(name), unique: f.meshIDUnique(name)}
+}
+
 // Poke has every lane poll now, unless it is polling already.
 func (f *Flow) Poke() {
 	f.mx.Lock()
@@ -393,8 +420,10 @@ func (f *Flow) lookupID(ctx context.Context, c FlowCluster, name string, st *flo
 	f.idMx.Unlock()
 
 	if found {
-		// The next sample of every lane goes with it: whether the IDs of the
-		// others are unique depends on it too. What is shown now says it.
+		// Every lane samples again with it, and not at its next tick, which
+		// may be minutes away: whether the IDs of the others are unique
+		// depends on it too. What is shown meanwhile says it.
+		f.resample()
 		f.signal()
 	}
 }
@@ -615,8 +644,16 @@ type flowLane struct {
 	// kick says the pods or the service changed, poke that a sample is asked
 	// for: both are absorbed when one is pending.
 	kick, poke chan struct{}
+	// redo says the lane may have to sample again, see again: it may say so
+	// more than once for one sample.
+	redo chan struct{}
 	// inflight is set while a sample is being read: no second one is started.
 	inflight atomic.Bool
+	// again is set when what a sample is asked with changed: the one being
+	// read, if any, is followed by another. asked is what the last one was
+	// asked with, nil before the first.
+	again atomic.Bool
+	asked atomic.Pointer[askedWith]
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -650,6 +687,7 @@ func newFlowLane(f *Flow, cl FlowCluster, ring *flow.Ring) *flowLane {
 		name: cl.Ref().Name,
 		kick: make(chan struct{}, 1),
 		poke: make(chan struct{}, 1),
+		redo: make(chan struct{}, 1),
 		cl:   cl,
 		ring: ring,
 	}
@@ -696,6 +734,11 @@ func (l *flowLane) run(ctx context.Context) {
 			l.refresh(l.cluster(), false)
 		case <-l.poke:
 			l.pollNow(ctx)
+		case <-l.redo:
+			// Only if no sample was started since it was asked for.
+			if l.again.Load() {
+				l.pollNow(ctx)
+			}
 		case <-tick:
 			l.pollNow(ctx)
 			stop()
@@ -822,6 +865,8 @@ func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 	if !l.inflight.CompareAndSwap(false, true) {
 		return
 	}
+	// This one is asked with what is known now.
+	l.again.Store(false)
 
 	l.mx.Lock()
 	gen, epoch := cl.Generation(), l.epoch
@@ -834,8 +879,11 @@ func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 	l.samplers.Add(1)
 	go func() {
 		defer l.samplers.Done()
-		defer l.inflight.Store(false)
 		l.sample(ctx, cl, sampler, epoch)
+		l.inflight.Store(false)
+		if l.again.Load() {
+			nudge(l.redo)
+		}
 	}()
 }
 
@@ -849,8 +897,14 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 
 	t := cl.Target(l.f.svc)
 	t.Cluster = cl.Ref()
-	t.Cluster.MeshID = l.f.meshID(t.Cluster.Name)
-	t.MeshIDUnique = l.f.meshIDUnique(t.Cluster.Name)
+	with := l.f.idsFor(t.Cluster.Name)
+	l.asked.Store(&with)
+	if l.f.idsFor(t.Cluster.Name) != with {
+		// An ID was found as this was read, before there was anything to
+		// compare it with: this sample is followed by one that has it.
+		l.again.Store(true)
+	}
+	t.Cluster.MeshID, t.MeshIDUnique = with.id, with.unique
 	s := sampler.Sample(ctx, t)
 	if parent.Err() != nil {
 		// The model was stopped: what was read is not for anyone.

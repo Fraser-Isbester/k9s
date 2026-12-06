@@ -152,7 +152,9 @@ type fakeFlowCluster struct {
 	// meshCalls counts the times it is asked for.
 	meshBlock bool
 	meshCalls atomic.Int64
-	matchers  string
+	// meshWait, if set, is what the identity of the cluster waits for.
+	meshWait chan struct{}
+	matchers string
 	// memErr and watchErr make the cluster fail to tell its pods, and to
 	// follow them; staleAfter is what its source serves a good answer for.
 	memErr, watchErr error
@@ -232,6 +234,13 @@ func (c *fakeFlowCluster) MeshID(ctx context.Context) string {
 	c.mx.Lock()
 	block, mesh := c.meshBlock, c.mesh
 	c.mx.Unlock()
+	if c.meshWait != nil {
+		select {
+		case <-c.meshWait:
+		case <-ctx.Done():
+			return ""
+		}
+	}
 	if block {
 		<-ctx.Done()
 
@@ -450,8 +459,10 @@ func TestFlowBlockedLaneDoesNotStallTheOthers(t *testing.T) {
 	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
 	release := make(chan struct{})
 	entered := make(chan struct{})
+	// The lane may be sampled again, as the IDs of the mesh are found.
+	var once sync.Once
 	a.sample = func(ctx context.Context, t source.Target) flow.Sample {
-		close(entered)
+		once.Do(func() { close(entered) })
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -517,6 +528,9 @@ func TestFlowPodEventAssemblesWithoutQueries(t *testing.T) {
 	e := newFlowEnv(t, a)
 	e.model.Start(context.Background())
 	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+	// The sample that goes with the mesh ID, once it is found, is not the
+	// pod event's.
+	nextTarget(t, a, func(t *source.Target) bool { return t.Cluster.MeshID != "" })
 	before := a.samples.Load()
 
 	a.change("web-1", "web-2")
@@ -668,14 +682,13 @@ func TestFlowRestartsAfterStop(t *testing.T) {
 
 	h := lane(&s, "alpha").History
 	assert.True(t, h[0].Known(), "the history survives a restart")
-	var joined bool
-	for i := 1; i < len(h); i++ {
-		if h[i].Known() && h[i-1].Known() && i == 1 {
-			joined = true
-		}
-	}
-	assert.False(t, joined, "what was seen before is not joined to what is seen after: %v", h)
-	assert.Contains(t, h, flow.Measure{}, "a gap tells of the time in between")
+	// However many samples a run took, a gap parts what was seen before from
+	// what is seen after.
+	gap := slices.Index(h, flow.Measure{})
+	require.Positive(t, gap, "a gap tells of the time in between: %v", h)
+	require.Less(t, gap, len(h)-1, "%v", h)
+	assert.True(t, h[gap-1].Known(), "%v", h)
+	assert.True(t, h[gap+1].Known(), "%v", h)
 }
 
 func TestFlowPokeSamplesNow(t *testing.T) {
@@ -904,8 +917,15 @@ func TestFlowMeshIDFoundLateIsUsedFromTheNextSample(t *testing.T) {
 	a.mx.Lock()
 	a.mesh = ""
 	a.mx.Unlock()
-	e.tick(2)
-	require.Eventually(t, func() bool { return a.meshCalls.Load() >= 3 }, guard, time.Millisecond)
+	// A tick that is fired as the coordinator arms its next one is not for
+	// it: it is asked again by one that is.
+	for range 6 {
+		e.tick(2)
+		if waitFor(500*time.Millisecond, func() bool { return a.meshCalls.Load() >= 3 }) {
+			break
+		}
+	}
+	require.GreaterOrEqual(t, a.meshCalls.Load(), int64(3))
 	e.model.Poke()
 	for len(a.targets) > 0 {
 		assert.Equal(t, "alpha-mesh", (<-a.targets).Cluster.MeshID)
@@ -1011,7 +1031,8 @@ func TestFlowStaleAnswerPastItsBoundIsNotShown(t *testing.T) {
 	e.clk.advance(5 * time.Second)
 	s = e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LaneFailed })
 	l := lane(&s, "alpha")
-	assert.Contains(t, l.Reason, "no answer for 13s: prometheus: 503")
+	// How old exactly depends on when the sample was taken around the advance.
+	assert.Regexp(t, `^no answer for 1[38]s: prometheus: 503$`, l.Reason)
 	assert.False(t, l.RPS.Known())
 }
 
@@ -1066,10 +1087,12 @@ func TestFlowShowsWhyThePodsCannotBeRead(t *testing.T) {
 func TestFlowAnOutdatedSampleDoesNotOverwriteANewerState(t *testing.T) {
 	a := newFakeCluster("alpha", "web-1")
 	release, entered, returned := make(chan struct{}), make(chan struct{}, 2), make(chan struct{})
+	// The lane may be sampled again, as its mesh ID is found.
+	var once sync.Once
 	a.sample = func(_ context.Context, t source.Target) flow.Sample {
 		entered <- struct{}{}
 		<-release
-		defer close(returned)
+		defer once.Do(func() { close(returned) })
 
 		return liveSample(&t, 9)
 	}
@@ -1096,3 +1119,45 @@ func TestFlowAnOutdatedSampleDoesNotOverwriteANewerState(t *testing.T) {
 }
 
 const flowDebounceForTest = 100 * time.Millisecond
+
+// An ID that is found after a sample was taken is not left for the next tick,
+// which may be minutes away: the lanes sample again with it right then, the
+// one that was reading a sample when it was found included.
+func TestFlowSamplesAgainWhenAMeshIDIsFound(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
+	hold := make(chan struct{})
+	b.meshWait = hold
+	slow := make(chan struct{})
+	var first atomic.Bool
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if first.CompareAndSwap(false, true) {
+			<-slow
+		}
+
+		return liveSample(&t, 7)
+	}
+	e := newFlowEnv(t, a, b)
+	e.model.Start(context.Background())
+
+	// The ID of bravo is found while alpha reads its first sample.
+	tg := nextTarget(t, a, func(*source.Target) bool { return true })
+	assert.False(t, tg.MeshIDUnique, "bravo may report the same")
+	close(hold)
+	e.settleUntil(func(s *flow.Snapshot) bool { return len(s.Lanes) == 2 && len(s.UnknownIDs) == 0 })
+	close(slow)
+
+	// No tick: the clock stands still.
+	tg = nextTarget(t, a, func(t *source.Target) bool { return t.MeshIDUnique })
+	assert.Equal(t, "alpha-mesh", tg.Cluster.MeshID)
+}
+
+// waitFor polls ok for d at most.
+func waitFor(d time.Duration, ok func() bool) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if ok() {
+			return true
+		}
+	}
+
+	return ok()
+}
