@@ -277,3 +277,39 @@ func TestGroupedTableComesBackFromSetNamespace(t *testing.T) {
 	require.NoError(t, ta.Refresh(ctx))
 	assert.Equal(t, 3, ta.RowCount(), "rows that did not change are listed again")
 }
+
+// Rows of clusters that all went away are not shown as if they were current:
+// the table is emptied and published, then the failure is told.
+func TestGroupedTableEmptiesWhenEveryClusterIsLost(t *testing.T) {
+	e := newBenchEnv(t, "east", "west")
+	e.cc[0].Add(deploy("web", 2))
+	e.cc[1].Add(deploy("web", 1))
+
+	ta := model.NewTable(client.DpGVR)
+	ta.SetNamespace(client.NamespaceAll)
+	ta.SetFanoutTimings(time.Second, 300*time.Millisecond)
+	l := newSnapListener()
+	ta.AddListener(l)
+	ctx := groupedCtx(e, &fleetgroup.Spec{})
+	waitRows(ctx, t, ta, 1)
+	require.NotNil(t, l.last.Load())
+	require.Equal(t, 1, l.last.Load().RowCount())
+
+	e.cc[0].SetReachable(false)
+	e.cc[1].SetReachable(false)
+	for _, s := range e.fl.Sessions() {
+		s.Check()
+	}
+	// What the clusters had cached is kept until it expires.
+	require.Eventually(t, func() bool {
+		return ta.Refresh(ctx) != nil
+	}, 8*time.Second, 50*time.Millisecond, "the failure is told")
+
+	assert.Zero(t, ta.RowCount())
+	_, ok := ta.GroupMembers(groupID("web"))
+	assert.False(t, ok, "no group of what is not known")
+	shown := l.last.Load()
+	require.NotNil(t, shown)
+	assert.Zero(t, shown.RowCount(), "what the views show")
+	assert.NotZero(t, shown.HeaderCount(), "a view tells an empty table from one that is not loaded")
+}

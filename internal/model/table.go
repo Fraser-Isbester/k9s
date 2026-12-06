@@ -360,6 +360,7 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 	defer atomic.StoreInt32(&t.inUpdate, 0)
 
 	if err := t.reconcile(ctx); err != nil {
+		t.publishEmptied()
 		t.failed.Store(true)
 		return err
 	}

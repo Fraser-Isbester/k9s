@@ -123,6 +123,9 @@ type fanState struct {
 	// holding is set while no cluster has answered: there is nothing to show,
 	// and what is not shown yet is not empty.
 	holding atomic.Bool
+	// emptied tells that the table was emptied by a failure and is not published
+	// yet.
+	emptied atomic.Bool
 	// mg is owned by reconcile.
 	mg merger
 	// grp folds the clusters into a row per object, see applyGrouped. It is
@@ -222,6 +225,31 @@ func (t *Table) emptyData(ns *string) {
 		return
 	}
 	t.data.Clear()
+}
+
+// emptyForFailure empties a table whose clusters all failed: what it holds is
+// not what they have now, and is not to be shown as if it were. The header is
+// kept, for a view to tell an empty table from one that is not loaded yet, and
+// refresh publishes it before it reports the failure.
+func (t *Table) emptyForFailure(ns string) {
+	if t.data.Empty() {
+		return
+	}
+	hdr := t.data.GetHeader().Clone()
+	t.emptyData(nil)
+	t.data.SetHeader(ns, hdr)
+	t.noteReset()
+	t.fan.emptied.Store(true)
+}
+
+// publishEmptied tells the listeners of a table that was emptied by a failure.
+func (t *Table) publishEmptied() {
+	if !t.fan.emptied.Swap(false) {
+		return
+	}
+	if _, ok := t.changes(true); ok {
+		t.fireNoData(t.Peek())
+	}
 }
 
 // dropGrouper forgets the groups: the table holds rows that are not theirs, and
@@ -358,6 +386,8 @@ func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
 
 	if len(in) == 0 {
 		if pending == 0 {
+			t.emptyForFailure(ns)
+
 			return noClusterData(t.gvr, statuses)
 		}
 		// Whatever the table holds is not about the clusters it lists now.
