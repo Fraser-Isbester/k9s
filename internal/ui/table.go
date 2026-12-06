@@ -57,6 +57,7 @@ type Table struct {
 	viewSetting    *config.ViewSetting
 	colorerFn      model1.ColorerFunc
 	decorateFn     DecorateFunc
+	fitFn          DecorateFunc
 	wide           bool
 	toast          bool
 	hasMetrics     bool
@@ -631,6 +632,13 @@ func (t *Table) SetDecorateFn(f DecorateFunc) {
 	t.decorateFn = f
 }
 
+// SetFitFn specifies what leaves out of the data the columns that the screen
+// has no room for. It is run by Decorate, so that whatever shows data gets
+// it fit, and before the view's own decorator.
+func (t *Table) SetFitFn(f DecorateFunc) {
+	t.fitFn = f
+}
+
 // SetColorerFn specifies the default colorer.
 func (t *Table) SetColorerFn(f model1.ColorerFunc) {
 	t.colorerFn = f
@@ -644,6 +652,9 @@ func (t *Table) SetSortCol(name string, asc bool) {
 // Decorate prepares data to be shown: it is given the cluster aliases and
 // what the view decorates rows with, and the table finds its sort column.
 func (t *Table) Decorate(data *model1.TableData, hasMetrics bool) {
+	if t.fitFn != nil {
+		t.fitFn(data)
+	}
 	t.applyClusterAliases(data)
 	if t.decorateFn != nil {
 		t.decorateFn(data)

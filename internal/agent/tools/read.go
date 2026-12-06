@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/derailed/k9s/internal/agent"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/drift"
@@ -693,20 +694,18 @@ func readView(cc *callCtx) (*output, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the view: %w", err)
 	}
-	ref := func(r *struct{ Cluster, Namespace, Name string }) string {
-		return strings.TrimPrefix(r.Cluster+" "+r.Namespace+"/"+r.Name, " ")
-	}
+	ref := (*agent.RowRef).Text
 	m := map[string]any{
 		argCommand: snap.Command, "resource": snap.GVR, "namespace": snap.Namespace,
 		argCluster: snap.Cluster, "filter": snap.Filter, "labels": snap.Labels,
 	}
 	if snap.Selected != nil {
-		m["selected"] = ref((*struct{ Cluster, Namespace, Name string })(snap.Selected))
+		m["selected"] = ref(snap.Selected)
 	}
 	if len(snap.Marked) > 0 {
 		marked := make([]string, 0, len(snap.Marked))
 		for i := range snap.Marked {
-			marked = append(marked, ref((*struct{ Cluster, Namespace, Name string })(&snap.Marked[i])))
+			marked = append(marked, ref(&snap.Marked[i]))
 		}
 		m["marked"] = marked
 	}

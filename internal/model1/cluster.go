@@ -14,10 +14,20 @@ import (
 // from in a table merged across a fleet.
 const ClusterColName = "CLUSTER"
 
+const (
+	// ClustersColName is the name of the column that tells, in a table whose
+	// rows stand for an object on every cluster that has it, which clusters
+	// those are.
+	ClustersColName = "CLUSTERS"
+	// ByClusterColName is the name of the column that shows, beside each of
+	// those clusters, what one of the columns holds there.
+	ByClusterColName = "BY-CLUSTER"
+)
+
 // IsClusterHeader returns true if the header carries a leading cluster column,
 // i.e. it belongs to a table merged across a fleet.
 func (h Header) IsClusterHeader() bool {
-	return len(h) > 0 && h[0].Name == ClusterColName
+	return len(h) > 0 && (h[0].Name == ClusterColName || h[0].Name == ClustersColName)
 }
 
 // idLess orders row IDs naturally. For cluster qualified IDs, the cluster is

@@ -67,8 +67,9 @@ type feedPart struct {
 // added or changed, and the ids of those removed.
 type delta struct {
 	// from is the version the delta applies to.
-	from             uint64
-	changed, deleted []string
+	from    uint64
+	changed model1.Rows
+	deleted []string
 }
 
 // contributes returns true if the part has rows to show.
@@ -327,8 +328,9 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 	}
 
 	prev := f.part.Load()
-	p.ver, p.hver = 1, 1
-	if prev != nil {
+	if prev == nil {
+		p.ver, p.hver = nextVersion(), nextVersion()
+	} else {
 		p.ver, p.hver = prev.ver, prev.hver
 		both := prev.contributes() && p.contributes()
 		switch {
@@ -337,16 +339,16 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 			if changed, deleted := diffRows(prev.rows, p.rows); len(changed)+len(deleted) == 0 {
 				p.rows = prev.rows
 			} else {
-				p.ver++
 				p.delta = &delta{from: prev.ver, changed: changed, deleted: deleted}
+				p.ver = nextVersion()
 			}
 		default:
-			p.ver++
+			p.ver = nextVersion()
 		}
 		if both && !prev.header.Diff(p.header) {
 			p.header = prev.header
 		} else if p.contributes() || prev.contributes() {
-			p.hver++
+			p.hver = nextVersion()
 		}
 	}
 	if p.state == ClusterFailed || p.state == ClusterStale {
@@ -366,17 +368,26 @@ func (f *clusterFeed) commit(seq uint64, r *fetched, epoch string, ttl time.Dura
 	return !a.same(&b)
 }
 
-// diffRows returns the ids of the rows of next that are new or differ from
-// those of prev, and the ids of the rows of prev that next lacks, in one pass.
+// versions numbers the rows and headers of the parts of every feed: a feed that
+// is started again for a session does not begin where the one it replaces did,
+// or what was kept of the old one would be taken for what the new one lists.
+var versions atomic.Uint64
+
+func nextVersion() uint64 {
+	return versions.Add(1)
+}
+
+// diffRows returns the rows of next that are new or differ from those of prev,
+// and the ids of the rows of prev that next lacks, in one pass.
 // The order of the rows is not looked at: a table keeps the rows where they are.
-func diffRows(prev, next model1.Rows) (changed, deleted []string) {
+func diffRows(prev, next model1.Rows) (changed model1.Rows, deleted []string) {
 	// A listing mostly returns the rows it returned before, in the same order:
 	// those are compared in place, and only what follows the first row out of
 	// place pays for an index.
 	lead := 0
 	for lead < len(prev) && lead < len(next) && prev[lead].ID == next[lead].ID {
 		if rowDiffers(&prev[lead], &next[lead]) {
-			changed = append(changed, next[lead].ID)
+			changed = append(changed, next[lead])
 		}
 		lead++
 	}
@@ -393,7 +404,7 @@ func diffRows(prev, next model1.Rows) (changed, deleted []string) {
 		n := &next[i]
 		j, ok := index[n.ID]
 		if !ok {
-			changed = append(changed, n.ID)
+			changed = append(changed, *n)
 			continue
 		}
 		seen[j] = true
@@ -401,7 +412,7 @@ func diffRows(prev, next model1.Rows) (changed, deleted []string) {
 			continue // Compared in place already.
 		}
 		if rowDiffers(&prev[j], n) {
-			changed = append(changed, n.ID)
+			changed = append(changed, *n)
 		}
 	}
 	for i := range prev {

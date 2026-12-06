@@ -40,6 +40,9 @@ const (
 	KeyClusterPin    ContextKey = "clusterPin"
 	KeyFleetInfo     ContextKey = "fleetInfo"
 	KeyFleetCatalog  ContextKey = "fleetCatalog"
+	// KeyFleetGroup carries the *fleetgroup.Spec a table merged across a fleet is
+	// folded by, one row per object. Without it, there is a row per cluster.
+	KeyFleetGroup ContextKey = "fleetGroup"
 	// KeyUnavailable carries the error that says the cluster a view is bound to
 	// can't be served. A model fed such a context lists nothing.
 	KeyUnavailable ContextKey = "unavailable"

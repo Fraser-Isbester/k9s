@@ -44,6 +44,9 @@ func (v *OwnerExtender) ownerCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
+	if v.App().refuseGroupRow(path) {
+		return nil
+	}
 
 	if err := v.findOwnerFor(path); err != nil {
 		slog.Warn("Unable to jump to owner of resource",
