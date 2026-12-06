@@ -101,6 +101,7 @@ func (b *Browser) Init(ctx context.Context) error {
 		colorerFn = r.ColorerFunc()
 	}
 	b.GetTable().SetColorerFn(colorerFn)
+	b.GetTable().SetFitFn(b.fitGroups)
 
 	if e := b.Table.Init(ctx); e != nil {
 		return e
@@ -316,6 +317,7 @@ func (b *Browser) BufferActive(state bool, _ model.BufferKind) {
 		)
 	}
 	mdata := b.GetModel().Peek()
+	b.gfit.invalidate()
 	b.Decorate(mdata, b.hasMetrics())
 	b.app.QueueUpdateDraw(func() {
 		if b.getUpdating() {
@@ -442,7 +444,7 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 		return
 	}
 
-	b.fitGroups(mdata, model.TableChange{Reset: true})
+	b.gfit.invalidate()
 	b.Decorate(mdata, b.hasMetrics())
 	b.pend.note(model.TableChange{Reset: true})
 	b.frames.publish(&tableFrame{mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
@@ -466,7 +468,9 @@ func (b *Browser) TableDataDelta(mdata *model1.TableData, chg model.TableChange)
 		return
 	}
 
-	b.fitGroups(mdata, chg)
+	if chg.Reset {
+		b.gfit.invalidate()
+	}
 	b.Decorate(mdata, b.hasMetrics())
 	b.pend.note(chg)
 	b.frames.publish(&tableFrame{mdata: mdata}, b.app.QueueUpdateDraw, b.showFrame)

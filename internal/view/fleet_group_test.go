@@ -15,7 +15,6 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/fleetgroup"
-	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
@@ -459,26 +458,28 @@ func TestGroupFitMeasuresOnlyWhatChanges(t *testing.T) {
 	var f groupFit
 	data := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
 
-	f.fit(data, 60, true)
+	f.invalidate()
+	f.fit(data, 60)
 	assert.Equal(t, 1, f.measured)
 	assert.Equal(t, []string{"AVAILABLE", "BY-CLUSTER"}, hiddenNames(data.Header()), "clusters stay")
 
 	for range 5 {
 		next := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
-		f.fit(next, 60, false)
+		f.fit(next, 60)
 		assert.Equal(t, []string{"AVAILABLE", "BY-CLUSTER"}, hiddenNames(next.Header()))
 	}
 	assert.Equal(t, 1, f.measured, "events measure nothing")
 
-	f.fit(groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE"), 200, false)
+	f.fit(groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE"), 200)
 	assert.Equal(t, 2, f.measured, "a wider screen")
-	f.fit(groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE"), 200, true)
+	f.invalidate()
+	f.fit(groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE"), 200)
 	assert.Equal(t, 3, f.measured, "shown again")
-	f.fit(groupTable(50, "READY"), 200, false)
+	f.fit(groupTable(50, "READY"), 200)
 	assert.Equal(t, 4, f.measured, "other columns")
 
 	wide := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
-	f.fit(wide, 200, false)
+	f.fit(wide, 200)
 	assert.Empty(t, hiddenNames(wide.Header()), "room for all of them")
 }
 
@@ -488,7 +489,7 @@ func TestGroupFitLeavesOtherTablesAlone(t *testing.T) {
 	hdr := model1.Header{{Name: "CLUSTER"}, {Name: "NAME"}, {Name: "READY"}, {Name: "AVAILABLE"}, {Name: "AGE"}}
 	data := model1.NewTableDataWithRows(client.DpGVR, hdr, model1.NewRowEvents(0))
 
-	f.fit(data, 10, true)
+	f.fit(data, 10)
 
 	assert.Empty(t, hiddenNames(data.Header()))
 	assert.Zero(t, f.measured)
@@ -502,11 +503,63 @@ func TestFitGroupsActsOnGroupedViewsOnly(t *testing.T) {
 	require.NoError(t, b.Init(e.ctx()))
 
 	data := groupTable(5, "READY", "AGE")
-	b.fitGroups(data, model.TableChange{Reset: true})
+	b.fitGroups(data)
 	assert.Equal(t, 1, b.gfit.measured, "grouped, and of a resource that folds")
 
 	b.pinTo(cA)
 	other := groupTable(5, "READY", "AGE")
-	b.fitGroups(other, model.TableChange{Reset: true})
+	b.fitGroups(other)
 	assert.Equal(t, 1, b.gfit.measured, "a pinned view lists one cluster")
+}
+
+// drawAt tells the app the screen is w columns wide, and draws the table on it.
+func drawAt(t *testing.T, a *App, b *Browser, w int) {
+	t.Helper()
+
+	scr := tcell.NewSimulationScreen("")
+	require.NoError(t, scr.Init())
+	t.Cleanup(scr.Fini)
+	scr.SetSize(w, 40)
+	a.SetScreenWidth(w)
+	b.Draw(scr)
+}
+
+func groupedDeployments(t *testing.T, e *routeEnv, w int) *Browser {
+	t.Helper()
+
+	b := NewBrowser(client.DpGVR).(*Browser)
+	require.NoError(t, b.Init(e.ctx()))
+	e.app.SetScreenWidth(w)
+	loadRows(t, b, 1)
+
+	return b
+}
+
+// What a table of groups leaves out for the screen stays out when the rows are
+// sorted, whatever shows the table.
+func TestGroupFitSurvivesSorting(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	wide := groupedDeployments(t, e, 300).GetColumnCount()
+	b := groupedDeployments(t, e, 40)
+	fit := b.GetColumnCount()
+	require.Less(t, fit, wide, "something does not fit")
+
+	b.SortColCmd("NAME", false)(nil)
+	assert.Equal(t, fit, b.GetColumnCount())
+	b.Filter("api")
+	assert.Equal(t, fit, b.GetColumnCount())
+}
+
+// A table that does not change is fit again when the screen is resized.
+func TestGroupFitFollowsTheScreen(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := groupedDeployments(t, e, 300)
+	wide := b.GetColumnCount()
+
+	drawAt(t, e.app, b, 40)
+	narrow := b.GetColumnCount()
+	assert.Less(t, narrow, wide)
+
+	drawAt(t, e.app, b, 300)
+	assert.Equal(t, wide, b.GetColumnCount())
 }

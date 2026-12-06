@@ -156,13 +156,15 @@ type groupFit struct {
 	width  int
 	key    string
 	hidden []string
+	// stale tells that what is shown is to be measured again.
+	stale bool
 	// measured counts the times the table was measured.
 	measured int
 }
 
 // fit leaves out of the header of data the columns that don't fit. It does
 // nothing to a table that is not one of groups.
-func (f *groupFit) fit(data *model1.TableData, width int, remeasure bool) {
+func (f *groupFit) fit(data *model1.TableData, width int) {
 	hdr := data.Header()
 	if _, ok := hdr.IndexOf(model1.ClustersColName, true); !ok {
 		return
@@ -171,8 +173,9 @@ func (f *groupFit) fit(data *model1.TableData, width int, remeasure bool) {
 
 	f.mx.Lock()
 	defer f.mx.Unlock()
-	if remeasure || width != f.width || key != f.key {
+	if f.stale || width != f.width || key != f.key {
 		f.width, f.key, f.hidden = width, key, hiddenToFit(data, width)
+		f.stale = false
 		f.measured++
 	}
 	for _, name := range f.hidden {
@@ -180,6 +183,21 @@ func (f *groupFit) fit(data *model1.TableData, width int, remeasure bool) {
 			hdr[i].Hide = true
 		}
 	}
+}
+
+// invalidate has the next table measured again.
+func (f *groupFit) invalidate() {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	f.stale = true
+}
+
+// resized tells that a table was measured for another width.
+func (f *groupFit) resized(width int) bool {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+
+	return f.measured > 0 && f.width != width
 }
 
 // hiddenToFit tells which of the columns of groupDropOrder to leave out of a
@@ -213,15 +231,29 @@ func hiddenToFit(data *model1.TableData, width int) []string {
 	return out
 }
 
+// groupWidth is the width a table of groups has: the frame and its padding take
+// 4 columns of the screen.
+func (b *Browser) groupWidth() int {
+	return b.app.ScreenWidth() - 4
+}
+
 // fitGroups leaves out of the table of a view the columns of a table of groups
 // that don't fit the screen. A table of a row per cluster, or of one cluster,
-// is left as it is.
-func (b *Browser) fitGroups(data *model1.TableData, chg model.TableChange) {
+// is left as it is. The table runs it on all it decorates, see SetFitFn.
+func (b *Browser) fitGroups(data *model1.TableData) {
 	if b.Pin() != "" || !b.app.groupable(b.GVR()) {
 		return
 	}
-	// The frame and its padding take 4 columns.
-	b.gfit.fit(data, b.app.ScreenWidth()-4, chg.Reset)
+	b.gfit.fit(data, b.groupWidth())
+}
+
+// Draw shows the table again where the screen changed its width since the table
+// was fit to it: nothing else tells that a table that does not change needs it.
+func (b *Browser) Draw(screen tcell.Screen) {
+	if b.gfit.resized(b.groupWidth()) {
+		b.Refresh()
+	}
+	b.Table.Draw(screen)
 }
 
 // toggleGroupingCmd switches the view between a row per object and a row per
