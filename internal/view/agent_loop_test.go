@@ -493,13 +493,13 @@ func TestAgentPanelOverTheRealLoop(t *testing.T) {
 				assert.NotContains(t, scr, "\x1b")
 			})
 
-			t.Run("escape stops a running turn", func(t *testing.T) {
+			t.Run("the stop key stops a running turn", func(t *testing.T) {
 				e.model.say(reply{text: "I am thinking about it", hang: true})
 				e.ask(t, "think hard")
 				e.pump(t, "the text", func() bool { return strings.Contains(joined(e.screen()), "I am thinking") })
 				assert.True(t, e.panel().Busy())
 
-				e.panel().InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone), func(tview.Primitive) {})
+				e.panel().InputHandler()(tcell.NewEventKey(agentStopKey, 0, tcell.ModNone), func(tview.Primitive) {})
 				e.settle(t)
 				select {
 				case <-e.model.hungUp:

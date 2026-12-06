@@ -72,7 +72,7 @@ func helmPathCtx(ctx context.Context, path string) context.Context {
 	if path == "" {
 		return ctx
 	}
-	path = plainOf(path)
+	path = client.PlainPath(path)
 	ctx = context.WithValue(ctx, internal.KeyFQN, path)
 
 	return context.WithValue(ctx, internal.KeyPath, path)

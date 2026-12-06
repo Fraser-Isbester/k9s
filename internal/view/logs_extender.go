@@ -120,7 +120,7 @@ func (l *LogsExtender) logSource(path string, prev bool) (model.LogSource, rowRe
 
 func allResources(paths []string) bool {
 	for _, p := range paths {
-		if !isResourcePath(plainOf(p)) {
+		if !isResourcePath(client.PlainPath(p)) {
 			return false
 		}
 	}
@@ -161,7 +161,7 @@ func (l *LogsExtender) newMultiLog(paths []string, prev bool) (*Log, error) {
 		}
 		tailed++
 		ss = append(ss, src)
-		if plain := plainOf(p); !slices.Contains(plains, plain) {
+		if plain := client.PlainPath(p); !slices.Contains(plains, plain) {
 			plains = append(plains, plain)
 		}
 	}
