@@ -187,6 +187,55 @@ func TestFleetMetaFailureDropsTheFigure(t *testing.T) {
 	assert.Zero(t, meta.Late)
 }
 
+// An answer from before a cluster left the fleet is not taken once the
+// cluster is back, even when it has nothing newer to tell.
+func TestFleetMetaAnswerFromBeforeLeavingIsDropped(t *testing.T) {
+	c := newFleetInfo(50 * time.Millisecond)
+	gate := make(chan struct{})
+	deaf := FleetRef{
+		Name: "m", Health: fleet.Ready,
+		Load: func(context.Context) (client.ClusterMetrics, error) {
+			<-gate
+			return cpuLoad(100), nil
+		},
+		GPU: func(context.Context) (gpu.Summary, error) {
+			<-gate
+			return gpu.Summary{Alloc: 1, Total: 2}, nil
+		},
+		Version: func(context.Context) (string, error) {
+			<-gate
+			return "v-old", nil
+		},
+	}
+	hung := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	back := FleetRef{
+		Name: "m", Health: fleet.Ready,
+		Load:    func(ctx context.Context) (client.ClusterMetrics, error) { return client.ClusterMetrics{}, hung(ctx) },
+		GPU:     func(ctx context.Context) (gpu.Summary, error) { return gpu.Summary{}, hung(ctx) },
+		Version: func(ctx context.Context) (string, error) { return "", hung(ctx) },
+	}
+	other := FleetRef{Name: "o", Health: fleet.Ready, Version: ver("v1")}
+
+	c.fleetMeta(&FleetView{Members: []FleetRef{deaf, other}})
+	c.fleetMeta(&FleetView{Members: []FleetRef{other}})
+	done := make(chan *FleetMeta)
+	go func() { done <- c.fleetMeta(&FleetView{Members: []FleetRef{back, other}}) }()
+	close(gate)
+	meta := <-done
+	c.stragglers.Wait()
+
+	assert.Zero(t, meta.Measured)
+	assert.Nil(t, meta.GPU)
+	c.mx.RLock()
+	defer c.mx.RUnlock()
+	assert.NotContains(t, c.loads, "m")
+	assert.NotContains(t, c.gpus, "m")
+	assert.NotContains(t, c.versions, "m")
+}
+
 func TestRefreshCoalescesCallers(t *testing.T) {
 	c := newFleetInfo(time.Second)
 	var rounds atomic.Int32

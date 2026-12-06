@@ -387,8 +387,13 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 	}
 	c.round++
 	round := c.round
-	c.forgetLeft(v)
+	c.forgetLeft(v, round)
 	for _, m := range v.Members {
+		// Every member asked has rounds to close when it leaves, even one
+		// that never answered.
+		for _, r := range []rounds{c.loadRound, c.gpuRound, c.verRound} {
+			r[m.Name] += 0
+		}
 		if m.Load == nil || m.Health != fleet.Ready {
 			// What can't be measured now doesn't count in the fleet's load.
 			c.loadRound.take(m.Name, round, true)
@@ -438,7 +443,7 @@ wait:
 	c.mx.Lock()
 	defer c.mx.Unlock()
 	// A fetch from before a cluster left may have stored its figures meanwhile.
-	c.forgetLeft(v)
+	c.forgetLeft(v, round)
 	meta := &FleetMeta{Name: v.Name, Members: make([]FleetMember, 0, len(v.Members))}
 	for _, m := range v.Members {
 		meta.Members = append(meta.Members, FleetMember{
@@ -464,17 +469,24 @@ wait:
 
 // forgetLeft drops what was told of the clusters that are not members of v, or
 // of every cluster if v is nil: a cluster that left does not count in the
-// fleet, and one that comes back starts afresh. The lock is held.
-func (c *ClusterInfo) forgetLeft(v *FleetView) {
+// fleet, and one that comes back starts afresh. Their rounds are not dropped
+// but closed at round, which is newer than any fetch still out for them: an
+// answer from before a cluster left is not taken once it is back. The lock is
+// held.
+func (c *ClusterInfo) forgetLeft(v *FleetView, round uint64) {
 	in := make(map[string]struct{})
 	if v != nil {
 		for _, m := range v.Members {
 			in[m.Name] = struct{}{}
 		}
 	}
-	forgetOthers(c.loadRound, in)
-	forgetOthers(c.gpuRound, in)
-	forgetOthers(c.verRound, in)
+	for _, r := range []rounds{c.loadRound, c.gpuRound, c.verRound} {
+		for name := range r {
+			if _, ok := in[name]; !ok {
+				r[name] = round
+			}
+		}
+	}
 	forgetOthers(c.loads, in)
 	forgetOthers(c.gpus, in)
 	forgetOthers(c.versions, in)
@@ -725,7 +737,8 @@ func (c *ClusterInfo) refresh() {
 		} else {
 			// Out of fleet mode nothing of the members is shown or kept.
 			c.mx.Lock()
-			c.forgetLeft(nil)
+			c.round++
+			c.forgetLeft(nil, c.round)
 			c.mx.Unlock()
 		}
 	}
