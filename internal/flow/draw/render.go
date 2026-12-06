@@ -27,6 +27,8 @@ type renderer struct {
 	x0    int // content bounds, x0 inclusive, end exclusive
 	end   int
 	label map[string]string
+	// src is the words of each source of the flows, see labelSources.
+	src   map[srcKey]string
 	spark SparkFunc
 }
 
@@ -51,12 +53,9 @@ func RenderAs(s *flow.Snapshot, c Cursor, w, h int, p Palette, mode Mode) (*Canv
 
 	r := &renderer{pen: pn, s: s, p: p, mode: mode, spark: p.spark(), label: map[string]string{}}
 	for i := range s.Lanes {
-		ref := s.Lanes[i].Cluster
-		r.label[ref.Name] = ref.Name
-		if ref.Display != "" {
-			r.label[ref.Name] = ref.Display
-		}
+		r.label[s.Lanes[i].Cluster.Name] = displayName(&s.Lanes[i].Cluster)
 	}
+	r.labelSources()
 	r.cur = r.clamp(c)
 	r.frame()
 	pn.clip = image.Rect(1, 1, w-1, h-1)
@@ -79,6 +78,16 @@ func (r *renderer) clamp(c Cursor) Cursor {
 	}
 
 	return c
+}
+
+// displayName is how a cluster is named on screen: by its alias, else its
+// name. Whatever measures a name or shows it asks here.
+func displayName(c *flow.ClusterRef) string {
+	if c.Display != "" {
+		return c.Display
+	}
+
+	return c.Name
 }
 
 func (r *renderer) name(n string) string {

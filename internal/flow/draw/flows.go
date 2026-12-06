@@ -15,9 +15,8 @@ const (
 	flowIndent  = 7 // "FLOWS  "
 	weightW     = 6
 	unknownAbbr = "?"
-	unreported  = "(unreported)" // unknown traffic, when a member is called unknown
-	doubt       = "?"            // ends the name of a source that is not the member it is spelled like
-	minPrefix   = 2              // fewest characters of a cluster name in the flows line
+	doubt       = "?" // ends the name of a source that is not the member it is spelled like
+	minPrefix   = 2   // fewest characters of a cluster name in the flows line
 )
 
 // flowsHeight is the rows the flows section would like, and the fewest that
@@ -102,35 +101,58 @@ func (r *renderer) flowList(y, h int) {
 	}
 }
 
-// from is how the source of a flow is shown. A mesh ID that is ambiguous, or
-// spelled like a member, is marked: it is not that member.
+// from is how the source of a flow is shown, see labelSources.
 func (r *renderer) from(f *flow.Flow) string {
-	switch {
-	case f.Source == flow.SourceMember:
-		return r.name(f.From)
-	case f.Source == flow.SourceUnknown:
-		return r.unknownLabel()
-	case f.Source == flow.SourceAmbiguous, r.isLane(f.From) || f.From == r.unknownLabel():
-		return f.From + doubt
-	}
-
-	return f.From
+	return r.src[srcKey{f.Source, f.From}]
 }
 
-// unknownLabel is how traffic that does not say where it came from is shown:
-// not as what a member is shown as, whatever the members are called.
-func (r *renderer) unknownLabel() string {
+// labelSources words every source of the flows, once. A member is shown as its
+// lane is. Whatever else sends traffic is marked, when it is ambiguous, or when
+// its words are those of a lane, as displayed, or of another source: reading
+// it as that is the mistake. Nothing downstream goes by the words.
+func (r *renderer) labelSources() {
+	r.src = map[srcKey]string{}
+	count := map[string]int{}
+	taken := map[string]bool{}
 	for _, l := range r.label {
-		if l == flow.UnknownSource {
-			return unreported
-		}
+		count[l]++
+		taken[l] = true
 	}
+	words := func(k srcKey) string {
+		if k.kind == flow.SourceUnknown {
+			return flow.UnknownSource
+		}
 
-	return flow.UnknownSource
+		return k.name
+	}
+	var others []srcKey
+	for i := range r.s.Flows {
+		k := srcKey{r.s.Flows[i].Source, r.s.Flows[i].From}
+		if _, ok := r.src[k]; ok {
+			continue
+		}
+		if k.kind == flow.SourceMember {
+			r.src[k] = r.name(k.name)
+			continue
+		}
+		r.src[k] = ""
+		others = append(others, k)
+		count[words(k)]++
+	}
+	for _, k := range others {
+		t := words(k)
+		if k.kind == flow.SourceAmbiguous || count[t] > 1 {
+			t += doubt
+		}
+		for taken[t] {
+			t += doubt
+		}
+		taken[t] = true
+		r.src[k] = t
+	}
 }
 
-// label is a name that is shortened, with the kind of what it names: how a
-// name reads is not what it is.
+// label is a name that is shortened, with the kind of what it names.
 type label struct {
 	kind flow.SourceKind
 	text string
@@ -150,19 +172,11 @@ type srcKey struct {
 	name string
 }
 
-func (r *renderer) srcName(k srcKey) string {
-	return r.from(&flow.Flow{From: k.name, Source: k.kind})
-}
+func (r *renderer) srcName(k srcKey) string { return r.src[k] }
 
 type edgeKey struct {
 	from srcKey
 	to   string
-}
-
-func (r *renderer) isLane(name string) bool {
-	_, ok := r.label[name]
-
-	return ok
 }
 
 // sources lists who sends traffic: members first in lane order, then the

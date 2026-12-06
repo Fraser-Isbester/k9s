@@ -153,7 +153,7 @@ func TestMemberCalledUnknownIsNotUnreportedTraffic(t *testing.T) {
 	for _, sz := range sizes[1:] {
 		c, _ := Render(&s, Cursor{Pod: -1}, sz.w, sz.h, testPalette())
 		all := strings.Join(rows(c), "\n")
-		assert.Contains(t, all, "(unreported)", "%dx%d: %s", sz.w, sz.h, all)
+		assert.Contains(t, all, "unknown?", "%dx%d: %s", sz.w, sz.h, all)
 		assert.Contains(t, all, "unknown", "the member keeps its name at %dx%d", sz.w, sz.h)
 	}
 
@@ -166,4 +166,42 @@ func TestMemberCalledUnknownIsNotUnreportedTraffic(t *testing.T) {
 	}
 	assert.Contains(t, line, "?→ea 25%", "unreported traffic is ?: %s", line)
 	assert.Contains(t, line, "un→ea 75%", "the member called unknown keeps its name: %s", line)
+}
+
+// The words of a lane are its alias: an unmapped ID that reads like one is
+// marked, though it is spelled nothing like the context.
+func TestSourceSpelledLikeAnAliasIsMarked(t *testing.T) {
+	mm := []flow.Member{
+		{Ref: flow.ClusterRef{Name: "alpha", Display: "west", MeshID: "alpha"}, Synced: true},
+		{Ref: flow.ClusterRef{Name: "beta", MeshID: "beta"}, Synced: true},
+	}
+	samples := map[string]flow.Sample{
+		"beta": {Cluster: mm[1].Ref, Basis: flow.BasisRequests, State: flow.LaneLive, At: now, Inbound: map[string]float64{"west": 30, "beta": 10}},
+	}
+	s := flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, samples, nil)
+
+	for _, sz := range sizes {
+		c, _ := Render(&s, Cursor{Pod: -1}, sz.w, sz.h, testPalette())
+		all := strings.Join(rows(c), "\n")
+		want := "west?"
+		if sz.w == 80 {
+			want = "we?"
+		}
+		assert.Contains(t, all, want, "%dx%d", sz.w, sz.h)
+	}
+}
+
+// Lanes are as wide as the names they show.
+func TestLaneColumnFitsTheAliasesItShows(t *testing.T) {
+	mm := []flow.Member{
+		{Ref: flow.ClusterRef{Name: "ctx-a", Display: "production-eu", MeshID: "a"}, Synced: true},
+		{Ref: flow.ClusterRef{Name: "ctx-b", Display: "production-us", MeshID: "b"}, Synced: true},
+	}
+	s := flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, nil, nil)
+
+	c, _ := Render(&s, Cursor{Pod: -1}, 120, 40, testPalette())
+
+	all := strings.Join(rows(c), "\n")
+	assert.Contains(t, all, "production-eu")
+	assert.Contains(t, all, "production-us")
 }

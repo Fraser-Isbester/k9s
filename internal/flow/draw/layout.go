@@ -78,7 +78,7 @@ const (
 func nameWidth(s *flow.Snapshot, floor int) int {
 	w := floor
 	for i := range s.Lanes {
-		w = max(w, width(s.Lanes[i].Cluster.Name))
+		w = max(w, width(displayName(&s.Lanes[i].Cluster)))
 	}
 
 	return min(w, 16)
