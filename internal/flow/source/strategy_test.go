@@ -99,6 +99,38 @@ func TestStrategyAsksAgainAfterAProbeError(t *testing.T) {
 	assert.Equal(t, 2, first.probes, "a failure is not remembered")
 }
 
+// A tier that could speak keeps its say when it can't be probed again: what it
+// still serves of its last readings is shown, as stale, until it lets go.
+func TestStrategySamplesTheChosenTierWhenTheReprobeFails(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := &tier{basis: flow.BasisRequests, ok: true}
+	s := &source.Strategy{Tiers: []source.Source{a}, ProbeTTL: time.Minute, Now: func() time.Time { return now }}
+	s.Sample(context.Background(), target())
+
+	now = now.Add(time.Minute)
+	a.err = errors.New("connection refused")
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneLive, got.State, "what the tier says of itself, not a failure of its own making")
+	assert.Equal(t, 2, a.samples)
+	assert.Equal(t, 2, a.probes)
+}
+
+func TestStrategyReprobeErrorOfAnotherTierStaysFailed(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := &tier{basis: flow.BasisRequests, why: "none here"}
+	second := &tier{basis: flow.BasisCPU, ok: true}
+	s := &source.Strategy{Tiers: []source.Source{first, second}, ProbeTTL: time.Minute, Now: func() time.Time { return now }}
+	s.Sample(context.Background(), target())
+
+	now = now.Add(time.Minute)
+	first.err = errors.New("connection refused")
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneFailed, got.State)
+	assert.Equal(t, 1, second.samples, "the tier that was chosen is not the one that failed to answer")
+}
+
 func TestStrategyNoTierCanSpeak(t *testing.T) {
 	a := &tier{basis: flow.BasisRequests, why: "no prometheus source"}
 	b := &tier{basis: flow.BasisCPU, why: "no metrics"}

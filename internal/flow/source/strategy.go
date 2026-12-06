@@ -22,7 +22,10 @@ const DefaultProbeTTL = time.Minute
 //
 // A tier is only given up on a successful negative probe: when the probe fails,
 // the lane says so and nothing else is tried, or a cluster whose Prometheus is
-// down would silently turn into a lane of another meaning.
+// down would silently turn into a lane of another meaning. A tier that was
+// chosen before is still sampled when its probe fails, for what it can still
+// serve of its last readings is the tier's own to say, stale and for as long as
+// it allows.
 type Strategy struct {
 	// Tiers are the sources, the preferred first.
 	Tiers []Source
@@ -75,6 +78,16 @@ func (s *Strategy) recall(k choiceKey) (choice, bool) {
 	return c, true
 }
 
+// prior is the outcome of an earlier probe, however old.
+func (s *Strategy) prior(k choiceKey) (choice, bool) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	c, ok := s.chosen[k]
+
+	return c, ok
+}
+
 func (s *Strategy) remember(k choiceKey, c choice) {
 	s.mx.Lock()
 	defer s.mx.Unlock()
@@ -106,6 +119,10 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 			// is a service the mesh does not carry.
 			if errors.Is(err, client.ErrMetricsPending) {
 				return pending(&t, tier.Basis(), "")
+			}
+
+			if c, had := s.prior(k); had && c.tier == i {
+				return tier.Sample(ctx, t)
 			}
 
 			return failed(&t, tier.Basis(), "", err)
