@@ -680,4 +680,17 @@ func TestFlowCommandSelectsTheContextsItNames(t *testing.T) {
 
 		assert.Equal(t, []string{"alpha", "gamma"}, names(a))
 	})
+
+	// The service is not the namespace to go to on the new primary.
+	t.Run("with another primary", func(t *testing.T) {
+		a.gotoResource("flow shop/web @beta,gamma", "", true, true)
+
+		waitReady(t, a, 2)
+		assert.Equal(t, []string{"gamma", "beta"}, names(a), "alpha left: gamma, a member already, is the primary")
+		assert.NotContains(t, a.Config.ActiveNamespace(), "web")
+		f, ok := a.Content.Top().(*Flow)
+		require.True(t, ok, "%T", a.Content.Top())
+		assert.Equal(t, shopWeb, f.svc)
+		f.Stop()
+	})
 }

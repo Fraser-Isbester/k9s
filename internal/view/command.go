@@ -187,18 +187,22 @@ func (c *Command) flowCmd(p *cmd.Interpreter, pushCmd bool) error {
 	if !ok {
 		return errFlowNeedsService
 	}
+	// The clusters the command names are the ones the view is of, as for any
+	// other command: it is not shown of those that happen to be selected. The
+	// selection is told of them alone: what follows the command is a service
+	// here, and would be taken for the namespace to go to.
+	if ctx, ok := p.HasContext(); ok {
+		if err := c.app.useContextArg(cmd.NewInterpreter(p.Cmd() + " @" + ctx)); err != nil {
+			return err
+		}
+	}
+	// A service that is named alone is of the namespace that is active once
+	// the clusters are selected.
 	if ns == "" {
 		ns = c.app.Config.ActiveNamespace()
 	}
 	if client.IsAllNamespace(ns) || ns == "" {
 		return errFlowNeedsService
-	}
-	// The clusters the command names are the ones the view is of, as for any
-	// other command: it is not shown of those that happen to be selected.
-	if _, ok := p.HasContext(); ok {
-		if err := c.app.useContextArg(p); err != nil {
-			return err
-		}
 	}
 
 	return c.exec(p, client.FlowGVR, NewFlowOf(client.FlowGVR, flow.ServiceRef{Namespace: ns, Name: name}), true, pushCmd)
