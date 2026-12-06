@@ -30,7 +30,7 @@ func (r *renderer) flowsHeight() (want, least int) {
 		return 1, 1
 	case n == 0:
 		return 2, 2
-	case r.mode == Wide:
+	case r.matrixFits():
 		return 2 + min(len(r.sources()), maxFlowRows+2), 3
 	}
 
@@ -45,7 +45,7 @@ func (r *renderer) flows(y, h int) {
 	case len(r.s.Flows) == 0:
 		r.text(r.x0, y+1, "FLOWS", r.fg(r.p.Header))
 		r.text(r.x0+flowIndent, y+1, "none observed", r.fg(r.p.Dim))
-	case r.mode == Wide:
+	case r.matrixFits():
 		r.matrix(y+1, h-1)
 	default:
 		r.flowList(y+1, h-1)
@@ -167,15 +167,42 @@ func (r *renderer) sources() []srcKey {
 	return out
 }
 
+// matrixCols is the width of the column of sources, and of one for each lane.
+func (r *renderer) matrixCols() (fw int, widths []int) {
+	fw = 4
+	for _, s := range r.sources() {
+		fw = max(fw, width(r.srcName(s)))
+	}
+	fw = min(fw, 16)
+	widths = make([]int, len(r.s.Lanes))
+	for j := range r.s.Lanes {
+		widths[j] = max(width(r.name(r.s.Lanes[j].Cluster.Name))+2, 5) + 2
+	}
+
+	return fw, widths
+}
+
+// matrixFits is true when the matrix is wanted and every column of it is on
+// screen: there is no scrolling sideways, and a column that is cut off would
+// be a destination whose weights can't be read.
+func (r *renderer) matrixFits() bool {
+	if r.mode != Wide || len(r.s.Flows) == 0 {
+		return false
+	}
+	fw, widths := r.matrixCols()
+	used := r.x0 + flowIndent + fw + 2
+	for _, w := range widths {
+		used += w
+	}
+
+	return used <= r.end
+}
+
 // matrix is the weight of each source to each destination.
 func (r *renderer) matrix(y, h int) {
 	st, dim := r.fg(r.p.Header), r.fg(r.p.Dim)
 	srcs := r.sources()
-	fw := 4
-	for _, s := range srcs {
-		fw = max(fw, width(r.srcName(s)))
-	}
-	fw = min(fw, 16)
+	fw, widths := r.matrixCols()
 	x := r.x0 + flowIndent
 
 	weights := map[edgeKey]flow.Flow{}
@@ -186,10 +213,8 @@ func (r *renderer) matrix(y, h int) {
 	r.text(r.x0, y, "FLOWS", st)
 	r.fit(x, y, fw, "from", st)
 	cx := x + fw + 2
-	widths := make([]int, len(r.s.Lanes))
 	for j := range r.s.Lanes {
 		name := r.name(r.s.Lanes[j].Cluster.Name)
-		widths[j] = max(width(name)+2, 5) + 2
 		r.right(cx, y, widths[j], "→ "+name, st)
 		cx += widths[j]
 	}

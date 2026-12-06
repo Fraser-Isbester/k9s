@@ -11,6 +11,7 @@ import (
 
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func footer(t *testing.T, kind string) string {
@@ -107,4 +108,31 @@ func TestSharedMeshIDIsToldWhenTheLanesFillTheScreen(t *testing.T) {
 	all := strings.Join(rows(c), "\n")
 	assert.Contains(t, all, `mesh ID "Kubernetes" shared by c00, c01`)
 	assert.Contains(t, all, "c15", "the selected lane is still on screen")
+}
+
+// The matrix can't be scrolled: when its columns don't all fit, the flows are
+// listed instead, where every weight can be read.
+func TestFlowsAreListedWhenTheMatrixDoesNotFit(t *testing.T) {
+	names := make([]string, 3)
+	var mm []flow.Member
+	samples := map[string]flow.Sample{}
+	for i := range names {
+		names[i] = strings.Repeat(string(rune('a'+i)), 70)
+		mm = append(mm, flow.Member{Ref: flow.ClusterRef{Name: names[i], MeshID: names[i]}, Synced: true})
+	}
+	for i, n := range names {
+		samples[n] = flow.Sample{
+			Cluster: mm[i].Ref, Basis: flow.BasisRequests, State: flow.LaneLive, At: now,
+			Inbound: map[string]float64{n: 60, names[(i+1)%3]: 40},
+		}
+	}
+	s := flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, samples, nil)
+	require.Equal(t, Wide, LayoutFor(&s, 200, 60))
+
+	c, _ := Render(&s, Cursor{Pod: -1}, 200, 60, testPalette())
+
+	all := strings.Join(rows(c), "\n")
+	assert.Contains(t, all, "src → dst")
+	assert.NotContains(t, all, "from ")
+	assert.Contains(t, all, "40%")
 }
