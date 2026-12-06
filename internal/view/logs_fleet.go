@@ -92,7 +92,7 @@ func (l *LogsExtender) fleetLogsCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if !l.fleetLogs() {
 		return evt
 	}
-	plain := plainOf(l.GetTable().GetSelectedItem())
+	plain := client.PlainPath(l.GetTable().GetSelectedItem())
 	if !isResourcePath(plain) {
 		return nil
 	}

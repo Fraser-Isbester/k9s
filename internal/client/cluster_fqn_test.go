@@ -49,6 +49,20 @@ func TestSplitClusterFQNUnqualified(t *testing.T) {
 	assert.Equal(t, "ns/n", p)
 }
 
+func TestPlainPath(t *testing.T) {
+	uu := map[string]string{
+		"":                                  "",
+		"n":                                 "n",
+		"ns/n":                              "ns/n",
+		client.ClusterFQN("east", "ns/n"):   "ns/n",
+		client.ClusterFQN("east", "-/node"): "-/node",
+		client.ClusterFQN("east", ""):       "",
+	}
+	for in, want := range uu {
+		assert.Equal(t, want, client.PlainPath(in))
+	}
+}
+
 func TestScrubClusterSep(t *testing.T) {
 	const eks = "arn:aws:eks:us-east-1:123:cluster/prod"
 

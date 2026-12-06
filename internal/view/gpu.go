@@ -303,7 +303,7 @@ func (*GPU) enter(app *App, _ ui.Tabular, _ *client.GVR, path string) {
 
 // gpuName tells a device of a row path: its node and its index.
 func gpuName(path string) string {
-	_, p := client.SplitClusterFQN(path)
+	p := client.PlainPath(path)
 	parts := strings.Split(p, "|")
 	if len(parts) < 2 {
 		return p
