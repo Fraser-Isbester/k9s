@@ -62,9 +62,11 @@ func (a *App) grouping() bool {
 }
 
 // groupable returns true if the rows of a resource can be folded across the
-// clusters of a fleet.
+// clusters of a fleet. Only the resources whose renderer knows how are: the
+// others stay a row per cluster, with their actions.
 func (a *App) groupable(gvr *client.GVR) bool {
-	return a.isFleet() && model.IsClusterResource(gvr) && fleetgroup.Groupable(gvr, a.Config.K9s.FleetUngrouped())
+	return a.isFleet() && model.IsClusterResource(gvr) && model.HasGroupSpec(gvr) &&
+		fleetgroup.Groupable(gvr, a.Config.K9s.FleetUngrouped())
 }
 
 // setGrouping makes the views of the session show a row per object, or per

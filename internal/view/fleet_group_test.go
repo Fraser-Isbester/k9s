@@ -154,7 +154,10 @@ func TestGroupable(t *testing.T) {
 
 	assert.True(t, e.app.groupable(client.DpGVR))
 	assert.True(t, e.app.groupable(client.SvcGVR))
-	assert.True(t, e.app.groupable(widgetGVR))
+	// Only what the renderer knows how to fold is.
+	assert.False(t, e.app.groupable(widgetGVR), "custom resources")
+	assert.False(t, e.app.groupable(client.SecGVR))
+	assert.False(t, e.app.groupable(client.CmGVR))
 	assert.False(t, e.app.groupable(client.PodGVR))
 	assert.False(t, e.app.groupable(client.NodeGVR))
 	assert.False(t, e.app.groupable(client.CtGVR), "made up by k9s")
@@ -178,6 +181,7 @@ func TestFleetCtxAsksForGroupsOnlyWhenTheyApply(t *testing.T) {
 	e.app.setGrouping(true)
 	assert.NotNil(t, spec(client.DpGVR, ""))
 	assert.Nil(t, spec(client.PodGVR, ""), "pods stay as they are")
+	assert.Nil(t, spec(widgetGVR, ""), "so does what is not known to fold")
 	assert.Nil(t, spec(client.DpGVR, "default/api"), "what hangs from an object")
 	assert.Nil(t, fleetlessCtx(e), "a context that does not carry the resource")
 
@@ -209,12 +213,29 @@ func TestShiftGTogglesGrouping(t *testing.T) {
 	})
 
 	t.Run("not bound where rows are not grouped", func(t *testing.T) {
-		b := NewBrowser(client.PodGVR).(*Browser)
-		require.NoError(t, b.Init(e.ctx()))
-		b.refreshActions()
-		_, ok := b.Actions().Get(ui.KeyShiftG)
-		assert.False(t, ok)
+		for _, gvr := range []*client.GVR{client.PodGVR, client.SecGVR, widgetGVR} {
+			b := NewBrowser(gvr).(*Browser)
+			require.NoError(t, b.Init(e.ctx()))
+			b.refreshActions()
+			_, ok := b.Actions().Get(ui.KeyShiftG)
+			assert.False(t, ok, gvr.String())
+		}
 	})
+}
+
+// A resource whose renderer does not know how to fold its rows is listed per
+// cluster in a grouped session, and its rows are acted on as such.
+func TestUnfoldedResourceKeepsRowsPerCluster(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := e.browser(t, widgetGVR)
+	assert.ElementsMatch(t, []string{pathOf(cA, "default/w-alpha"), pathOf(cB, "default/w-beta")}, rowIDs(b))
+	assert.False(t, b.GetModel().(interface{ Grouped() bool }).Grouped())
+
+	selectPath(t, b, pathOf(cB, "default/w-beta"))
+	env, err := b.GetTable().defaultEnv()
+	require.NoError(t, err)
+	assert.Equal(t, cB, env["CONTEXT"])
+	assert.Equal(t, "w-beta", env["NAME"])
 }
 
 func TestGPUKeepsItsShiftG(t *testing.T) {
@@ -370,7 +391,7 @@ func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 			}
 		})
 	}
-	assert.GreaterOrEqual(t, covered, 10, "the views of the resources that fold")
+	assert.GreaterOrEqual(t, covered, 10, "the views the guard is checked on")
 }
 
 // fixedModel is a model that holds the rows of a table, whatever it lists.

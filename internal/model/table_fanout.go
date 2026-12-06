@@ -164,6 +164,14 @@ func IsClusterResource(gvr *client.GVR) bool {
 	return dao.IsK8sMeta(res) || dao.IsFleetWide(gvr)
 }
 
+// HasGroupSpec returns true if the renderer of gvr tells how the rows of an
+// object on several clusters are folded into one, see model1.GroupSpecer.
+func HasGroupSpec(gvr *client.GVR) bool {
+	_, ok := resourceMeta(gvr).Renderer.(model1.GroupSpecer)
+
+	return ok
+}
+
 // clusterPin returns the cluster the context pins the table to, if any.
 func clusterPin(ctx context.Context) string {
 	pin, _ := ctx.Value(internal.KeyClusterPin).(string)
