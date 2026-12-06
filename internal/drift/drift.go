@@ -190,19 +190,20 @@ func Compute(order []string, objs map[string][]*unstructured.Unstructured, opts 
 		n := len(order)
 		r.Present, r.Desired, r.Ready = make([]bool, n), make([]string, n), make([]string, n)
 		r.Images, r.Revs, r.Specs = make([]string, n), make([]string, n), make([]string, n)
+		ff := make([]Facet, n)
 		for i, name := range order {
 			o, ok := cc[name].workloads[k]
 			if !ok {
+				ff[i] = Facet{Desired: absent, Ready: absent, HPA: r.HPA}
 				r.Desired[i], r.Ready[i] = absent, absent
 				continue
 			}
 			r.Present[i] = true
-			r.Desired[i], r.Ready[i] = replicasOf(o)
-			r.Images[i] = imagesOf(o)
-			r.Revs[i] = revOf(o, cc[name].nsLabels[k.ns])
-			r.Specs[i] = SpecHash(o)
+			ff[i] = FacetOf(o, cc[name].nsLabels[k.ns], r.HPA)
+			r.Desired[i], r.Ready[i] = ff[i].Desired, ff[i].Ready
+			r.Images[i], r.Revs[i], r.Specs[i] = ff[i].Image, ff[i].Rev, ff[i].Spec
 		}
-		r.Classes = classify(&r)
+		r.Classes = Classify(k.kind, r.Present, ff)
 		rows = append(rows, r)
 	}
 	slices.SortFunc(rows, func(a, b Row) int {
@@ -229,26 +230,71 @@ func Compute(order []string, objs map[string][]*unstructured.Unstructured, opts 
 	return res
 }
 
-func classify(r *Row) []string {
-	var cc []string
-	if r.PresentCount() < len(r.Clusters) {
+// Facet is what a workload shows in one cluster, as far as drift is concerned.
+type Facet struct {
+	// Desired and Ready are the replicas wanted and ready.
+	Desired, Ready string
+	// Image, Rev and Spec are what the cluster runs: the images, the Istio
+	// revision and the hash of the spec.
+	Image, Rev, Spec string
+	// HPA is true if a horizontal pod autoscaler targets the workload. It
+	// answers for the workload in any cluster: Classify looks at every facet.
+	HPA bool
+}
+
+// FacetOf returns the facet of a workload, given the labels of its namespace
+// and whether an autoscaler targets it.
+func FacetOf(o *unstructured.Unstructured, nsLabels map[string]string, hpa bool) Facet {
+	d, r := replicasOf(o)
+
+	return Facet{
+		Desired: d,
+		Ready:   r,
+		Image:   imagesOf(o),
+		Rev:     revOf(o, nsLabels),
+		Spec:    SpecHash(o),
+		HPA:     hpa,
+	}
+}
+
+// Classify returns what differs between the facets of a workload of a kind,
+// one per cluster, in the order of the constants above. present tells which
+// clusters hold the workload: the facets of the others are ignored.
+func Classify(kind string, present []bool, ff []Facet) []string {
+	var (
+		cc  []string
+		hpa bool
+	)
+	for i := range ff {
+		hpa = hpa || ff[i].HPA
+	}
+	if slices.Contains(present, false) {
 		cc = append(cc, Missing)
 	}
-	if len(distinct(r.Present, r.Images)) > 1 {
+	if len(distinctOf(present, ff, func(f *Facet) string { return f.Image })) > 1 {
 		cc = append(cc, Image)
 	}
 	// What a daemon set runs follows the nodes: it has no replicas to compare.
-	if !r.HPA && r.Kind != KindDaemonSet && len(distinct(r.Present, r.Desired)) > 1 {
+	if !hpa && kind != KindDaemonSet && len(distinctOf(present, ff, func(f *Facet) string { return f.Desired })) > 1 {
 		cc = append(cc, Replicas)
 	}
-	if len(distinct(r.Present, r.Revs)) > 1 {
+	if len(distinctOf(present, ff, func(f *Facet) string { return f.Rev })) > 1 {
 		cc = append(cc, Rev)
 	}
-	if len(distinct(r.Present, r.Specs)) > 1 {
+	if len(distinctOf(present, ff, func(f *Facet) string { return f.Spec })) > 1 {
 		cc = append(cc, Spec)
 	}
 
 	return cc
+}
+
+func distinctOf(present []bool, ff []Facet, get func(*Facet) string) []string {
+	vv := make([]string, len(ff))
+	for i := range ff {
+		vv[i] = get(&ff[i])
+	}
+
+	return distinct(present, vv)
 }
 
 // hpaTarget returns the workload an autoscaler targets.

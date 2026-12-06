@@ -121,7 +121,7 @@ func (p *PortForwardExtender) portForwardContext(ctx context.Context) context.Co
 		ctx = context.WithValue(ctx, internal.KeyBenchCfg, p.App().BenchFile)
 	}
 
-	return context.WithValue(ctx, internal.KeyPath, plainOf(p.GetTable().GetSelectedItem()))
+	return context.WithValue(ctx, internal.KeyPath, client.PlainPath(p.GetTable().GetSelectedItem()))
 }
 
 // ----------------------------------------------------------------------------

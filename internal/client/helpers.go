@@ -86,6 +86,13 @@ func SplitClusterFQN(p string) (cluster, rest string) {
 	return "", p
 }
 
+// PlainPath returns the ns/name path of a possibly cluster qualified one.
+func PlainPath(id string) string {
+	_, p := SplitClusterFQN(id)
+
+	return p
+}
+
 // qualifiedRX matches the cluster qualified path in a text: the cluster, and
 // the path that follows the separator.
 var qualifiedRX = regexp.MustCompile("([^\\s\"'`(\\[,;]+)" + ClusterSep + "([^\\s\"'`)\\],;]+)")
@@ -130,8 +137,7 @@ func LocalPath(conn Connection, p string) (string, error) {
 // Namespaced converts a resource path to namespace and resource name. A cluster
 // qualifier, if any, is ignored.
 func Namespaced(p string) (ns, name string) {
-	_, p = SplitClusterFQN(p)
-	ns, name = path.Split(p)
+	ns, name = path.Split(PlainPath(p))
 
 	return strings.Trim(ns, "/"), name
 }

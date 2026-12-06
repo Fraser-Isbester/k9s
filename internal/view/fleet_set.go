@@ -358,7 +358,7 @@ func (a *App) forget(n fleet.ClusterName) {
 
 // memberOf returns true if the context is one of the fleet's, when there is a fleet.
 func (a *App) memberOf(ctx string) bool {
-	if !a.fleetMode() {
+	if !a.multiCluster() {
 		return false
 	}
 
@@ -402,7 +402,7 @@ func (a *App) useContextArg(p *cmd.Interpreter) error {
 // nothing, and the health of its session. It is blank unless the app works
 // with several clusters.
 func (a *App) fleetRole(name string) (role, health string) {
-	if !a.fleetMode() {
+	if !a.multiCluster() {
 		return "", ""
 	}
 	if !slices.Contains(a.Config.FleetSelection().Contexts, name) {
@@ -429,7 +429,7 @@ func (a *App) fleetRole(name string) (role, health string) {
 // other selected contexts, with the health the sessions already track. It is
 // nil with a single cluster.
 func (a *App) fleetView() *model.FleetView {
-	if !a.fleetMode() || a.fleet == nil {
+	if !a.multiCluster() || a.fleet == nil {
 		return nil
 	}
 	sel := a.Config.FleetSelection()

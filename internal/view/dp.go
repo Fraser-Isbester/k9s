@@ -54,7 +54,7 @@ func (d *Deploy) logOptions(path string, prev bool) (*dao.LogOptions, error) {
 		return nil, err
 	}
 
-	return podLogOptions(d.App(), plainOf(path), prev, &dp.ObjectMeta, &dp.Spec.Template.Spec), nil
+	return podLogOptions(d.App(), client.PlainPath(path), prev, &dp.ObjectMeta, &dp.Spec.Template.Spec), nil
 }
 
 func (d *Deploy) replicaSetsCmd(evt *tcell.EventKey) *tcell.EventKey {

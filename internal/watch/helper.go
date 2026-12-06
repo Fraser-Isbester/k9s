@@ -27,8 +27,7 @@ func toGVR(gvr string) schema.GroupVersionResource {
 }
 
 func namespaced(n string) (ns, res string) {
-	_, n = client.SplitClusterFQN(n)
-	ns, res = path.Split(n)
+	ns, res = path.Split(client.PlainPath(n))
 
 	return strings.Trim(ns, "/"), res
 }

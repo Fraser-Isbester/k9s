@@ -239,7 +239,7 @@ func (t *Table) GetSelectedRow(path string) *model1.Row {
 func (t *Table) DeleteMark(k string) {
 	t.Table.DeleteMark(k)
 	if t.Pin() != "" {
-		t.Table.DeleteMark(plainOf(k))
+		t.Table.DeleteMark(client.PlainPath(k))
 	}
 }
 
@@ -269,7 +269,7 @@ func (t *Table) RowPath(path string) string {
 // rowConfig returns the configuration of the connection to the cluster the
 // row of a path belongs to.
 func (t *Table) rowConfig(path string) (*client.Config, error) {
-	return t.app.rowConfig(client.ClusterFQN(t.RowCluster(path), plainOf(path)))
+	return t.app.rowConfig(client.ClusterFQN(t.RowCluster(path), client.PlainPath(path)))
 }
 
 func (t *Table) defaultEnv() (Env, error) {

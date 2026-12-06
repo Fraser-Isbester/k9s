@@ -50,6 +50,6 @@ func (v *VulnerabilityExtender) showVulCmd(*tcell.EventKey) *tcell.EventKey {
 }
 
 func (v *VulnerabilityExtender) selContext(ctx context.Context) context.Context {
-	ctx = context.WithValue(ctx, internal.KeyPath, plainOf(v.GetTable().GetSelectedItem()))
+	ctx = context.WithValue(ctx, internal.KeyPath, client.PlainPath(v.GetTable().GetSelectedItem()))
 	return context.WithValue(ctx, internal.KeyGVR, v.GVR())
 }

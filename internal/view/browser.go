@@ -210,7 +210,7 @@ func (b *Browser) SetInstance(path string) {
 // clusterTag names the cluster a view that lists one cluster only is about: the
 // one it is pinned to, else the primary.
 func (b *Browser) clusterTag() string {
-	if pin := b.Pin(); pin != "" && b.app.fleetMode() {
+	if pin := b.Pin(); pin != "" && b.app.multiCluster() {
 		return b.app.clusterLabel(pin)
 	}
 
@@ -661,7 +661,7 @@ func (b *Browser) countHiddenMarks(selections []string) int {
 		if _, ok := filtered.FindRow(sel); ok {
 			continue
 		}
-		if _, ok := filtered.FindRow(plainOf(sel)); !ok {
+		if _, ok := filtered.FindRow(client.PlainPath(sel)); !ok {
 			hidden++
 		}
 	}
@@ -951,11 +951,11 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 				b.app.Flash().Errf("Invalid nuker %T", b.accessor)
 				continue
 			}
-			if err := nuker.Delete(context.Background(), plainOf(sel), nil, dao.DefaultGrace); err != nil {
+			if err := nuker.Delete(context.Background(), client.PlainPath(sel), nil, dao.DefaultGrace); err != nil {
 				b.app.Flash().Errf("Delete failed with `%s", err)
 				continue
 			}
-			if err := b.app.factory.DeleteForwarder(plainOf(sel)); err != nil {
+			if err := b.app.factory.DeleteForwarder(client.PlainPath(sel)); err != nil {
 				b.app.Flash().Err(err)
 			}
 			b.GetTable().DeleteMark(sel)
