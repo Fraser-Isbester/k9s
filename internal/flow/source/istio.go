@@ -107,6 +107,12 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 		return failed(&t, flow.BasisRequests, src, errors.New("incomplete answer"))
 	}
 
+	// No series at all is not a rate of zero: an idle service that is scraped
+	// has samples of value zero, and one that is not has none to tell.
+	if len(aa[0].Vec) == 0 {
+		return noData(&t, flow.BasisRequests, src, "no "+spec.Metrics.Requests+" in the window")
+	}
+
 	s := flow.Sample{
 		Cluster: t.Cluster,
 		Basis:   flow.BasisRequests,
@@ -118,10 +124,14 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 		PerPod:  i.byPod(&spec, aa[2].Vec),
 	}
 	s.P50, s.P99 = latencies(aa[3].Vec)
+	// The readings are as old as the oldest of them, and as fresh as the
+	// stalest: any one of them that is served late makes the sample stale.
 	for k := range aa {
-		if aa[k].Stale != nil {
+		if aa[k].At.Before(s.At) {
+			s.At = aa[k].At
+		}
+		if aa[k].Stale != nil && s.State != flow.LaneStale {
 			s.State, s.Reason = flow.LaneStale, reasonOf(aa[k].Stale)
-			break
 		}
 	}
 

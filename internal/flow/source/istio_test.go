@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/client/prom"
@@ -57,7 +58,7 @@ func TestIstioIdleServiceIsAnObservedZero(t *testing.T) {
 	tg := target()
 	q := meshed(&tg)
 	s := sel(&tg)
-	q.on(prom.TrafficInbound(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
+	q.on(prom.TrafficInbound(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{sample(0, "source_cluster", "alpha-mesh")}})
 	q.on(prom.TrafficErrors(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
 	q.on(prom.TrafficPods(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
 	q.on(prom.TrafficLatency(spec.Metrics, s, spec.Window), reply{vec: prom.Vector{}})
@@ -65,12 +66,42 @@ func TestIstioIdleServiceIsAnObservedZero(t *testing.T) {
 	smp := newIstio(q).Sample(context.Background(), tg)
 
 	assert.Equal(t, flow.LaneLive, smp.State)
-	assert.NotNil(t, smp.Inbound)
-	assert.Empty(t, smp.Inbound)
+	assert.Equal(t, map[string]float64{"alpha-mesh": 0}, smp.Inbound)
 	assert.NotNil(t, smp.Errors)
 	assert.NotNil(t, smp.PerPod)
 	assert.False(t, smp.P50.Known(), "an idle service has no latency")
 	assert.False(t, smp.P99.Known())
+}
+
+// Sidecars that are not scraped any more still pass the probe, which looks
+// back far: no series in the window is not a rate of zero.
+func TestIstioNoSeriesIsNoDataNotZero(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{}})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneNoData, s.State)
+	assert.Equal(t, "no istio_requests_total in the window", s.Reason)
+	assert.Nil(t, s.Inbound)
+	assert.False(t, s.P50.Known())
+}
+
+func TestIstioSampleIsAsOldAsTheOldestAnswer(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	old := at.Add(-9 * time.Second)
+	q.on(prom.TrafficPods(spec.Metrics, sel(&tg), spec.Window), reply{
+		vec: prom.Vector{sample(25, "pod", "reviews-v1-abc-x1")}, at: old,
+		stale: errors.New("connection refused"),
+	})
+	q.on(prom.TrafficLatency(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{sample(12, "q", "p50")}, at: at.Add(-3 * time.Second)})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, old, s.At, "the first answer is not the age of the batch")
+	assert.Equal(t, flow.LaneStale, s.State, "a stale answer in the batch, not only the first, tells")
 }
 
 func TestIstioStaleAnswerMakesTheSampleStale(t *testing.T) {

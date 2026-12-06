@@ -46,6 +46,8 @@ type reply struct {
 	vec   prom.Vector
 	stale error
 	err   error
+	// at is when the answer was fetched, if not at.
+	at time.Time
 }
 
 // fakeQuerier answers the exact strings the prom builders make, and fails on
@@ -63,7 +65,7 @@ type fakeQuerier struct {
 
 func newQuerier() *fakeQuerier { return &fakeQuerier{replies: map[string]reply{}} }
 
-func (f *fakeQuerier) on(q string, r reply) *fakeQuerier {
+func (f *fakeQuerier) on(q string, r reply) *fakeQuerier { //nolint:gocritic // a reply is a value in a test.
 	f.replies[q] = r
 
 	return f
@@ -89,6 +91,9 @@ func (f *fakeQuerier) QueryBatch(_ context.Context, o client.Batch, qq ...string
 			return nil, r.err
 		}
 		out[i] = client.Answer{Vec: r.vec, At: at, Stale: r.stale}
+		if !r.at.IsZero() {
+			out[i].At = r.at
+		}
 	}
 
 	return out, nil

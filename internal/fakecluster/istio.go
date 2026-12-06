@@ -26,7 +26,8 @@ type IstioExporter struct {
 	Window, Lookback time.Duration
 	// Present tells whether the service reported requests within the lookback.
 	Present bool
-	// Inbound and Errors are request rates by source cluster, Pods by pod.
+	// Inbound and Errors are request rates by source cluster, Pods by pod. An
+	// idle service has rates of zero: a map with no entries is no series at all.
 	Inbound, Errors, Pods map[string]float64
 	// P50 and P99 are latencies in milliseconds.
 	P50, P99 float64
