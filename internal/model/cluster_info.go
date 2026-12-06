@@ -387,6 +387,7 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 	}
 	c.round++
 	round := c.round
+	c.forgetLeft(v)
 	for _, m := range v.Members {
 		if m.Load == nil || m.Health != fleet.Ready {
 			// What can't be measured now doesn't count in the fleet's load.
@@ -436,6 +437,8 @@ wait:
 
 	c.mx.Lock()
 	defer c.mx.Unlock()
+	// A fetch from before a cluster left may have stored its figures meanwhile.
+	c.forgetLeft(v)
 	meta := &FleetMeta{Name: v.Name, Members: make([]FleetMember, 0, len(v.Members))}
 	for _, m := range v.Members {
 		meta.Members = append(meta.Members, FleetMember{
@@ -457,6 +460,34 @@ wait:
 	}
 
 	return meta
+}
+
+// forgetLeft drops what was told of the clusters that are not members of v, or
+// of every cluster if v is nil: a cluster that left does not count in the
+// fleet, and one that comes back starts afresh. The lock is held.
+func (c *ClusterInfo) forgetLeft(v *FleetView) {
+	in := make(map[string]struct{})
+	if v != nil {
+		for _, m := range v.Members {
+			in[m.Name] = struct{}{}
+		}
+	}
+	forgetOthers(c.loadRound, in)
+	forgetOthers(c.gpuRound, in)
+	forgetOthers(c.verRound, in)
+	forgetOthers(c.loads, in)
+	forgetOthers(c.gpus, in)
+	forgetOthers(c.versions, in)
+	forgetOthers(c.answered, in)
+}
+
+// forgetOthers deletes the entries of held whose name is not in keep.
+func forgetOthers[V any](held map[string]V, keep map[string]struct{}) {
+	for name := range held {
+		if _, ok := keep[name]; !ok {
+			delete(held, name)
+		}
+	}
 }
 
 // setLoad tells the load of the fleet in its meta. The lock is held.
@@ -691,6 +722,11 @@ func (c *ClusterInfo) refresh() {
 			} else {
 				data.Cpu, data.Mem = 0, 0
 			}
+		} else {
+			// Out of fleet mode nothing of the members is shown or kept.
+			c.mx.Lock()
+			c.forgetLeft(nil)
+			c.mx.Unlock()
 		}
 	}
 	data.K9sVer = c.version

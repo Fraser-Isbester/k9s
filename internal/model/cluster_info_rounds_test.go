@@ -218,3 +218,120 @@ func TestRefreshCoalescesCallers(t *testing.T) {
 
 	assert.Equal(t, int32(2), rounds.Load(), "the callers that came meanwhile share one more round")
 }
+
+func member(name string, cpu int64, gpus int) FleetRef {
+	return FleetRef{
+		Name: name, Health: fleet.Ready, Version: ver("v1"),
+		Load: func(context.Context) (client.ClusterMetrics, error) { return cpuLoad(cpu), nil },
+		GPU:  func(context.Context) (gpu.Summary, error) { return gpu.Summary{Total: gpus}, nil },
+	}
+}
+
+// A cluster that leaves the fleet no longer counts, and is not shown as late.
+func TestFleetMetaShrinkForgetsTheLeaver(t *testing.T) {
+	c := newFleetInfo(time.Second)
+	a, b, x := member("a", 100, 4), member("b", 200, 4), member("x", 900, 8)
+
+	meta := c.fleetMeta(&FleetView{Members: []FleetRef{a, b, x}})
+	require.Equal(t, 3, meta.Measured)
+	require.Equal(t, 40, meta.Cpu)
+	require.Equal(t, 16, meta.GPU.Total)
+
+	for range 2 {
+		meta = c.fleetMeta(&FleetView{Members: []FleetRef{a, b}})
+		assert.Equal(t, 2, meta.Measured)
+		assert.Zero(t, meta.Late)
+		assert.Equal(t, 15, meta.Cpu)
+		require.NotNil(t, meta.GPU)
+		assert.Equal(t, 8, meta.GPU.Total)
+		assert.Equal(t, 2, meta.GPU.Reporting)
+		assert.Zero(t, meta.GPU.Late)
+	}
+}
+
+// An answer from before a cluster left that comes during a later round does
+// not count it again.
+func TestFleetMetaStragglerOfLeaverIsDropped(t *testing.T) {
+	c := newFleetInfo(50 * time.Millisecond)
+	gate, wrote := make(chan struct{}), make(chan struct{})
+	x := FleetRef{
+		Name: "x", Health: fleet.Ready,
+		Load: func(context.Context) (client.ClusterMetrics, error) {
+			<-gate
+			return cpuLoad(900), nil
+		},
+		GPU: func(context.Context) (gpu.Summary, error) { return gpu.Summary{Total: 8}, nil },
+		Version: func(context.Context) (string, error) {
+			close(wrote)
+			return "v-old", nil
+		},
+	}
+	a := member("a", 100, 4)
+
+	c.fleetMeta(&FleetView{Members: []FleetRef{a, x}})
+
+	// The straggler stores its figures while the next round runs.
+	c.fetchTimeout = 5 * time.Second
+	unblock := a
+	unblock.Load = func(context.Context) (client.ClusterMetrics, error) {
+		close(gate)
+		<-wrote
+		return cpuLoad(100), nil
+	}
+	meta := c.fleetMeta(&FleetView{Members: []FleetRef{unblock}})
+	c.stragglers.Wait()
+	assert.Equal(t, 1, meta.Measured)
+	assert.Zero(t, meta.Late)
+	assert.Equal(t, 10, meta.Cpu)
+	require.NotNil(t, meta.GPU)
+	assert.Equal(t, 4, meta.GPU.Total)
+	assert.Zero(t, meta.GPU.Late)
+
+	meta = c.fleetMeta(&FleetView{Members: []FleetRef{a}})
+	assert.Equal(t, 1, meta.Measured)
+	assert.Zero(t, meta.Late)
+}
+
+// A cluster that leaves and comes back does not show what it told before it
+// left.
+func TestFleetMetaRejoinStartsAfresh(t *testing.T) {
+	c := newFleetInfo(50 * time.Millisecond)
+	a, x := member("a", 100, 4), member("x", 900, 8)
+	x.Version = ver("v-old")
+
+	require.Equal(t, 2, c.fleetMeta(&FleetView{Members: []FleetRef{a, x}}).Measured)
+	c.fleetMeta(&FleetView{Members: []FleetRef{a}})
+
+	hung := x
+	hung.Load = func(ctx context.Context) (client.ClusterMetrics, error) {
+		<-ctx.Done()
+		return client.ClusterMetrics{}, ctx.Err()
+	}
+	hung.GPU = func(ctx context.Context) (gpu.Summary, error) {
+		<-ctx.Done()
+		return gpu.Summary{}, ctx.Err()
+	}
+	hung.Version = func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	meta := c.fleetMeta(&FleetView{Members: []FleetRef{a, hung}})
+	c.stragglers.Wait()
+	assert.Empty(t, meta.Members[1].Version, "the version from before it left is gone")
+	require.NotNil(t, meta.GPU)
+	assert.Equal(t, 4, meta.GPU.Total)
+	assert.Zero(t, meta.GPU.Late)
+	c.mx.RLock()
+	_, held := c.loads["x"]
+	c.mx.RUnlock()
+	assert.False(t, held, "the load from before it left is gone")
+
+	x.Load = func(context.Context) (client.ClusterMetrics, error) { return cpuLoad(500), nil }
+	x.Version = ver("v-new")
+	meta = c.fleetMeta(&FleetView{Members: []FleetRef{a, x}})
+	assert.Equal(t, 2, meta.Measured)
+	assert.Zero(t, meta.Late)
+	assert.Equal(t, 30, meta.Cpu)
+	assert.Equal(t, "v-new", meta.Members[1].Version)
+	assert.Equal(t, 12, meta.GPU.Total)
+}
