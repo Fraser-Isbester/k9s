@@ -369,6 +369,38 @@ func TestTotalSaysWhatALackingClusterLeavesOut(t *testing.T) {
 	assert.Equal(t, "2/3?", out.Upserts[0].Fields[4])
 }
 
+// What a cluster that could not be listed is cached to lack is not known to be
+// lacking: it may have the object by now.
+func TestStaleClusterWithoutTheObjectIsUncertain(t *testing.T) {
+	g := New(testSpec, []string{"east", "west"})
+	id := GroupID(Key{NS: "d", Name: "api"})
+	parts := []Part{
+		part("east", 1, row("d", "other", "1/1", "ClusterIP", 1)),
+		{Cluster: "west", State: PartStale, Header: testHeader, Ver: 1, HVer: 1},
+	}
+	g.Update(parts)
+
+	// East then creates api, and west is still not listed.
+	parts[0] = part("east", 2, row("d", "other", "1/1", "ClusterIP", 1), row("d", "api", "1/1", "ClusterIP", 1))
+	parts[0].Delta = &Delta{From: 1, Changed: model1.Rows{parts[0].Rows[1]}}
+	out := g.Update(parts)
+
+	api := byID(out.Upserts)[id]
+	assert.Equal(t, "east|west?", api.Fields[0])
+	assert.Equal(t, "east(1/1)|west(?)", api.Fields[1])
+	assert.Equal(t, "1/1?", api.Fields[4], "the total is of east alone")
+	mm, ok := g.Members(id)
+	require.True(t, ok)
+	assert.Equal(t, Unknown, mm[1].State)
+
+	// Listed again, west tells.
+	parts[1] = part("west", 2)
+	out = g.Update(parts)
+	assert.Equal(t, "east", byID(out.Upserts)[id].Fields[0])
+	mm, _ = g.Members(id)
+	assert.Equal(t, Absent, mm[1].State)
+}
+
 func TestGroupable(t *testing.T) {
 	uu := map[string]struct {
 		gvr   *client.GVR

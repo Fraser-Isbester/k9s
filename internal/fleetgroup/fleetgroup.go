@@ -122,7 +122,8 @@ const (
 	Stale
 	// Absent means the cluster was listed and has no such object.
 	Absent
-	// Unknown means the cluster has not been listed.
+	// Unknown means the cluster has not been listed, or could not be and had no
+	// row of the object when it was.
 	Unknown
 )
 
@@ -261,6 +262,8 @@ func (g *Grouper) Members(id string) ([]Member, bool) {
 			if c.state == PartStale {
 				m.State = Stale
 			}
+		case g.uncertain(ci):
+			m.State = Unknown
 		default:
 			m.State = Absent
 		}
@@ -578,7 +581,7 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 			m := &gr.mem[ci]
 			g.present[ci], g.vals[ci] = false, ""
 			if !m.ok {
-				if g.cs[ci].state == PartUnknown {
+				if g.uncertain(ci) {
 					g.vals[ci] = model1.Unknown
 				}
 				continue
@@ -604,7 +607,7 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 		m := &gr.mem[ci]
 		label := g.label(ci)
 		if !m.ok {
-			if g.cs[ci].state == PartUnknown {
+			if g.uncertain(ci) {
 				names = append(names, label+model1.Unknown)
 				if l.byCol >= 0 {
 					by = append(by, label+"("+model1.Unknown+")")
@@ -647,6 +650,16 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 	}
 
 	return row
+}
+
+// uncertain tells that a cluster that holds no row of an object may still have
+// it: it has no rows to show, or those it shows are old. This costs nothing per
+// row, it is read off the state of the cluster; a cluster that changes state
+// has all its groups aggregated again, as it always did.
+func (g *Grouper) uncertain(ci int) bool {
+	st := g.cs[ci].state
+
+	return st == PartUnknown || st == PartStale
 }
 
 func (g *Grouper) label(ci int) string {
