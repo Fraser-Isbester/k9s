@@ -545,3 +545,29 @@ func TestQueryBatchStaleGuardMakesTheAnswersStale(t *testing.T) {
 	require.Error(t, aa[0].Stale, "fresh itself, and no fresher than its guard")
 	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
 }
+
+// An access check that got no answer is not a no: asked again it still says it
+// got none, and it is answered once the cluster is.
+func TestCanIDoesNotTakeAFailedCheckForADenial(t *testing.T) {
+	c := fakecluster.New(t, fakecluster.Options{Name: "c1"})
+	conn, err := client.NewConnection(fakecluster.Config(t, fakecluster.Kubeconfig(t, c), "c1"), slog.Default())
+	require.NoError(t, err)
+
+	c.SetReachable(false)
+	ok, err := conn.CanI("default", client.PodGVR, "", client.ListAccess)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, client.ErrAccessDenied)
+	assert.False(t, ok)
+
+	c.SetReachable(true)
+	ok, err = conn.CanI("default", client.PodGVR, "", client.ListAccess)
+	require.Error(t, err, "not asked again right away, and not a no either")
+	require.NotErrorIs(t, err, client.ErrAccessDenied)
+	assert.False(t, ok)
+
+	c.Deny("list", "pods")
+	_, err = conn.CanI("default", client.SvcGVR, "", client.ListAccess)
+	require.NoError(t, err)
+	_, err = conn.CanI("kube-system", client.PodGVR, "", client.ListAccess)
+	require.ErrorIs(t, err, client.ErrAccessDenied)
+}

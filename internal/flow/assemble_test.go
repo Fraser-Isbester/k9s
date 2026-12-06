@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -469,4 +470,26 @@ func withoutStale(f Flow) Flow {
 	f.Stale = false
 
 	return f
+}
+
+// A figure that is no load leaves the pod unmeasured, and the heat of the
+// others is what it would be without it.
+func TestPodCellsDropFiguresThatAreNoLoad(t *testing.T) {
+	pods := []PodInfo{{Name: "a", Ready: true}, {Name: "b", Ready: true}, {Name: "c", Ready: true}, {Name: "d", Ready: true}}
+	cells := podCells(pods, map[string]float64{"a": 100, "b": -100, "c": math.NaN(), "d": math.Inf(1)})
+
+	require.Len(t, cells, 4)
+	assert.True(t, cells[0].Value.Known())
+	for _, c := range cells[1:] {
+		assert.False(t, c.Value.Known(), c.Name)
+	}
+
+	s := Snapshot{Lanes: []Lane{{Basis: BasisRequests, Pods: cells}}}
+	applyHeat(&s)
+	for _, c := range s.Lanes[0].Pods {
+		if h, ok := c.Heat.Get(); ok {
+			assert.GreaterOrEqual(t, h, 0.0, c.Name)
+			assert.LessOrEqual(t, h, 1.0, c.Name)
+		}
+	}
 }

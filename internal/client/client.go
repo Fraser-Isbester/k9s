@@ -28,8 +28,11 @@ import (
 )
 
 const (
-	cacheSize     = 100
-	cacheExpiry   = 5 * time.Minute
+	cacheSize   = 100
+	cacheExpiry = 5 * time.Minute
+	// failedExpiry is how long an access check that got no answer is not
+	// asked again.
+	failedExpiry  = 10 * time.Second
 	cacheMXAPIKey = "metricsAPI"
 	serverVersion = "serverVersion"
 	cacheNSKey    = "validNamespaces"
@@ -199,6 +202,9 @@ func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth
 		if auth, ok = v.(bool); ok {
 			return auth, nil
 		}
+		if failed, ok := v.(error); ok {
+			return false, failed
+		}
 	}
 
 	clog := a.log.With(slogs.Subsys, "can")
@@ -228,7 +234,9 @@ func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth
 		}
 		if err != nil {
 			clog.Warn("Auth request failed", slogs.Error, err)
-			a.cache.Add(key, false, cacheExpiry)
+			// Kept as what it is, and briefly: a check that was not answered
+			// is not a no, and must not read as one for as long as a no does.
+			a.cache.Add(key, err, failedExpiry)
 			return auth, err
 		}
 		if !resp.Status.Allowed {

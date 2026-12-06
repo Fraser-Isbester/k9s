@@ -321,7 +321,11 @@ func (r *renderer) cell(x, y, lane, pod int) {
 	case !pc.Ready:
 		glyph, color = '!', r.p.Warn
 	case ok:
-		step := min(int(h*float64(heatSteps)), heatSteps-1)
+		// Whatever the snapshot holds, the step is one there is a glyph for.
+		step := 0
+		if h > 0 {
+			step = min(int(h*float64(heatSteps)), heatSteps-1)
+		}
 		glyph, color = heatGlyphs[step], r.p.Heat[step]
 	}
 	st := r.fg(color)
