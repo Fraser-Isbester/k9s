@@ -471,3 +471,27 @@ func TestFlowDrawsWideNamesWithoutBreakingTheFrame(t *testing.T) {
 		}
 	}
 }
+
+// The marks that combine with a letter reach the screen with it.
+func TestFlowDrawsCombiningMarks(t *testing.T) {
+	e := flowApp(t)
+	f := flowView(t, e)
+	s := snapshotOf()
+	s.Lanes[0].Cluster.Display = "région"
+	f.setSnapshot(s)
+
+	scr := tcell.NewSimulationScreen("")
+	require.NoError(t, scr.Init())
+	defer scr.Fini()
+	scr.SetSize(120, 40)
+	f.SetRect(0, 0, 120, 40)
+	f.Draw(scr)
+	scr.Show()
+
+	cells, _, _ := scr.GetContents()
+	var found bool
+	for _, c := range cells {
+		found = found || string(c.Runes) == "é"
+	}
+	assert.True(t, found, "the accent is on the e")
+}

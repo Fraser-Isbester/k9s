@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/derailed/k9s/internal/flow"
+	"github.com/derailed/tcell/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -115,4 +116,20 @@ func lastDigitColumn(c *Canvas, y int) int {
 	}
 
 	return last
+}
+
+// A combining mark goes on the rune before it: it takes no cell, and is not
+// lost.
+func TestCombiningMarksStayWithTheirRune(t *testing.T) {
+	p := newPen(8, 1, tcell.StyleDefault)
+
+	p.text(0, 0, "é世́x", tcell.StyleDefault)
+
+	assert.Equal(t, Cell{R: 'e', Comb: "́"}, p.c.At(0, 0))
+	assert.Equal(t, Cell{R: '世', Comb: "́"}, p.c.At(1, 0))
+	assert.Equal(t, rune(0), p.c.At(2, 0).R, "the second cell of the wide rune")
+	assert.Equal(t, Cell{R: 'x'}, p.c.At(3, 0))
+
+	p.put(0, 0, 'a', tcell.StyleDefault)
+	assert.Equal(t, Cell{R: 'a'}, p.c.At(0, 0), "a rune painted over takes its marks with it")
 }

@@ -14,10 +14,12 @@ import (
 )
 
 // Cell is one painted position. R is 0 in the cell that the wide rune before
-// it covers: that cell is not painted of its own.
+// it covers: that cell is not painted of its own. Comb holds the combining
+// marks that go on R.
 type Cell struct {
-	R rune
-	S tcell.Style
+	R    rune
+	Comb string
+	S    tcell.Style
 }
 
 // Canvas is a W x H grid of cells, row by row.
@@ -68,6 +70,7 @@ func (p *pen) put(x, y int, r rune, st tcell.Style) {
 	w := cells(r)
 	switch {
 	case w == 0:
+		p.combine(x-1, y, r)
 		return
 	case !(image.Point{X: x, Y: y}).In(p.clip):
 		return
@@ -79,6 +82,21 @@ func (p *pen) put(x, y int, r rune, st tcell.Style) {
 	p.c.Cells[y*p.c.W+x] = Cell{R: r, S: st}
 	if w == 2 {
 		p.c.Cells[y*p.c.W+x+1] = Cell{S: st}
+	}
+}
+
+// combine puts a mark on the rune painted at x, which is the cell before the
+// one where the mark would have been painted. A mark with nothing under it, or
+// out of the clip, has nothing to go on.
+func (p *pen) combine(x, y int, mark rune) {
+	if x >= 0 && p.c.Cells[y*p.c.W+x].R == 0 {
+		x-- // the second cell of a wide rune
+	}
+	if !(image.Point{X: x, Y: y}).In(p.clip) {
+		return
+	}
+	if c := &p.c.Cells[y*p.c.W+x]; c.R != 0 {
+		c.Comb += string(mark)
 	}
 }
 

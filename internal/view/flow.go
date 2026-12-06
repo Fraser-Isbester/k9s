@@ -152,7 +152,7 @@ func (f *Flow) Draw(screen tcell.Screen) {
 				// The second cell of a wide rune: the screen has it already.
 				continue
 			}
-			screen.SetContent(x+cx, y+cy, cell.R, nil, cell.S)
+			screen.SetContent(x+cx, y+cy, cell.R, []rune(cell.Comb), cell.S)
 		}
 	}
 }
