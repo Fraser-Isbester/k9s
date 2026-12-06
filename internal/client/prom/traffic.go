@@ -53,6 +53,13 @@ func TrafficPresent(m TrafficMetrics, s TrafficSel, lookback time.Duration) stri
 	return "group(present_over_time(" + m.Requests + s.selector() + "[" + duration(lookback) + "]))"
 }
 
+// TrafficDestinations counts the clusters whose sidecars report requests to
+// the service: more than one, and a selector that names no cluster reads them
+// all as one.
+func TrafficDestinations(m TrafficMetrics, s TrafficSel, w time.Duration) string {
+	return "count(count by (destination_cluster) (present_over_time(" + m.Requests + s.selector() + "[" + duration(w) + "])))"
+}
+
 // TrafficInbound is the request rate per source cluster.
 func TrafficInbound(m TrafficMetrics, s TrafficSel, w time.Duration) string {
 	return "sum by (source_cluster) (rate(" + m.Requests + s.selector() + "[" + duration(w) + "]))"

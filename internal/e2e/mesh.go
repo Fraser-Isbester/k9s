@@ -77,7 +77,7 @@ func endpointSlice(ns, service string, ready ...bool) *unstructured.Unstructured
 	sl.SetLabels(map[string]string{"kubernetes.io/service-name": service})
 	eps := make([]any, len(ready))
 	for i, r := range ready {
-		eps[i] = map[string]any{"nodeName": "n1", "addresses": []any{"10.0.0.1"}, "conditions": map[string]any{"ready": r}}
+		eps[i] = map[string]any{"nodeName": "n1", "addresses": []any{"10.0.0.1"}, "conditions": map[string]any{keyReady: r}}
 	}
 	sl.Object["endpoints"] = eps
 
@@ -104,4 +104,38 @@ func SeedDestinationRule(c *fakecluster.Cluster, ns, name, host string, locality
 	r := fakecluster.NewObject(keyNetworks, "DestinationRule", ns, name)
 	r.Object["spec"] = map[string]any{"host": host, "trafficPolicy": tp}
 	c.Add(r)
+}
+
+// SeedSelectorService adds a service that selects the pods labeled as told,
+// with no endpoints of its own.
+func SeedSelectorService(c *fakecluster.Cluster, ns, name string, selector map[string]string) {
+	sel := make(map[string]any, len(selector))
+	for k, v := range selector {
+		sel[k] = v
+	}
+	svc := fakecluster.NewObject("v1", "Service", ns, name)
+	svc.Object["spec"] = map[string]any{"selector": sel}
+	c.Add(fakecluster.NewObject("v1", "Namespace", "", ns), svc)
+}
+
+// SidecarPod returns a running pod with the labels and an Istio sidecar, ready or not.
+func SidecarPod(ns, name string, labels map[string]string, ready bool) *unstructured.Unstructured {
+	const proxy = "docker.io/istio/proxyv2:1.22.3"
+
+	p := RunningPod(ns, name)
+	p.SetLabels(labels)
+	spec, _ := p.Object["spec"].(map[string]any)
+	st, _ := p.Object["status"].(map[string]any)
+	spec[keyContainers] = append(spec[keyContainers].([]any), map[string]any{keyName: "istio-proxy", keyImage: proxy})
+	cond := "False"
+	if ready {
+		cond = "True"
+	}
+	st["conditions"] = []any{map[string]any{"type": "Ready", "status": cond}}
+	st["containerStatuses"] = append(st["containerStatuses"].([]any), map[string]any{
+		keyName: "istio-proxy", keyReady: ready, "restartCount": int64(0), keyImage: proxy,
+		"state": map[string]any{"running": map[string]any{}},
+	})
+
+	return p
 }

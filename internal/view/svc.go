@@ -37,7 +37,7 @@ func NewService(gvr *client.GVR) ResourceViewer {
 	s := Service{
 		ResourceViewer: NewPortForwardExtender(
 			NewOwnerExtender(
-				NewTrafficExtender(NewLogsExtender(NewBrowser(gvr), nil)),
+				NewTrafficExtender(NewFlowExtender(NewLogsExtender(NewBrowser(gvr), nil))),
 			),
 		),
 	}
@@ -56,13 +56,18 @@ func (s *Service) bindKeys(aa *ui.KeyActions) {
 }
 
 func (s *Service) showPods(a *App, _ ui.Tabular, _ *client.GVR, path string) {
+	showServicePods(a, s.GVR(), path)
+}
+
+// showServicePods shows the pods a service selects, on the cluster it is of.
+func showServicePods(a *App, gvr *client.GVR, path string) {
 	f, plain, err := a.factoryFor(path)
 	if err != nil {
 		a.Flash().Err(err)
 		return
 	}
 	var res dao.Service
-	res.Init(f, s.GVR())
+	res.Init(f, gvr)
 
 	svc, err := res.GetInstance(plain)
 	if err != nil {

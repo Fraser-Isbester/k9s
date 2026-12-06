@@ -14,6 +14,7 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/view/cmd"
@@ -180,6 +181,33 @@ func (c *Command) xrayCmd(p *cmd.Interpreter, pushCmd bool) error {
 	return c.exec(p, client.XGVR, NewXray(gvr), true, pushCmd)
 }
 
+// flowCmd shows where the traffic of a service comes in across the fleet.
+func (c *Command) flowCmd(p *cmd.Interpreter, pushCmd bool) error {
+	ns, name, ok := p.FlowArgs()
+	if !ok {
+		return errFlowNeedsService
+	}
+	// The clusters the command names are the ones the view is of, as for any
+	// other command: it is not shown of those that happen to be selected. The
+	// selection is told of them alone: what follows the command is a service
+	// here, and would be taken for the namespace to go to.
+	if ctx, ok := p.HasContext(); ok {
+		if err := c.app.useContextArg(cmd.NewInterpreter(p.Cmd() + " @" + ctx)); err != nil {
+			return err
+		}
+	}
+	// A service that is named alone is of the namespace that is active once
+	// the clusters are selected.
+	if ns == "" {
+		ns = c.app.Config.ActiveNamespace()
+	}
+	if client.IsAllNamespace(ns) || ns == "" {
+		return errFlowNeedsService
+	}
+
+	return c.exec(p, client.FlowGVR, NewFlowOf(client.FlowGVR, flow.ServiceRef{Namespace: ns, Name: name}), true, pushCmd)
+}
+
 // Run execs the command by showing associated display.
 func (c *Command) run(p *cmd.Interpreter, fqn string, clearStack, pushCmd bool) error {
 	return c.runPinned(p, fqn, "", clearStack, pushCmd)
@@ -257,7 +285,13 @@ func (c *Command) defaultCmd(isRoot bool) error {
 		return c.run(p.Reset(defCmd, ""), "", true, true)
 	}
 
-	if err := c.run(p, "", true, true); err != nil {
+	run := func() error { return c.run(p, "", true, true) }
+	if p.IsFlowCmd() {
+		// The flow command is a special one, whose failure is told only on
+		// screen: it may be refused, outside a fleet.
+		run = func() error { return c.flowCmd(p, true) }
+	}
+	if err := run(); err != nil {
 		slog.Error("Command exec failed. Using default command",
 			slogs.Command, p.GetLine(),
 			slogs.Error, err,
@@ -293,6 +327,10 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 		if cat, sub, ok := p.RBACArgs(); !ok {
 			c.app.Flash().Errf("Invalid command. Use `can [u|g|s]:xxx`")
 		} else if err := c.app.inject(NewPolicy(c.app, cat, sub), true); err != nil {
+			c.app.Flash().Err(err)
+		}
+	case p.IsFlowCmd():
+		if err := c.flowCmd(p, pushCmd); err != nil {
 			c.app.Flash().Err(err)
 		}
 	case p.IsAgentCmd():
@@ -409,12 +447,14 @@ func (c *Command) exec(p *cmd.Interpreter, gvr *client.GVR, comp model.Component
 	}
 	comp.SetCommand(p)
 
+	if err := c.app.inject(comp, clearStack); err != nil {
+		return err
+	}
+	// Only a view that showed is the one to start with next time: one that
+	// refused to would leave the next start with nothing.
 	if clearStack {
 		v := contextRX.ReplaceAllString(p.GetLine(), "")
 		c.app.Config.SetActiveView(v)
-	}
-	if err := c.app.inject(comp, clearStack); err != nil {
-		return err
 	}
 	if pushCmd {
 		c.app.cmdHistory.Push(p.GetLine())

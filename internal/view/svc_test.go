@@ -174,5 +174,11 @@ func TestServiceNew(t *testing.T) {
 
 	require.NoError(t, s.Init(makeCtx(t)))
 	assert.Equal(t, "Services", s.Name())
-	assert.Len(t, s.Hints(), 13)
+	hh := s.Hints()
+	assert.Len(t, hh, 14)
+	for _, h := range hh {
+		if h.Mnemonic == "Shift-I" {
+			assert.False(t, h.Visible, "outside a fleet, the key of the flow view has no hint")
+		}
+	}
 }

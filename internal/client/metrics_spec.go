@@ -140,6 +140,12 @@ func (s *TrafficSpec) Normalized() TrafficSpec {
 	return n
 }
 
+// StaleWindow is how long the source serves its last good answer when it
+// fails or is slow, defaults applied.
+func (s *MetricsSpec) StaleWindow() time.Duration {
+	return s.normalized().StaleAfter
+}
+
 // normalized returns a copy of s with every unset knob defaulted. Fallback is
 // left alone: it is on by default, which only the config layer can tell.
 func (s *MetricsSpec) normalized() *MetricsSpec {
