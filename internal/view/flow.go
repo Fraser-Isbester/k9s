@@ -73,6 +73,11 @@ func (f *Flow) Init(ctx context.Context) error {
 	if f.app, err = extractApp(ctx); err != nil {
 		return err
 	}
+	// Every way into the view, the keys and the commands, ends up here.
+	if !f.app.isFleet() {
+		f.app.Flash().Err(errFlowNeedsFleet)
+		return errFlowNeedsFleet
+	}
 	if f.svc.Name == "" {
 		f.app.Flash().Err(errFlowNeedsService)
 		return errFlowNeedsService

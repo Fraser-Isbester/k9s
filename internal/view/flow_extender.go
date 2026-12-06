@@ -4,6 +4,8 @@
 package view
 
 import (
+	"errors"
+
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/ui"
@@ -55,7 +57,9 @@ func showFlow(app *App, path string) *tcell.EventKey {
 		return nil
 	}
 
-	if err := app.inject(NewFlowOf(client.FlowGVR, flow.ServiceRef{Namespace: ns, Name: name}), false); err != nil {
+	// The view flashes the refusals of its own: once is enough.
+	err := app.inject(NewFlowOf(client.FlowGVR, flow.ServiceRef{Namespace: ns, Name: name}), false)
+	if err != nil && !errors.Is(err, errFlowNeedsFleet) {
 		app.Flash().Err(err)
 	}
 

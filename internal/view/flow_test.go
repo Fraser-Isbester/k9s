@@ -111,6 +111,30 @@ func TestFlowCommandOpensTheView(t *testing.T) {
 	})
 }
 
+// A single cluster has no fleet to follow a service across: whichever way the
+// view is asked for, it says so instead of showing one lane.
+func TestFlowIsRefusedOutsideAFleet(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	a := e.app
+	require.NoError(t, a.Config.SetActiveNamespace("shop"))
+	before := a.Content.Top()
+
+	for name, open := range map[string]func(){
+		"command": func() { a.gotoResource("flow shop/web", "", true, true) },
+		"alias":   func() { a.gotoResource("inbound web", "", true, true) },
+		"key":     func() { showFlow(a, "shop/web") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			open()
+
+			assert.Equal(t, before, a.Content.Top())
+			m := nextFlash(t, a)
+			assert.Equal(t, model.FlashErr, m.Level)
+			assert.Contains(t, m.Text, "start k9s with several contexts")
+		})
+	}
+}
+
 func TestShiftIShowsTheInboundTrafficOfTheService(t *testing.T) {
 	e := flowApp(t)
 	a := e.app
