@@ -317,6 +317,42 @@ func TestPulseFleetLoadAsksALateClusterAgain(t *testing.T) {
 	}
 }
 
+// A cluster that was out when the load was sampled is measured as soon as it
+// is back, not a minute later.
+func TestPulseFleetLoadIsSampledAgainWhenAClusterIsBack(t *testing.T) {
+	e := newPulseEnv(t)
+	e.cc["stage"].SetReachable(false)
+	stage := e.fl.Sessions()[1]
+	for range 10 {
+		stage.Check()
+	}
+	require.NotEqual(t, fleet.Ready, stage.Health())
+	load := func(context.Context, *fleet.Session, string) (client.ClusterMetrics, error) {
+		return client.ClusterMetrics{UsedCPU: 1000, AllocCPU: 4000}, nil
+	}
+	p := newPulse()
+	p.SetFleetTimings(0, load)
+	ctx, cancel := context.WithCancel(pulseCtx(e))
+	defer cancel()
+	hc, mc, cc, err := p.Watch(ctx)
+	require.NoError(t, err)
+	drainPulse(hc, cc)
+
+	first := <-mc
+	require.Len(t, first, 1)
+	require.Equal(t, int64(2000), first[0].Value.CurrentCPU, "the fleet without stage")
+	e.cc["stage"].SetReachable(true)
+	eventually(t, func() bool { return stage.Check() == fleet.Ready }, "stage is back")
+
+	select {
+	case s := <-mc:
+		require.Len(t, s, 1)
+		assert.Equal(t, int64(3000), s[0].Value.CurrentCPU)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the cluster that came back is not measured before the next sample, a minute later")
+	}
+}
+
 // A cluster that stays late is not waited for: after a few tries the sample is
 // shown without it, and it is left to the next sample.
 func TestPulseFleetLoadGivesUpOnAClusterThatStaysLate(t *testing.T) {

@@ -29,6 +29,10 @@ const (
 	pulseMetricsRate = time.Minute
 	// pulseRetry is how soon a fleet that is still connecting is read again.
 	pulseRetry = 2 * time.Second
+	// pulseResample is the least time between two samples of the load when a
+	// cluster that joins the sums brings the next one forward: a cluster that
+	// flaps does not make the fleet sample its load every few seconds.
+	pulseResample = 15 * time.Second
 	// pulseLoadRetries is how many times in a row a sample of the load is
 	// taken again because a cluster was late for it.
 	pulseLoadRetries = 3
@@ -336,6 +340,10 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			sampled time.Time
 			// short counts the samples in a row that a cluster was late for.
 			short int
+			// measured holds the clusters the last sample of the load read.
+			measured map[string]struct{}
+			// early is set when the next sample was brought forward.
+			early bool
 		)
 		for {
 			withLoad := time.Since(sampled) >= pulseMetricsRate
@@ -353,7 +361,18 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			case again:
 				short++
 			case withLoad:
-				sampled, short = at, 0
+				sampled, short, measured, early = at, 0, okClusters(r.statuses), false
+			case !early && joined(measured, r.statuses):
+				// A cluster that was out when the load was sampled is back:
+				// the sample is of a fleet without it, and the next one is
+				// not waited for. Once brought forward it stays where it is:
+				// sampled no longer tells when the last sample was.
+				// Not before pulseResample after the last one.
+				next := sampled.Add(pulseResample)
+				if next.Before(at) {
+					next = at
+				}
+				sampled, early = next.Add(-pulseMetricsRate), true
 			}
 
 			if !sameStatuses(prev, r.statuses) {
@@ -385,7 +404,7 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			}
 
 			wait := pulseRate
-			if r.connecting || again {
+			if r.connecting || again || early {
 				wait = pulseRetry
 			}
 			select {
@@ -397,6 +416,29 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 	}()
 
 	return hc, mc, cc
+}
+
+// okClusters returns the clusters that are in the sums.
+func okClusters(ss []ClusterStatus) map[string]struct{} {
+	out := make(map[string]struct{}, len(ss))
+	for i := range ss {
+		if ss[i].State == ClusterOK {
+			out[ss[i].Cluster] = struct{}{}
+		}
+	}
+
+	return out
+}
+
+// joined tells if a cluster is in the sums that is not one of had.
+func joined(had map[string]struct{}, ss []ClusterStatus) bool {
+	for i := range ss {
+		if _, ok := had[ss[i].Cluster]; !ok && ss[i].State == ClusterOK {
+			return true
+		}
+	}
+
+	return false
 }
 
 func sameStatuses(a, b []ClusterStatus) bool {
