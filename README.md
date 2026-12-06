@@ -706,9 +706,15 @@ into or out of a stale cluster is marked `~`. A source is only read by its own c
 
 The error rate counts HTTP 5xx only: gRPC errors answered with HTTP 200 are not counted.
 
-Istio names a cluster in the mesh by its mesh ID, `Kubernetes` unless configured. When two clusters of the fleet have
-the same one, the flows from it can't be told apart: they are not attributed to a cluster, and the view says which
-clusters share the ID. Give each cluster its own `meshID`/`clusterName` to get them.
+Istio names a cluster in the mesh by its cluster ID (the `CLUSTER_ID` of istiod, which `clusterName` sets in the
+installation; the view calls it the mesh ID), `Kubernetes` unless configured. When two clusters of the fleet have the
+same one, the flows from it can't be told apart: they are not attributed to a cluster, and the view says which clusters
+share the ID. Give each cluster its own unique `clusterName` to get them.
+
+A Prometheus that holds the series of several clusters is read with the cluster ID in the selector only when no other
+cluster of the fleet reports the same ID. Otherwise the clusters can't be told apart by it: set `matchers` on the
+source of each cluster (such as `cluster="${context}"`), or the cluster says `matchers required` instead of showing
+figures that may be another cluster's.
 
 How the service is sampled is tuned under `k9s.metrics.traffic`, every key optional:
 
