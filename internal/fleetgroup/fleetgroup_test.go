@@ -355,6 +355,20 @@ func TestMissingColumnOfACluster(t *testing.T) {
 	assert.Equal(t, model1.Fields{"a|b", "d", "x", "1/1", "ClusterIP", "4d"}, out.Upserts[0].Fields)
 }
 
+// A cluster that has the object but whose view leaves out a column that is
+// added up says so in the total: it is not a cluster that counts for nothing.
+func TestTotalSaysWhatALackingClusterLeavesOut(t *testing.T) {
+	g := New(testSpec, []string{"a", "b"})
+	short := model1.Header{{Name: "NAMESPACE"}, {Name: "NAME"}, {Name: "TYPE"}}
+	out := g.Update([]Part{
+		part("a", 1, row("d", "x", "2/3", "ClusterIP", 4)),
+		{Cluster: "b", State: PartListed, Header: short, Ver: 1, HVer: 1, Rows: model1.Rows{{ID: "d/x", Fields: model1.Fields{"d", "x", "ClusterIP"}}}},
+	})
+
+	require.Len(t, out.Upserts, 1)
+	assert.Equal(t, "2/3?", out.Upserts[0].Fields[4])
+}
+
 func TestGroupable(t *testing.T) {
 	uu := map[string]struct {
 		gvr   *client.GVR

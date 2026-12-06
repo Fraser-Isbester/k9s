@@ -584,6 +584,9 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 				continue
 			}
 			if len(l.inv[ci]) == 0 || l.inv[ci][j] < 0 || l.inv[ci][j] >= len(m.row.Fields) {
+				// The cluster has the object, but not what this column says of
+				// it: a total that leaves it out says so.
+				g.vals[ci] = model1.Unknown
 				continue
 			}
 			g.present[ci], g.vals[ci] = true, m.row.Fields[l.inv[ci][j]]
