@@ -36,7 +36,7 @@ func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
 	flashed := c.noteFleetMetrics(f)
 	if f.Measured > 0 {
 		cpu, mem = ui.AsPercDelta(prev.Cpu, curr.Cpu), ui.AsPercDelta(prev.Mem, curr.Mem)
-		if f.MetricsStale() {
+		if f.MetricsStale() || f.Late > 0 {
 			// Some of what the figures are made of is the last good answer.
 			stale := fmt.Sprintf(" [%s::b]stale[-::-]", degradedColor)
 			cpu, mem = cpu+stale, mem+stale
@@ -79,6 +79,10 @@ func (*ClusterInfo) gpuText(g *model.GPUMeta, clusters int) string {
 	}
 	if g.IdleKnown && g.Idle > 0 {
 		txt += fmt.Sprintf(" · [%s::b]%d idle[-::-]", degradedColor, g.Idle)
+	}
+	if g.Late > 0 {
+		// Some of the clusters did not answer: theirs are the last figures.
+		txt += fmt.Sprintf(" [%s::b]stale[-::-]", degradedColor)
 	}
 	if g.Reporting < clusters {
 		txt += fmt.Sprintf(" (%d/%d)", g.Reporting, clusters)

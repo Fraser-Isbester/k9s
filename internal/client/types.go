@@ -164,6 +164,13 @@ type ClusterMetrics struct {
 	UsedCPU, AllocCPU, UsedMEM, AllocMEM int64
 }
 
+// Add accumulates the usage and allocatable totals of o. The percentages are
+// left alone: derive them from the sums.
+func (m *ClusterMetrics) Add(o *ClusterMetrics) {
+	m.UsedCPU, m.AllocCPU = m.UsedCPU+o.UsedCPU, m.AllocCPU+o.AllocCPU
+	m.UsedMEM, m.AllocMEM = m.UsedMEM+o.UsedMEM, m.AllocMEM+o.AllocMEM
+}
+
 // NodesMetrics tracks usage metrics per nodes.
 type NodesMetrics map[string]NodeMetrics
 

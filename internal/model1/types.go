@@ -15,6 +15,10 @@ import (
 const (
 	NAValue = "na"
 
+	// NotApplicable is what a figure that does not pertain or is not known is
+	// shown as. Not to be mistaken for NAValue.
+	NotApplicable = "n/a"
+
 	// EventUnchanged notifies listener resource has not changed.
 	EventUnchanged ResEvent = 1 << iota
 

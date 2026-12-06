@@ -4,6 +4,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,23 @@ func TestClusterInfoFleetGPU(t *testing.T) {
 		curr.Fleet.GPU = &model.GPUMeta{Alloc: 37, Total: 64, Util: 41, UtilKnown: true, Reporting: 2}
 		ci.render(prev, curr)
 		assert.Equal(t, "GPU:|alloc 37/64 · util 41% (2/3)", texts(ci)[5])
+	})
+
+	t.Run("a cluster that stopped answering leaves its last figures, marked", func(t *testing.T) {
+		curr.Fleet.GPU = &model.GPUMeta{Alloc: 37, Total: 64, Reporting: 3, Late: 1}
+		curr.Fleet.Measured, curr.Fleet.Late = 3, 1
+		ci.render(prev, curr)
+		got := texts(ci)
+		assert.Contains(t, got[5], "alloc 37/64 [")
+		assert.Contains(t, got[5], "stale")
+		var marked int
+		for _, l := range got[:5] {
+			if strings.Contains(l, "stale") {
+				marked++
+			}
+		}
+		assert.Equal(t, 2, marked, "CPU and MEM")
+		curr.Fleet.Late = 0
 	})
 
 	t.Run("the header keeps its height", func(t *testing.T) {
