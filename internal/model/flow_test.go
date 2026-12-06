@@ -777,6 +777,14 @@ func TestFlowIdentityDoesNotDependOnTheServiceBeingThere(t *testing.T) {
 	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo")
 	a.mesh, b.mesh = "Kubernetes", "Kubernetes"
 	b.memErr = &model.FlowNoService{Service: flowSvc}
+	// The source names where the requests came from whatever is known of the
+	// IDs when it is asked: the first sample may well be taken before they are.
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		s := liveSample(&t, 10)
+		s.Inbound = map[string]float64{"Kubernetes": 10}
+
+		return s
+	}
 	e := newFlowEnv(t, a, b)
 	e.model.Start(context.Background())
 
@@ -887,7 +895,10 @@ func TestFlowMeshIDFoundLateIsUsedFromTheNextSample(t *testing.T) {
 	require.True(t, found, "the ID found late is not used")
 	assert.Equal(t, "alpha-mesh", tg.Cluster.MeshID)
 	assert.True(t, tg.MeshIDUnique)
-	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.Cluster.MeshID == "alpha-mesh" })
+	e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.Cluster.MeshID == "alpha-mesh"
+	})
 
 	// A lookup that tells nothing later does not make it unknown.
 	a.mx.Lock()
@@ -899,7 +910,10 @@ func TestFlowMeshIDFoundLateIsUsedFromTheNextSample(t *testing.T) {
 	for len(a.targets) > 0 {
 		assert.Equal(t, "alpha-mesh", (<-a.targets).Cluster.MeshID)
 	}
-	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.Cluster.MeshID == "alpha-mesh" })
+	e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.Cluster.MeshID == "alpha-mesh"
+	})
 }
 
 // What a cluster has been shown as ready when it was checked is what is read:

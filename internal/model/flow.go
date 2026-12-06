@@ -174,14 +174,14 @@ func idBackoff(interval time.Duration, fails int) time.Duration {
 // NewFlow returns a model of the traffic of a service.
 func NewFlow(env *FlowEnv, svc flow.ServiceRef) *Flow {
 	f := &Flow{
-		env:    *env,
-		svc:    svc,
-		spec:   env.Settings.Normalized(),
-		clk:    env.Clock,
-		sig:    make(chan struct{}, 1),
-		lanes:  make(map[string]*flowLane),
-		hist:   make(map[string]*flow.Ring),
-		ids:    make(map[string]*flowID),
+		env:   *env,
+		svc:   svc,
+		spec:  env.Settings.Normalized(),
+		clk:   env.Clock,
+		sig:   make(chan struct{}, 1),
+		lanes: make(map[string]*flowLane),
+		hist:  make(map[string]*flow.Ring),
+		ids:   make(map[string]*flowID),
 	}
 	if f.clk == nil {
 		f.clk = realClock{}
