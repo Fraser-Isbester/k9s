@@ -25,6 +25,8 @@ type tier struct {
 	err     error
 	probes  int
 	samples int
+	// none is set for a tier that has nothing to sample.
+	none bool
 }
 
 func (t *tier) Basis() flow.Basis { return t.basis }
@@ -37,6 +39,9 @@ func (t *tier) Probe(context.Context, source.Target) (ok bool, why string, err e
 
 func (t *tier) Sample(_ context.Context, tg source.Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	t.samples++
+	if t.none {
+		return flow.Sample{Cluster: tg.Cluster, Basis: t.basis, State: flow.LaneNoData, Source: "tier"}
+	}
 
 	return flow.Sample{Cluster: tg.Cluster, Basis: t.basis, State: flow.LaneLive, Source: "tier"}
 }
@@ -113,7 +118,7 @@ func TestStrategySamplesTheChosenTierWhenTheReprobeFails(t *testing.T) {
 
 	assert.Equal(t, flow.LaneLive, got.State, "what the tier says of itself, not a failure of its own making")
 	assert.Equal(t, 2, a.samples)
-	assert.Equal(t, 2, a.probes)
+	assert.Equal(t, 1, a.probes, "it has readings: it is not probed to learn that it can speak")
 }
 
 func TestStrategyReprobeErrorOfAnotherTierStaysFailed(t *testing.T) {
@@ -152,17 +157,43 @@ func TestStrategyWithoutTiersSaysSo(t *testing.T) {
 
 func TestStrategyRemembersProbesUntilTheTTL(t *testing.T) {
 	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	a := &tier{basis: flow.BasisRequests, ok: true}
-	s := &source.Strategy{Tiers: []source.Source{a}, ProbeTTL: time.Minute, Now: func() time.Time { return now }}
+	a := &tier{basis: flow.BasisRequests, why: "none here"}
+	second := &tier{basis: flow.BasisCPU, ok: true}
+	s := &source.Strategy{Tiers: []source.Source{a, second}, ProbeTTL: time.Minute, Now: func() time.Time { return now }}
 
 	s.Sample(context.Background(), target())
 	s.Sample(context.Background(), target())
 	assert.Equal(t, 1, a.probes)
-	assert.Equal(t, 2, a.samples)
+	assert.Equal(t, 2, second.samples)
 
 	now = now.Add(time.Minute)
+	second.ok = false
 	s.Sample(context.Background(), target())
 	assert.Equal(t, 2, a.probes, "probed again once the outcome is old")
+}
+
+// The preferred tier that goes on having readings is not probed again: its
+// sample says as much, in one round of queries a poll instead of two.
+func TestStrategyDoesNotProbeThePreferredTierThatSpeaks(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := &tier{basis: flow.BasisRequests, ok: true}
+	s := &source.Strategy{Tiers: []source.Source{a}, ProbeTTL: time.Minute, Now: func() time.Time { return now }}
+	s.Sample(context.Background(), target())
+
+	for range 3 {
+		now = now.Add(time.Minute)
+		s.Sample(context.Background(), target())
+	}
+	assert.Equal(t, 1, a.probes)
+	assert.Equal(t, 4, a.samples)
+
+	// With nothing to sample it is probed again, and may be given up.
+	now = now.Add(time.Minute)
+	a.none, a.ok, a.why = true, false, "gone"
+	got := s.Sample(context.Background(), target())
+	assert.Equal(t, 2, a.probes)
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.Equal(t, "gone", got.Reason)
 }
 
 func TestStrategyRemembersANegativeProbeToo(t *testing.T) {

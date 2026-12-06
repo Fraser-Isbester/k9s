@@ -28,8 +28,11 @@ import (
 )
 
 const (
-	cacheSize     = 100
-	cacheExpiry   = 5 * time.Minute
+	cacheSize   = 100
+	cacheExpiry = 5 * time.Minute
+	// failedExpiry is how long an access check that got no answer is not
+	// asked again.
+	failedExpiry  = 10 * time.Second
 	cacheMXAPIKey = "metricsAPI"
 	serverVersion = "serverVersion"
 	cacheNSKey    = "validNamespaces"
@@ -173,7 +176,12 @@ func (a *APIClient) clearCache() {
 	}
 }
 
+// ErrAccessDenied is the error of an access check that was answered with a no.
+var ErrAccessDenied = errors.New("access denied")
+
 // CanI checks if user has access to a certain resource.
+// A check the api server answered with a no fails with ErrAccessDenied; any
+// other error is a check that was not answered.
 func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth bool, err error) {
 	if !a.getConnOK() {
 		return false, errors.New("ACCESS -- No API server connection")
@@ -193,6 +201,9 @@ func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth
 	if v, ok := a.cache.Get(key); ok {
 		if auth, ok = v.(bool); ok {
 			return auth, nil
+		}
+		if failed, ok := v.(error); ok {
+			return false, failed
 		}
 	}
 
@@ -223,12 +234,14 @@ func (a *APIClient) CanI(ns string, gvr *GVR, name string, verbs []string) (auth
 		}
 		if err != nil {
 			clog.Warn("Auth request failed", slogs.Error, err)
-			a.cache.Add(key, false, cacheExpiry)
+			// Kept as what it is, and briefly: a check that was not answered
+			// is not a no, and must not read as one for as long as a no does.
+			a.cache.Add(key, err, failedExpiry)
 			return auth, err
 		}
 		if !resp.Status.Allowed {
 			a.cache.Add(key, false, cacheExpiry)
-			return auth, fmt.Errorf("(%s) access denied for user on resource %q:%s in namespace %q", v, name, gvr, ns)
+			return auth, fmt.Errorf("(%s) %w for user on resource %q:%s in namespace %q", v, ErrAccessDenied, name, gvr, ns)
 		}
 	}
 	auth = true

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -371,4 +372,16 @@ func TestShortNames(t *testing.T) {
 			assert.Equal(t, u.want, got)
 		})
 	}
+}
+
+// A heat the snapshot should never hold still paints: there is a glyph for it.
+func TestRenderSurvivesAHeatOutOfRange(t *testing.T) {
+	s, cur := fixture(fixtureNames[0])
+	for i := range s.Lanes {
+		for j := range s.Lanes[i].Pods {
+			s.Lanes[i].Pods[j].Heat = flow.Some([]float64{-1, math.NaN(), 7}[j%3])
+		}
+	}
+
+	assert.NotPanics(t, func() { Render(&s, cur, 120, 40, testPalette()) })
 }
