@@ -9,6 +9,7 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/stretchr/testify/assert"
+	v1 "k8s.io/api/core/v1"
 )
 
 func TestGroupSpecs(t *testing.T) {
@@ -54,4 +55,18 @@ func mapKeys(m map[string]model1.AggFunc) []string {
 	}
 
 	return out
+}
+
+func TestServicePortsUnion(t *testing.T) {
+	a := render.ToPorts([]v1.ServicePort{
+		{Port: 80, Protocol: "TCP"},
+		{Port: 443, Protocol: "TCP"},
+	})
+	b := render.ToPorts([]v1.ServicePort{
+		{Port: 443, Protocol: "TCP"},
+		{Name: "dns", Port: 53, Protocol: "UDP"},
+	})
+
+	f := render.Service{}.GroupSpec().Aggs["PORTS"]
+	assert.Equal(t, "80►0 443►0 dns:53►0╱UDP", f([]string{a, b}, []bool{true, true}))
 }

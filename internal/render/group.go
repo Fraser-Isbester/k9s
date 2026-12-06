@@ -60,7 +60,7 @@ func (Service) GroupSpec() model1.GroupSpec {
 	return model1.GroupSpec{
 		Aggs: map[string]model1.AggFunc{
 			colType:  model1.AggSame,
-			colPorts: model1.AggUnion,
+			colPorts: model1.AggUnion(" "), // see ToPorts
 		},
 	}
 }

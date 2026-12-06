@@ -44,9 +44,10 @@ func TestReducers(t *testing.T) {
 		"ratio/nan":   {f: model1.AggSumRatio, vals: []string{"2/3", "5", "1/1"}, present: all, e: "2/3|5|1/1"},
 		"ratio/slash": {f: model1.AggSumRatio, vals: []string{"2/3", "a/b", "1/1"}, present: all, e: "2/3|a/b|1/1"},
 
-		"union":       {f: model1.AggUnion, vals: []string{"80/TCP,443/TCP", "443/TCP,9090/TCP", ""}, present: all, e: "80/TCP,443/TCP,9090/TCP"},
-		"union/gap":   {f: model1.AggUnion, vals: []string{"80/TCP", "443/TCP", "80/TCP"}, present: lacks, e: "80/TCP"},
-		"union/blank": {f: model1.AggUnion, vals: []string{"", "", ""}, present: all, e: ""},
+		"union":       {f: model1.AggUnion(","), vals: []string{"80/TCP,443/TCP", "443/TCP,9090/TCP", ""}, present: all, e: "80/TCP,443/TCP,9090/TCP"},
+		"union/space": {f: model1.AggUnion(" "), vals: []string{"80►0 443►0", "443►0"}, present: all, e: "80►0 443►0"},
+		"union/gap":   {f: model1.AggUnion(","), vals: []string{"80/TCP", "443/TCP", "80/TCP"}, present: lacks, e: "80/TCP"},
+		"union/blank": {f: model1.AggUnion(","), vals: []string{"", "", ""}, present: all, e: ""},
 
 		"nonempty":       {f: model1.AggNonEmpty, vals: []string{"", " ", "10.0.0.1"}, present: all, e: "10.0.0.1"},
 		"nonempty/first": {f: model1.AggNonEmpty, vals: []string{"a", "b", "c"}, present: all, e: "a"},

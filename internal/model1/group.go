@@ -137,22 +137,25 @@ func AggSumRatio(vals []string, present []bool) string {
 	return strconv.FormatInt(num, 10) + "/" + strconv.FormatInt(den, 10) + unknownMark(vals, present)
 }
 
-// AggUnion merges lists, whose items are separated by commas, into one that
-// holds each item once, in the order they are first seen.
-func AggUnion(vals []string, present []bool) string {
-	var out []string
-	for i, v := range vals {
-		if !isPresent(present, i) {
-			continue
-		}
-		for _, it := range strings.Split(v, ",") {
-			if it = strings.TrimSpace(it); it != "" && !slices.Contains(out, it) {
-				out = append(out, it)
+// AggUnion merges lists, whose items are separated by sep, into one that holds
+// each item once, in the order they are first seen. The separator is the
+// column's own: a column of ports is split by spaces, one of IPs by commas.
+func AggUnion(sep string) AggFunc {
+	return func(vals []string, present []bool) string {
+		var out []string
+		for i, v := range vals {
+			if !isPresent(present, i) {
+				continue
+			}
+			for _, it := range strings.Split(v, sep) {
+				if it = strings.TrimSpace(it); it != "" && !slices.Contains(out, it) {
+					out = append(out, it)
+				}
 			}
 		}
-	}
 
-	return strings.Join(out, ",")
+		return strings.Join(out, sep)
+	}
 }
 
 // AggNonEmpty shows the first value that is not blank, in fleet order.
