@@ -9,6 +9,7 @@ package draw
 
 import (
 	"image"
+	"unicode/utf8"
 
 	"github.com/derailed/tcell/v2"
 )
@@ -62,63 +63,60 @@ func (p *pen) fg(c tcell.Color) tcell.Style {
 	return p.base.Foreground(c)
 }
 
-// put paints a rune. One that takes two cells covers the next one too, which
-// then holds no rune of its own; a rune that would not fit the clip is a
-// blank. What a rune painted over was half of is blanked, so that no half of a
-// wide rune is left behind.
-func (p *pen) put(x, y int, r rune, st tcell.Style) {
-	w := cells(r)
-	switch {
-	case w == 0:
-		p.combine(x-1, y, r)
+// put paints a rune, as a cluster of its own.
+func (p *pen) put(x, y int, r rune, st tcell.Style) { p.putCluster(x, y, string(r), st) }
+
+// putCluster paints a cluster: its first rune is the cell's, and the rest of it
+// goes in the cell's combining slot. One that takes two cells covers the next
+// one too, which then holds no rune of its own; one that would not fit the
+// clip is a blank. What a cluster painted over was half of is blanked, so
+// that no half of a wide one is left behind. One that shows nothing is not
+// painted.
+func (p *pen) putCluster(x, y int, g string, st tcell.Style) {
+	w := clusterWidth(g)
+	if w == 0 || !(image.Point{X: x, Y: y}).In(p.clip) {
 		return
-	case !(image.Point{X: x, Y: y}).In(p.clip):
-		return
-	case w == 2 && !(image.Point{X: x + 1, Y: y}).In(p.clip):
-		r, w = ' ', 1
+	}
+	if w == 2 && !(image.Point{X: x + 1, Y: y}).In(p.clip) {
+		g, w = " ", 1
 	}
 
+	r, comb := firstRune(g)
 	p.blankHalves(x, y, w)
-	p.c.Cells[y*p.c.W+x] = Cell{R: r, S: st}
+	p.c.Cells[y*p.c.W+x] = Cell{R: r, Comb: comb, S: st}
 	if w == 2 {
 		p.c.Cells[y*p.c.W+x+1] = Cell{S: st}
 	}
 }
 
-// combine puts a mark on the rune painted at x, which is the cell before the
-// one where the mark would have been painted. A mark with nothing under it, or
-// out of the clip, has nothing to go on.
-func (p *pen) combine(x, y int, mark rune) {
-	if !(image.Point{X: x, Y: y}).In(p.clip) {
-		return
+func firstRune(g string) (first rune, rest string) {
+	r, n := utf8.DecodeRuneInString(g)
+	if n == 0 {
+		return ' ', ""
 	}
-	if p.c.Cells[y*p.c.W+x].R == 0 {
-		x-- // the second cell of a wide rune
-	}
-	if !(image.Point{X: x, Y: y}).In(p.clip) {
-		return
-	}
-	if c := &p.c.Cells[y*p.c.W+x]; c.R != 0 {
-		c.Comb += string(mark)
-	}
+
+	return r, g[n:]
 }
 
-// blankHalves clears the wide runes that a rune of w cells at x overlaps.
+// wide is true for the cell of a cluster that takes two.
+func (c Cell) wide() bool { return c.R != 0 && clusterWidth(string(c.R)+c.Comb) == 2 }
+
+// blankHalves clears the wide clusters that one of w cells at x overlaps.
 func (p *pen) blankHalves(x, y, w int) {
 	row := y * p.c.W
 	if p.c.Cells[row+x].R == 0 && x > 0 {
 		p.c.Cells[row+x-1] = Cell{R: ' ', S: p.c.Cells[row+x-1].S}
 	}
-	if end := x + w; end < p.c.W && p.c.Cells[row+end].R == 0 && cells(p.c.Cells[row+end-1].R) == 2 {
+	if end := x + w; end < p.c.W && p.c.Cells[row+end].R == 0 && p.c.Cells[row+end-1].wide() {
 		p.c.Cells[row+end] = Cell{R: ' ', S: p.c.Cells[row+end].S}
 	}
 }
 
 // text writes s from x and returns the column after it.
 func (p *pen) text(x, y int, s string, st tcell.Style) int {
-	for _, r := range s {
-		p.put(x, y, r, st)
-		x += cells(r)
+	for _, g := range clusters(s) {
+		p.putCluster(x, y, g, st)
+		x += clusterWidth(g)
 	}
 
 	return x

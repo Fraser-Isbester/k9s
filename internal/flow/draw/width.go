@@ -7,19 +7,41 @@ import (
 	"strings"
 
 	"github.com/mattn/go-runewidth"
+	"github.com/rivo/uniseg"
 )
 
-// cond measures the cells a rune takes. It is not told the locale: the glyphs
+// cond measures the cells a cluster takes. It is not told the locale: the glyphs
 // of the renderer (bars, arrows, dots) are one cell wide whatever it is, and
 // the same snapshot paints the same screen everywhere.
 var cond = &runewidth.Condition{StrictEmojiNeutral: true}
 
-// cells is the width of a rune in cells: 0 for a combining mark, 2 for a CJK
-// character or an emoji.
-func cells(r rune) int { return cond.RuneWidth(r) }
+// A name is measured, cut and painted by the same unit: the grapheme cluster,
+// one character as it reads, however many runes it takes. A cluster takes the
+// cells width says, and is never split.
+
+// clusters splits s into grapheme clusters.
+func clusters(s string) []string {
+	var out []string
+	for g := uniseg.NewGraphemes(s); g.Next(); {
+		out = append(out, g.Str())
+	}
+
+	return out
+}
+
+// clusterWidth is the width of a cluster in cells: 0 for one that shows
+// nothing, 2 for a CJK character or an emoji, and at most that.
+func clusterWidth(g string) int { return min(cond.StringWidth(g), 2) }
 
 // width is the width of s in cells.
-func width(s string) int { return cond.StringWidth(s) }
+func width(s string) int {
+	var w int
+	for _, g := range clusters(s) {
+		w += clusterWidth(g)
+	}
+
+	return w
+}
 
 // cut shortens s to w cells with an ellipsis.
 func cut(s string, w int) string {
@@ -41,13 +63,13 @@ func head(s string, w int) string {
 		b    strings.Builder
 		used int
 	)
-	for _, r := range s {
-		c := cells(r)
+	for _, g := range clusters(s) {
+		c := clusterWidth(g)
 		if used+c > w {
 			break
 		}
 		used += c
-		b.WriteRune(r)
+		b.WriteString(g)
 	}
 
 	return b.String()
@@ -55,10 +77,10 @@ func head(s string, w int) string {
 
 // tail is the longest end of s that fits in w cells.
 func tail(s string, w int) string {
-	rr := []rune(s)
-	used, from := 0, len(rr)
-	for i := len(rr) - 1; i >= 0; i-- {
-		c := cells(rr[i])
+	gg := clusters(s)
+	used, from := 0, len(gg)
+	for i := len(gg) - 1; i >= 0; i-- {
+		c := clusterWidth(gg[i])
 		if used+c > w {
 			break
 		}
@@ -66,7 +88,7 @@ func tail(s string, w int) string {
 		from = i
 	}
 
-	return string(rr[from:])
+	return strings.Join(gg[from:], "")
 }
 
 // middle shortens s to w cells keeping its head and tail, like pod names

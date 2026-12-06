@@ -5,11 +5,13 @@ package draw
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/tcell/v2"
+	"github.com/rivo/uniseg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,19 +38,20 @@ func TestWidthCutsByCells(t *testing.T) {
 	assert.LessOrEqual(t, width(middle("ポッド-v1-6f8d9c7b54-x7k2p", 12)), 12)
 }
 
-// wholeRunes fails when a wide rune is split, or a cell is left claimed by a
-// rune that is not there.
+// wholeRunes fails when a wide cluster is split, or a cell is left claimed by
+// one that is not there.
 func wholeRunes(t *testing.T, c *Canvas) {
 	t.Helper()
 	for y := range c.H {
 		for x := range c.W {
-			r := c.At(x, y).R
-			if cells(r) == 2 {
+			cell := c.At(x, y)
+			r := cell.R
+			if cell.wide() {
 				require.Less(t, x+1, c.W, "wide rune at the edge, row %d", y)
 				assert.Zero(t, c.At(x+1, y).R, "wide rune at %d,%d must cover the next cell", x, y)
 			}
 			if r == 0 && x > 0 {
-				assert.Equal(t, 2, cells(c.At(x-1, y).R), "cell %d,%d is covered by nothing", x, y)
+				assert.True(t, c.At(x-1, y).wide(), "cell %d,%d is covered by nothing", x, y)
 			}
 		}
 	}
@@ -141,4 +144,61 @@ func TestCombiningMarkPastTheClipIsDropped(t *testing.T) {
 
 	assert.NotPanics(t, func() { p.text(0, 0, "0123456789é", tcell.StyleDefault) })
 	assert.Equal(t, Cell{R: '7'}, p.c.At(7, 0))
+}
+
+// A name is measured, cut and painted by the same unit, the grapheme cluster:
+// what passes cut() fits the cells width() says, and nothing is painted past
+// them.
+func TestClustersAreMeasuredCutAndPaintedAlike(t *testing.T) {
+	uu := map[string]string{
+		"zwj emoji":          "a👩‍💻b",
+		"flag":               "a🇫🇷b",
+		"emoji and selector": "a❤️b",
+		"decomposed accent":  "aéb",
+		"cjk":                "a世b",
+		"zwj emoji alone":    "👩‍💻",
+		"several zwj emojis": "👩‍💻👨‍👩‍👧x",
+	}
+	for k, s := range uu {
+		t.Run(k, func(t *testing.T) {
+			var whole []string
+			for g := uniseg.NewGraphemes(s); g.Next(); {
+				whole = append(whole, g.Str())
+			}
+
+			p := newPen(width(s)+3, 1, tcell.StyleDefault)
+			end := p.text(0, 0, s, tcell.StyleDefault)
+			assert.Equal(t, width(s), end, "painted width is width()")
+			for x := end; x < p.c.W; x++ {
+				assert.Equal(t, Cell{R: ' '}, p.c.At(x, 0), "the column %d past the text is untouched", x)
+			}
+
+			for w := 1; w <= width(s); w++ {
+				got := cut(s, w)
+				assert.LessOrEqual(t, width(got), w, "cut to %d: %q", w, got)
+
+				kept := strings.TrimSuffix(got, "…")
+				if width(s) <= w {
+					kept = got
+				}
+				var rebuilt string
+				ok := kept == ""
+				for _, g := range whole {
+					if rebuilt == kept {
+						ok = true
+						break
+					}
+					rebuilt += g
+				}
+				ok = ok || rebuilt == kept
+				assert.True(t, ok, "cut to %d split a cluster: %q", w, got)
+
+				q := newPen(w+3, 1, tcell.StyleDefault)
+				assert.LessOrEqual(t, q.text(0, 0, got, tcell.StyleDefault), w)
+				for x := w; x < q.c.W; x++ {
+					assert.Equal(t, Cell{R: ' '}, q.c.At(x, 0), "cut to %d spilled into column %d", w, x)
+				}
+			}
+		})
+	}
 }
