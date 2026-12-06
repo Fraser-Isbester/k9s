@@ -276,6 +276,9 @@ func TestGroupedBrowserShowsOneRowPerObject(t *testing.T) {
 // is refused: nothing is opened, and nothing is made of the row on the primary.
 func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 	e := newRouteEnv(t).grouped()
+	// Image scans add actions of their own to the views.
+	withScanner(t)
+	e.app.Config.K9s.ImageScans.Enable = true
 	// What a cluster would have told of the resources.
 	for gvr, namespaced := range map[*client.GVR]bool{
 		client.RoGVR: true, client.RobGVR: true, client.CrGVR: false, client.CrbGVR: false,
@@ -340,7 +343,14 @@ func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 					return
 				}
 				// What the table does with its own columns and looks, for any row.
-				if ka.Description == "Help" || strings.HasPrefix(ka.Description, "Sort") || strings.HasPrefix(ka.Description, "Toggle") {
+				if ka.Description == "Help" || strings.HasPrefix(ka.Description, "Toggle") {
+					return
+				}
+				if strings.HasPrefix(ka.Description, "Sort") {
+					tbl.Select(1, 0)
+					ka.Action(tcell.NewEventKey(k, 0, tcell.ModNone))
+					assert.NoError(t, told, "%s (%s) was refused", ka.Description, tcell.KeyNames[k])
+					told = nil
 					return
 				}
 				tbl.Select(1, 0)
