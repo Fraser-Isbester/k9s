@@ -240,3 +240,66 @@ func TestSaveFleetKeepsItsMetricsBinding(t *testing.T) {
 	require.NotNil(t, f.Metrics)
 	assert.Equal(t, "thanos", f.Metrics.Source)
 }
+
+func TestTrafficSettingsDefaults(t *testing.T) {
+	cfg := mock.NewMockConfig(t)
+
+	s := cfg.K9s.TrafficSettings()
+	require.NoError(t, s.Err)
+	var zero client.TrafficSpec
+	assert.Equal(t, zero.Normalized(), s)
+	assert.Equal(t, 5*time.Second, s.Interval)
+	assert.Equal(t, prom.DefaultTrafficMetrics(), s.Metrics)
+
+	cfg = metricsConfig(t, "k9s:\n  metrics: {default: metrics-server}\n")
+	assert.Equal(t, s, cfg.K9s.TrafficSettings(), "metrics without traffic settings")
+}
+
+func TestTrafficSettingsOverride(t *testing.T) {
+	cfg := metricsConfig(t, `
+k9s:
+  metrics:
+    traffic:
+      interval: 1s
+      window: 30s
+      timeout: 2s
+      lookback: 6h
+      history: 60
+      metrics: {requests: mesh_requests_total}
+      labels: {pod: [kubernetes_pod_name]}
+`)
+
+	s := cfg.K9s.TrafficSettings()
+	require.NoError(t, s.Err)
+	assert.Equal(t, time.Second, s.Interval)
+	assert.Equal(t, 30*time.Second, s.Window)
+	assert.Equal(t, 2*time.Second, s.Timeout)
+	assert.Equal(t, 6*time.Hour, s.Lookback)
+	assert.Equal(t, 60, s.History)
+	assert.Equal(t, "mesh_requests_total", s.Metrics.Requests)
+	assert.Equal(t, prom.DefaultTrafficMetrics().Duration, s.Metrics.Duration, "the rest stays")
+	assert.Equal(t, []string{"kubernetes_pod_name"}, s.Metrics.PodLabels)
+}
+
+func TestTrafficSettingsMisconfigurationFailsVisibly(t *testing.T) {
+	uu := map[string]struct{ traffic, err string }{
+		"bad duration":   {"interval: soon", `invalid traffic interval "soon"`},
+		"zero duration":  {"window: 0s", `invalid traffic window "0s"`},
+		"bad lookback":   {"lookback: -1h", `invalid traffic lookback "-1h"`},
+		"bad history":    {"history: -3", "invalid traffic history -3"},
+		"bad metric":     {"metrics: {requests: 'a{b}'}", `invalid traffic metric name "a{b}"`},
+		"bad duration m": {"metrics: {duration: 'a b'}", `invalid traffic metric name "a b"`},
+		"bad label":      {"labels: {pod: [pod, 'x\"y']}", "invalid traffic pod label"},
+	}
+	for k := range uu {
+		u := uu[k]
+		t.Run(k, func(t *testing.T) {
+			cfg := metricsConfig(t, "k9s:\n  metrics:\n    traffic: {"+u.traffic+"}\n")
+
+			s := cfg.K9s.TrafficSettings()
+			require.Error(t, s.Err)
+			assert.Contains(t, s.Err.Error(), u.err)
+			assert.Equal(t, 5*time.Second, s.Interval, "defaults stay applied")
+		})
+	}
+}

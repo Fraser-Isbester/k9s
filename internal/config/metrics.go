@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,11 @@ import (
 	"github.com/derailed/k9s/internal/client/prom"
 	"github.com/derailed/k9s/internal/config/data"
 	"github.com/derailed/k9s/internal/slogs"
+)
+
+var (
+	metricName = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
+	labelName  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 )
 
 const (
@@ -41,6 +47,8 @@ type Metrics struct {
 	Contexts map[string]*data.MetricsBinding `json:"contexts,omitempty" yaml:"contexts,omitempty"`
 	// GPU says how to read GPU series, for every source.
 	GPU *GPUMetrics `json:"gpu,omitempty" yaml:"gpu,omitempty"`
+	// Traffic says how the traffic of a service is sampled, for every source.
+	Traffic *TrafficMetrics `json:"traffic,omitempty" yaml:"traffic,omitempty"`
 }
 
 // MetricsSource is a named metrics source.
@@ -135,6 +143,96 @@ type GPUIdle struct {
 type GPUTemp struct {
 	Warn     float64 `json:"warn,omitempty" yaml:"warn,omitempty"`
 	Critical float64 `json:"critical,omitempty" yaml:"critical,omitempty"`
+}
+
+// TrafficMetrics says how often and from which series the traffic of a service
+// is sampled. What is not set keeps the Istio value.
+type TrafficMetrics struct {
+	Interval string `json:"interval,omitempty" yaml:"interval,omitempty"`
+	Window   string `json:"window,omitempty" yaml:"window,omitempty"`
+	Timeout  string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	Lookback string `json:"lookback,omitempty" yaml:"lookback,omitempty"`
+	// History is the number of samples kept.
+	History int                 `json:"history,omitempty" yaml:"history,omitempty"`
+	Metrics *TrafficMetricNames `json:"metrics,omitempty" yaml:"metrics,omitempty"`
+	Labels  *TrafficLabelNames  `json:"labels,omitempty" yaml:"labels,omitempty"`
+}
+
+// TrafficMetricNames are the names of the series of a mesh.
+type TrafficMetricNames struct {
+	Requests string `json:"requests,omitempty" yaml:"requests,omitempty"`
+	Duration string `json:"duration,omitempty" yaml:"duration,omitempty"`
+}
+
+// TrafficLabelNames list the labels to read each piece of information from. The
+// first one a sample has wins.
+type TrafficLabelNames struct {
+	Pod []string `json:"pod,omitempty" yaml:"pod,omitempty"`
+}
+
+// TrafficSettings returns how the traffic of a service is sampled, defaults
+// applied. A problem with the configuration is reported by the spec itself.
+func (k *K9s) TrafficSettings() client.TrafficSpec {
+	k.mx.RLock()
+	defer k.mx.RUnlock()
+
+	var t *TrafficMetrics
+	if k.Metrics != nil {
+		t = k.Metrics.Traffic
+	}
+	s, err := fillTraffic(t)
+	s.Err = err
+
+	return s.Normalized()
+}
+
+func fillTraffic(t *TrafficMetrics) (client.TrafficSpec, error) {
+	var s client.TrafficSpec
+	if t == nil {
+		return s, nil
+	}
+	for _, d := range []struct {
+		name, val string
+		to        *time.Duration
+	}{
+		{"interval", t.Interval, &s.Interval},
+		{"window", t.Window, &s.Window},
+		{"timeout", t.Timeout, &s.Timeout},
+		{"lookback", t.Lookback, &s.Lookback},
+	} {
+		if d.val == "" {
+			continue
+		}
+		v, err := time.ParseDuration(d.val)
+		if err != nil || v <= 0 {
+			return s, fmt.Errorf("invalid traffic %s %q: want a positive duration such as 5s", d.name, d.val)
+		}
+		*d.to = v
+	}
+	if t.History < 0 {
+		return s, fmt.Errorf("invalid traffic history %d: want a positive number of samples", t.History)
+	}
+	s.History = t.History
+
+	// Names are part of the queries: they can't carry anything but a name.
+	if n := t.Metrics; n != nil {
+		for _, v := range []string{n.Requests, n.Duration} {
+			if v != "" && !metricName.MatchString(v) {
+				return s, fmt.Errorf("invalid traffic metric name %q", v)
+			}
+		}
+		s.Metrics.Requests, s.Metrics.Duration = n.Requests, n.Duration
+	}
+	if l := t.Labels; l != nil {
+		for _, v := range l.Pod {
+			if !labelName.MatchString(v) {
+				return s, fmt.Errorf("invalid traffic pod label %q", v)
+			}
+		}
+		setList(&s.Metrics.PodLabels, l.Pod)
+	}
+
+	return s, nil
 }
 
 // MetricsSpecFor returns how the metrics of a context are served, or nil for
