@@ -178,11 +178,25 @@ func ScrubClusterSep(s string) string {
 // connection or factory is bound to.
 var ErrWrongCluster = errors.New("path belongs to another cluster")
 
+// RejectGroup fails with a GroupRowError if id is that of a row that stands for
+// several clusters. Such a path names an object on no cluster in particular, and
+// must never be parsed into a namespace and a name to act on.
+func RejectGroup(id string) error {
+	if IsGroupFQN(id) {
+		return &GroupRowError{ID: id}
+	}
+
+	return nil
+}
+
 // LocalPath checks a possibly cluster qualified path against the cluster the
 // connection is bound to, and returns the unqualified path. An unqualified path,
 // or one qualified for the connection's own cluster, is accepted. Anything else,
 // including a qualified path with no connection to compare it to, is refused.
 func LocalPath(conn Connection, p string) (string, error) {
+	if err := RejectGroup(p); err != nil {
+		return p, err
+	}
 	i := strings.Index(p, ClusterSep)
 	if i < 0 {
 		return p, nil

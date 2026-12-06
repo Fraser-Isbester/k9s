@@ -17,6 +17,9 @@ var ErrWrongCluster = client.ErrWrongCluster
 // cluster and returns the unqualified path. The factory's cluster is the active
 // context of its connection.
 func LocalPath(f Factory, path string) (string, error) {
+	if err := client.RejectGroup(path); err != nil {
+		return path, err
+	}
 	if !strings.Contains(path, client.ClusterSep) {
 		return path, nil
 	}

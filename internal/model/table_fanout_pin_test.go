@@ -180,6 +180,29 @@ func TestFleetRoutedDeleteOfForeignPathNeverReachesAnyCluster(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestFleetGroupRowNeverReachesAnyCluster(t *testing.T) {
+	e := newFanEnv(t, "east", "west")
+	e.cc["east"].Add(pod("web"))
+	e.cc["west"].Add(pod("web"))
+	ctx := e.ctx()
+	before := len(e.cc["east"].Requests()) + len(e.cc["west"].Requests())
+	id := client.GroupFQN("default/web")
+
+	err := e.table(client.PodGVR).Delete(ctx, id, nil, dao.DefaultGrace)
+	require.ErrorIs(t, err, client.ErrGroupRow)
+	_, err = e.table(client.PodGVR).Get(ctx, id)
+	require.ErrorIs(t, err, client.ErrGroupRow)
+
+	// Not routed: the DAO is given the ID as it is.
+	var p dao.Pod
+	p.Init(e.fl.Primary().Factory(), client.PodGVR)
+	require.ErrorIs(t, p.Delete(context.Background(), id, nil, dao.DefaultGrace), client.ErrGroupRow)
+
+	assert.Equal(t, before, len(e.cc["east"].Requests())+len(e.cc["west"].Requests()))
+	_, ok := e.cc["east"].Get(podRes, "default", "web")
+	assert.True(t, ok)
+}
+
 func TestFleetRoutedReads(t *testing.T) {
 	e := newFanEnv(t, "east", "west")
 	east, west := pod("web"), pod("web")

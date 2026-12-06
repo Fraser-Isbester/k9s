@@ -5,6 +5,7 @@ package dao_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -384,6 +385,29 @@ func TestMutationsRefuseForeignPaths(t *testing.T) {
 	}
 }
 
+// What a row of several clusters is the ID of is not an object of the cluster a
+// factory is bound to: no mutation reads it as one.
+func TestMutationsRefuseGroupRows(t *testing.T) {
+	for name, m := range mutations() {
+		t.Run(name, func(t *testing.T) {
+			e := newTwin(t)
+			before := e.reqs()
+			baseline := map[string]any{}
+			for n, c := range e.cc {
+				baseline[n] = m.effect(c)()
+			}
+
+			err := m.run(context.Background(), e.east(), client.GroupFQN(m.path))
+
+			require.ErrorIs(t, err, client.ErrGroupRow)
+			assert.Equal(t, before, e.reqs(), "no request may reach any api server")
+			for n, c := range e.cc {
+				assert.Equal(t, baseline[n], m.effect(c)(), n)
+			}
+		})
+	}
+}
+
 func TestMutationsAcceptOwnPaths(t *testing.T) {
 	for name, m := range mutations() {
 		t.Run(name, func(t *testing.T) {
@@ -415,11 +439,47 @@ func TestScalerRefusesForeignPaths(t *testing.T) {
 	assert.Equal(t, before, e.reqs())
 }
 
+func TestScalerRefusesGroupRows(t *testing.T) {
+	e := newTwin(t)
+	var s dao.Scaler
+	s.Init(e.east(), client.DpGVR)
+	before := e.reqs()
+	id := client.GroupFQN("default/web")
+
+	require.ErrorIs(t, s.Scale(context.Background(), id, 9), client.ErrGroupRow)
+	_, err := s.Replicas(context.Background(), id)
+	require.ErrorIs(t, err, client.ErrGroupRow)
+
+	assert.Equal(t, before, e.reqs())
+	assert.EqualValues(t, 1, replicas(e.cc["east"], dpRes)())
+}
+
+func TestLocalPathRefusesGroupRows(t *testing.T) {
+	id := client.GroupFQN("default/web")
+	for name, f := range map[string]dao.Factory{"bound": boundFactory{conn: ctxConn{conn: makeConn(), name: "east"}}, "none": nil} {
+		_, err := dao.LocalPath(f, id)
+		require.ErrorIs(t, err, client.ErrGroupRow, name)
+	}
+	_, err := client.LocalPath(nil, id)
+	require.ErrorIs(t, err, client.ErrGroupRow)
+}
+
 // ----------------------------------------------------------------------------
 // Everything else that takes a path.
 
 func TestOtherPathsRefuseForeignPaths(t *testing.T) {
-	foreign := func(p string) string { return client.ClusterFQN("west", p) }
+	testOtherPaths(t, func(p string) string { return client.ClusterFQN("west", p) }, dao.ErrWrongCluster)
+}
+
+// A row that stands for several clusters is on none of them: what takes a path
+// refuses its ID, and never reads it as the path of the cluster it is bound to.
+func TestOtherPathsRefuseGroupRows(t *testing.T) {
+	testOtherPaths(t, client.GroupFQN, client.ErrGroupRow)
+}
+
+func testOtherPaths(t *testing.T, foreign func(string) string, want error) {
+	t.Helper()
+
 	ctxWith := func(f dao.Factory, kv ...any) context.Context {
 		ctx := context.WithValue(context.Background(), internal.KeyFactory, f)
 		for i := 0; i+1 < len(kv); i += 2 {
@@ -671,13 +731,16 @@ func TestOtherPathsRefuseForeignPaths(t *testing.T) {
 	}
 
 	for name, run := range uu {
+		if errors.Is(want, client.ErrGroupRow) && name == "pod-taillogs-context-factory-differs" {
+			continue // It names a cluster of its own.
+		}
 		t.Run(name, func(t *testing.T) {
 			e := newTwin(t)
 			before := e.reqs()
 
 			err := run(e.east())
 
-			require.ErrorIs(t, err, dao.ErrWrongCluster)
+			require.ErrorIs(t, err, want)
 			assert.Equal(t, before, e.reqs(), "no request may reach any api server")
 		})
 	}
