@@ -217,7 +217,7 @@ func (t *Table) GetNamespace() string {
 
 // SetNamespace sets up model namespace.
 func (t *Table) SetNamespace(ns string) {
-	t.data.Reset(ns)
+	t.emptyData(&ns)
 	t.noteReset()
 }
 
@@ -360,6 +360,7 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 	defer atomic.StoreInt32(&t.inUpdate, 0)
 
 	if err := t.reconcile(ctx); err != nil {
+		t.publishEmptied()
 		t.failed.Store(true)
 		return err
 	}
@@ -420,7 +421,7 @@ func (t *Table) reconcile(ctx context.Context) error {
 	if err, ok := ctx.Value(internal.KeyUnavailable).(error); ok && err != nil {
 		// What can't be served from its own cluster is never served from another.
 		t.resetFanout()
-		t.data.Clear()
+		t.emptyData(nil)
 		t.noteReset()
 
 		return err
@@ -512,6 +513,29 @@ func (t *Table) fireNoData(data *model1.TableData) {
 	t.mx.RUnlock()
 
 	for _, l := range ll {
+		l.TableNoData(data)
+	}
+}
+
+// EmptiedListener is implemented by the listeners that are to be told that a
+// table was emptied because its data could no longer be had, so that what they
+// show is not taken for current. Others are told as of a table with no data.
+type EmptiedListener interface {
+	// TableEmptied notifies listener the table was emptied by a failure.
+	TableEmptied(*model1.TableData)
+}
+
+func (t *Table) fireEmptied(data *model1.TableData) {
+	var ll []TableListener
+	t.mx.RLock()
+	ll = t.listeners
+	t.mx.RUnlock()
+
+	for _, l := range ll {
+		if e, ok := l.(EmptiedListener); ok {
+			e.TableEmptied(data)
+			continue
+		}
 		l.TableNoData(data)
 	}
 }

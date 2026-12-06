@@ -16,6 +16,7 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/config/data"
+	"github.com/derailed/k9s/internal/config/mock"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fakecluster"
 	"github.com/derailed/k9s/internal/fleet"
@@ -69,6 +70,9 @@ func newRouteEnv(t *testing.T, tweaks ...func(name string, c *fakecluster.Cluste
 	asK8sMeta(t, client.PodGVR, client.DpGVR, client.NsGVR, client.SvcGVR, client.SecGVR, client.CmGVR)
 	t.Setenv("HOME", t.TempDir())
 
+	// The shared contexts dir is set up first: put back before it was, it
+	// would be left unset for the tests that follow.
+	mock.NewMockConfig(t)
 	oldDir := config.AppContextsDir
 	config.AppContextsDir = t.TempDir()
 	t.Cleanup(func() { config.AppContextsDir = oldDir })
@@ -106,6 +110,9 @@ func newRouteEnv(t *testing.T, tweaks ...func(name string, c *fakecluster.Cluste
 	_, err = cfg.ActivateContext(cA)
 	require.NoError(t, err)
 	cfg.SetFleetSelection(config.FleetSelection{Contexts: []string{cA, cB}, Primary: cA})
+	// What these tests are about is rows of a cluster each, see TestGroupedRows.
+	perCluster := false
+	cfg.K9s.FleetView = &config.FleetView{Grouped: &perCluster}
 
 	a := NewApp(cfg)
 	a.factory = watch.NewFactory(conn)

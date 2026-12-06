@@ -56,6 +56,7 @@ type K9s struct {
 	Istio               *Istio            `json:"istio,omitempty" yaml:"istio,omitempty"`
 	Agent               *Agent            `json:"agent,omitempty" yaml:"agent,omitempty"`
 	Metrics             *Metrics          `json:"metrics,omitempty" yaml:"metrics,omitempty"`
+	FleetView           *FleetView        `json:"fleetView,omitempty" yaml:"fleetView,omitempty"`
 	agentErr            error
 	manualRefreshRate   float32
 	manualReadOnly      *bool
@@ -196,6 +197,9 @@ func (k *K9s) Merge(k1 *K9s) {
 	}
 	if k1.Metrics != nil {
 		k.Metrics = k1.Metrics
+	}
+	if k1.FleetView != nil {
+		k.FleetView = k1.FleetView
 	}
 }
 

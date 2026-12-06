@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -18,14 +19,11 @@ import (
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fleet"
+	"github.com/derailed/k9s/internal/fleetgroup"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
-
-// clusterRefName is what a resource's own CLUSTER column is called in a merged
-// table, so it can't be mistaken for the fleet's cluster column.
-const clusterRefName = "CLUSTER-REF"
 
 var (
 	errNotReady   = errors.New("cluster is not ready")
@@ -125,8 +123,14 @@ type fanState struct {
 	// holding is set while no cluster has answered: there is nothing to show,
 	// and what is not shown yet is not empty.
 	holding atomic.Bool
+	// emptied tells that the table was emptied by a failure and is not published
+	// yet.
+	emptied atomic.Bool
 	// mg is owned by reconcile.
 	mg merger
+	// grp folds the clusters into a row per object, see applyGrouped. It is
+	// owned by reconcile, and is nil unless the table is grouped.
+	grp atomic.Pointer[fleetgroup.Grouper]
 }
 
 // liveRun is a watch of the table: what the feeds run under.
@@ -147,17 +151,25 @@ func (t *Table) ClusterStatuses() []ClusterStatus {
 	return append([]ClusterStatus(nil), t.fan.statuses...)
 }
 
-// isClusterResource returns true if gvr is listed from the Kubernetes API, or
+// IsClusterResource returns true if gvr is listed from the Kubernetes API, or
 // from what each cluster's session holds. Other resources k9s makes up
 // (contexts, aliases, helm...) are tagged as such in the resource metadata and
 // can't be merged across clusters.
-func isClusterResource(gvr *client.GVR) bool {
+func IsClusterResource(gvr *client.GVR) bool {
 	res, err := dao.MetaFor(nil).MetaFor(gvr)
 	if err != nil {
 		return true
 	}
 
 	return dao.IsK8sMeta(res) || dao.IsFleetWide(gvr)
+}
+
+// HasGroupSpec returns true if the renderer of gvr tells how the rows of an
+// object on several clusters are folded into one, see model1.GroupSpecer.
+func HasGroupSpec(gvr *client.GVR) bool {
+	_, ok := resourceMeta(gvr).Renderer.(model1.GroupSpecer)
+
+	return ok
 }
 
 // clusterPin returns the cluster the context pins the table to, if any.
@@ -174,7 +186,7 @@ func clusterPin(ctx context.Context) string {
 // session yields an empty, non nil, slice.
 func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	fl, ok := ctx.Value(internal.KeyFleet).(*fleet.Fleet)
-	if !ok || fl == nil || t.instance != "" || !isClusterResource(t.gvr) {
+	if !ok || fl == nil || t.instance != "" || !IsClusterResource(t.gvr) {
 		return nil
 	}
 	ss := fl.Sessions()
@@ -205,9 +217,57 @@ func (t *Table) resetFanout() {
 	stopFeeds(feeds)
 	t.fan.holding.Store(false)
 	t.fan.mg = merger{}
+	t.dropGrouper()
 	if changed {
 		t.fireClustersChanged(nil)
 	}
+}
+
+// emptyData empties the table, and makes it the table of ns if one is given.
+// It is where a table is emptied but by listing: the groups folded from the rows
+// it held go with them, or the rows that did not change would never come back.
+func (t *Table) emptyData(ns *string) {
+	t.fan.grp.Store(nil)
+	if ns != nil {
+		t.data.Reset(*ns)
+		return
+	}
+	t.data.Clear()
+}
+
+// emptyForFailure empties a table whose clusters all failed: what it holds is
+// not what they have now, and is not to be shown as if it were. The header is
+// kept, for a view to tell an empty table from one that is not loaded yet, and
+// refresh publishes it before it reports the failure.
+func (t *Table) emptyForFailure(ns string) {
+	if t.data.Empty() {
+		return
+	}
+	hdr := t.data.GetHeader().Clone()
+	t.emptyData(nil)
+	t.data.SetHeader(ns, hdr)
+	t.noteReset()
+	t.fan.emptied.Store(true)
+}
+
+// publishEmptied tells the listeners of a table that was emptied by a failure.
+func (t *Table) publishEmptied() {
+	if !t.fan.emptied.Swap(false) {
+		return
+	}
+	if _, ok := t.changes(true); ok {
+		t.fireEmptied(t.Peek())
+	}
+}
+
+// dropGrouper forgets the groups: the table holds rows that are not theirs, and
+// is emptied.
+func (t *Table) dropGrouper() {
+	if t.fan.grp.Swap(nil) == nil {
+		return
+	}
+	t.data.Clear()
+	t.noteReset()
 }
 
 func (t *Table) fanoutTimings() (timeout, ttl time.Duration) {
@@ -334,11 +394,14 @@ func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
 
 	if len(in) == 0 {
 		if pending == 0 {
+			t.emptyForFailure(ns)
+
 			return noClusterData(t.gvr, statuses)
 		}
 		// Whatever the table holds is not about the clusters it lists now.
+		t.fan.grp.Store(nil)
 		if !t.data.Empty() {
-			t.data.Clear()
+			t.emptyData(nil)
 			t.noteReset()
 		}
 		t.fan.holding.Store(true)
@@ -346,7 +409,21 @@ func (t *Table) mergeFeeds(ctx context.Context, feeds []*clusterFeed) error {
 		return nil
 	}
 
+	if spec := groupSpec(ctx); spec != nil && len(feeds) > 1 && clusterPin(ctx) == "" {
+		return t.applyGrouped(ns, pos, spec, in, statuses, pending)
+	}
+	// A table that was grouped has rows of another kind than those merged.
+	t.dropGrouper()
+
 	return t.applyMerged(ns, pos, in, pending)
+}
+
+// groupSpec returns what the table is to be folded by, or nil if each cluster
+// keeps its rows.
+func groupSpec(ctx context.Context) *fleetgroup.Spec {
+	spec, _ := ctx.Value(internal.KeyFleetGroup).(*fleetgroup.Spec)
+
+	return spec
 }
 
 // collectParts returns what the feeds hold for an epoch, and how each cluster
@@ -369,7 +446,7 @@ func collectParts(feeds []*clusterFeed, epoch string) (in []mergeIn, statuses []
 		}
 		statuses[i] = p.status(name)
 		if p.contributes() {
-			in = append(in, mergeIn{clusterPart: clusterPart{name: name, header: p.header, rows: p.rows}, ver: p.ver, hver: p.hver})
+			in = append(in, mergeIn{clusterPart: clusterPart{name: name, header: p.header, rows: p.rows}, ver: p.ver, hver: p.hver, delta: p.delta})
 		}
 	}
 
@@ -389,6 +466,80 @@ func (t *Table) applyMerged(ns string, pos int, in []mergeIn, pending int) error
 	t.fan.holding.Store(pending > 0 && t.data.RowCount() == 0)
 
 	return nil
+}
+
+// applyGrouped folds the parts into a row per object, with the cluster column
+// at index pos, and brings the table up to date with what changed.
+func (t *Table) applyGrouped(ns string, pos int, base *fleetgroup.Spec, in []mergeIn, statuses []ClusterStatus, pending int) error {
+	spec := t.foldSpec(base, pos)
+	names := make([]string, len(statuses))
+	parts := make([]fleetgroup.Part, len(statuses))
+	for i := range statuses {
+		names[i] = statuses[i].Cluster
+		parts[i] = fleetgroup.Part{Cluster: names[i], State: fleetgroup.PartUnknown}
+	}
+	for i := range in {
+		k := slices.Index(names, in[i].name)
+		p := &parts[k]
+		p.State = fleetgroup.PartListed
+		if statuses[k].State == ClusterStale {
+			p.State = fleetgroup.PartStale
+		}
+		p.Header, p.Rows, p.Ver, p.HVer = in[i].header, in[i].rows, in[i].ver, in[i].hver
+		if d := in[i].delta; d != nil {
+			p.Delta = &fleetgroup.Delta{From: d.from, Changed: d.changed, Deleted: d.deleted}
+		}
+	}
+
+	g := t.fan.grp.Load()
+	if g == nil || !g.Spec().Same(spec) {
+		// Whatever the table holds was not folded the same way.
+		g, t.fan.mg = fleetgroup.New(spec, names), merger{}
+		t.fan.grp.Store(g)
+		t.data.Clear()
+		t.noteReset()
+	}
+	out := g.Update(parts)
+	if len(out.Header) == 0 {
+		return fmt.Errorf("no data found for resource %s", t.gvr)
+	}
+	if out.Reset {
+		t.data.Clear()
+	}
+	changed, deleted := t.data.Apply(out.Upserts, out.Deleted, time.Now(), t.refreshRate)
+	t.data.SetHeader(ns, out.Header)
+	if out.Reset {
+		t.noteReset()
+	} else {
+		t.note(changed, deleted)
+	}
+	t.fan.holding.Store(pending > 0 && t.data.RowCount() == 0)
+
+	return nil
+}
+
+// foldSpec makes what the clusters are folded by out of what the view asks for
+// and what the renderer of the resource knows of it.
+func (t *Table) foldSpec(base *fleetgroup.Spec, pos int) fleetgroup.Spec {
+	if pos < 0 {
+		// A table of objects starts with what names them: the clusters go behind
+		// the columns, but for the age. A view that starts with them says so.
+		pos = math.MaxInt32
+	}
+	spec := fleetgroup.Spec{GroupSpec: base.GroupSpec, ClusterPos: pos, Aliases: base.Aliases}
+	if gs, ok := resourceMeta(t.gvr).Renderer.(model1.GroupSpecer); ok {
+		// By column name, not by what the header of a cluster has: what comes out
+		// can not depend on which cluster is listed first.
+		g := gs.GroupSpec()
+		if spec.Aggs == nil {
+			spec.Aggs = g.Aggs
+		}
+		if spec.Breakdown == "" {
+			spec.Breakdown = g.Breakdown
+		}
+	}
+
+	return spec
 }
 
 // feedEpoch identifies what the rows of the feeds are listed for.
@@ -560,52 +711,20 @@ func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.R
 // seen order, topped with the cluster column (at index clusterPos if the view
 // setting named it, which pos is). A column a cluster lacks is left blank.
 func mergeHeaders(parts []clusterPart, clusterPos int) (hdr model1.Header, dst [][]int, pos int) {
-	var (
-		merged model1.Header
-		index  = make(map[string]int)
-		maps   = make([][]int, len(parts))
-	)
-	for k, p := range parts {
-		maps[k] = make([]int, len(p.header))
-		seen := make(map[string]int, len(p.header))
-		for i, c := range p.header {
-			if c.Name == model1.ClusterColName {
-				c.Name = clusterRefName
-			}
-			occ := seen[c.Name]
-			seen[c.Name]++
-			key := fmt.Sprintf("%s#%d", c.Name, occ)
-			idx, ok := index[key]
-			if !ok {
-				idx = len(merged)
-				index[key] = idx
-				merged = append(merged, c)
-			}
-			maps[k][i] = idx
-		}
-	}
-	merged, maps = ageLast(merged, maps, parts)
-
-	if clusterPos > 0 {
-		pos = min(clusterPos, len(merged))
-	}
-	if ai, ok := merged.IndexOf("AGE", true); ok && ai == len(merged)-1 && ageIsLast(parts) {
-		pos = min(pos, ai)
-	}
-	hdr = make(model1.Header, 0, len(merged)+1)
-	hdr = append(hdr, merged[:pos]...)
-	hdr = append(hdr, model1.HeaderColumn{Name: model1.ClusterColName})
-	hdr = append(hdr, merged[pos:]...)
-
-	for _, m := range maps {
-		for i, idx := range m {
-			if idx >= pos {
-				m[i] = idx + 1
-			}
-		}
-	}
+	hh := headersOf(parts)
+	merged, maps := model1.UnionHeaders(hh)
+	hdr, pos = model1.WithClusterCol(merged, maps, hh, clusterPos, model1.HeaderColumn{Name: model1.ClusterColName})
 
 	return hdr, maps, pos
+}
+
+func headersOf(parts []clusterPart) []model1.Header {
+	hh := make([]model1.Header, len(parts))
+	for i := range parts {
+		hh[i] = parts[i].header
+	}
+
+	return hh
 }
 
 // qualify returns the rows of a part as rows of the merged table, of width
@@ -637,6 +756,8 @@ type mergeIn struct {
 	clusterPart
 	// ver changes when the rows of the part do, and hver when its header does.
 	ver, hver uint64
+	// delta tells how the rows differ from those of an earlier version, if it can.
+	delta *delta
 }
 
 // merger merges parts incrementally: the header is kept for as long as the
@@ -702,51 +823,17 @@ func (m *merger) merge(in []mergeIn, clusterPos int) (model1.Header, model1.Rows
 	return m.hdr.Clone(), rows
 }
 
-// ageIsLast returns true if every header that has an AGE column ends with it.
-func ageIsLast(parts []clusterPart) bool {
-	for _, p := range parts {
-		if i, ok := p.header.IndexOf("AGE", true); ok && i != len(p.header)-1 {
-			return false
-		}
-	}
-
-	return true
-}
-
-// ageLast keeps AGE the last column of the union, as it is in every cluster:
-// columns only some clusters have must not end up behind it.
-func ageLast(h model1.Header, maps [][]int, parts []clusterPart) (header model1.Header, remapped [][]int) {
-	ai, ok := h.IndexOf("AGE", true)
-	if !ok || ai == len(h)-1 || !ageIsLast(parts) {
-		return h, maps
-	}
-	perm := make([]int, len(h))
-	out := make(model1.Header, 0, len(h))
-	for i, c := range h {
-		if i == ai {
-			continue
-		}
-		perm[i] = len(out)
-		out = append(out, c)
-	}
-	perm[ai] = len(out)
-	out = append(out, h[ai])
-	for _, m := range maps {
-		for i, idx := range m {
-			m[i] = perm[idx]
-		}
-	}
-
-	return out, maps
-}
-
 // ----------------------------------------------------------------------------
 // Single object routing...
 
 // routeToCluster directs a cluster qualified path to the factory of the
 // cluster it names, and returns the plain path. Unqualified paths are left
-// alone.
+// alone. A group row has no cluster: it is refused, see client.GroupRowError.
 func routeToCluster(ctx context.Context, path string) (routed context.Context, plain string, err error) {
+	if client.IsGroupFQN(path) {
+		// A row standing for several clusters has none to go to: never the primary.
+		return ctx, client.GroupPath(path), &client.GroupRowError{ID: path}
+	}
 	cluster, p := client.SplitClusterFQN(path)
 	if cluster == "" {
 		return ctx, path, nil
@@ -777,4 +864,24 @@ func getRoutedMeta(ctx context.Context, gvr *client.GVR, path string) (ResourceM
 	meta, err := getMeta(ctx, gvr)
 
 	return meta, path, err
+}
+
+// ----------------------------------------------------------------------------
+// Group rows...
+
+// Grouped tells if the table holds a row per object, standing for the clusters
+// that have it, in place of a row per cluster.
+func (t *Table) Grouped() bool {
+	return t.fan.grp.Load() != nil
+}
+
+// GroupMembers tells what each cluster, in fleet order, holds of the object a
+// group row stands for. It tells if the table has such a row.
+func (t *Table) GroupMembers(id string) ([]fleetgroup.Member, bool) {
+	g := t.fan.grp.Load()
+	if g == nil {
+		return nil, false
+	}
+
+	return g.Members(id)
 }
