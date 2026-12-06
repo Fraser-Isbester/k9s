@@ -338,6 +338,24 @@ func TestAssemble(t *testing.T) {
 				assert.Equal(t, "prometheus: forbidden", w.Reason)
 			},
 		},
+		"an ambiguous or unmapped id is not a member, whatever it is spelled like": {
+			members: []Member{
+				{Ref: ClusterRef{Name: "Kubernetes", MeshID: "Kubernetes"}, Synced: true},
+				{Ref: ClusterRef{Name: "west", MeshID: "Kubernetes"}, Synced: true},
+				{Ref: ClusterRef{Name: "north", MeshID: "north"}, Synced: true},
+			},
+			samples: bySample(
+				Sample{Cluster: ClusterRef{Name: "west"}, Basis: BasisRequests, State: LaneLive, At: t0, Inbound: map[string]float64{"Kubernetes": 90, "west": 7}},
+			),
+			check: func(t *testing.T, s Snapshot) {
+				got := map[string]SourceKind{}
+				for _, f := range s.Flows {
+					got[f.From] = f.Source
+				}
+				assert.Equal(t, map[string]SourceKind{"Kubernetes": SourceAmbiguous, "west": SourceUnmapped}, got,
+					"neither is a member: a member named like the id did not send it")
+			},
+		},
 		"a mesh id that two clusters claim is attributed to none": {
 			members: []Member{
 				{Ref: ClusterRef{Name: "east", MeshID: "Kubernetes"}, Synced: true},

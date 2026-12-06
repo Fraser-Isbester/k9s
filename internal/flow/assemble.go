@@ -219,7 +219,10 @@ func heat(v, peak float64) Measure {
 	return Some(min(v/peak, 1))
 }
 
-type edge struct{ from, to string }
+type edge struct {
+	from, to string
+	kind     SourceKind
+}
 
 // flows turns each lane's inbound-by-source map into edges between members.
 // A mesh ID that several members report, as Istio's default does, can not say
@@ -227,6 +230,7 @@ type edge struct{ from, to string }
 // IDs are returned.
 func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []SharedID) {
 	names := map[string]string{} // mesh ID -> member name
+	ambiguous := map[string]bool{}
 	owners := map[string][]string{}
 	for i := range lanes {
 		if id := lanes[i].Cluster.MeshID; id != "" {
@@ -237,6 +241,7 @@ func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []Sha
 	for id, cc := range owners {
 		if len(cc) > 1 {
 			delete(names, id)
+			ambiguous[id] = true
 			sort.Strings(cc)
 			shared = append(shared, SharedID{MeshID: id, Clusters: cc})
 		}
@@ -255,21 +260,23 @@ func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []Sha
 			if math.IsNaN(v) || v <= 0 || math.IsInf(v, 0) {
 				continue
 			}
-			from := src
-			if n, ok := names[src]; ok {
-				from = n
+			e := edge{from: src, to: to, kind: SourceUnmapped}
+			switch n, ok := names[src]; {
+			case ok:
+				e.from, e.kind = n, SourceMember
+			case ambiguous[src]:
+				e.kind = SourceAmbiguous
+			case src == "" || src == UnknownSource:
+				e.from, e.kind = UnknownSource, SourceUnknown
 			}
-			if from == "" {
-				from = UnknownSource
-			}
-			rps[edge{from, to}] += v
+			rps[e] += v
 			totals[to] += v
 		}
 	}
 
 	out = make([]Flow, 0, len(rps))
 	for e, v := range rps {
-		out = append(out, Flow{From: e.from, To: e.to, RPS: v, Weight: v / totals[e.to], Stale: stale[e.from] || stale[e.to]})
+		out = append(out, Flow{From: e.from, To: e.to, Source: e.kind, RPS: v, Weight: v / totals[e.to], Stale: e.kind == SourceMember && stale[e.from] || stale[e.to]})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -278,6 +285,8 @@ func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []Sha
 			return a.RPS > b.RPS
 		case a.From != b.From:
 			return a.From < b.From
+		case a.Source != b.Source:
+			return a.Source < b.Source
 		default:
 			return a.To < b.To
 		}

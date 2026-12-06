@@ -7,12 +7,12 @@
 │ ▶ ap-south  ██████████░░░░░░░░░░░░░░░░░░░░░░░░░░  27%      90.5   0.0%   31ms 210ms  ▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅        │ |94d5c152
 │     3 pods  ▫▫□                                                                                                      │ |fb6f86f2
 │                                                                                                                      │ |b94e6487
-│ FLOWS  src → dst                weight       rps                                                                     │ |af13ceb2
-│        Kubernetes → eu-west        83%     100.0                                                                     │ |62df79d8
-│        Kubernetes → us-east        83%     100.0                                                                     │ |219a4b15
-│        ap-south   → ap-south      100%      90.5                                                                     │ |ed735eeb
-│        ap-south   → eu-west        17%      20.0  east-west                                                          │ |0f7b9499
-│        ap-south   → us-east        17%      20.0  east-west                                                          │ |ce5505cf
+│ FLOWS  src → dst                  weight       rps                                                                   │ |6c108a40
+│        Kubernetes? → eu-west         83%     100.0                                                                   │ |0c367eb0
+│        Kubernetes? → us-east         83%     100.0                                                                   │ |27f821fa
+│        ap-south    → ap-south       100%      90.5                                                                   │ |20b7c374
+│        ap-south    → eu-west         17%      20.0  east-west                                                        │ |f0fdb56d
+│        ap-south    → us-east         17%      20.0  east-west                                                        │ |6e09f006
 │                                                                                                                      │ |b94e6487
 │                                                                                                                      │ |b94e6487
 │                                                                                                                      │ |b94e6487

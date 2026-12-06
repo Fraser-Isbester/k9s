@@ -111,9 +111,26 @@ type Lane struct {
 	History []Measure // oldest first; missing is a gap, not a zero bar
 }
 
+// SourceKind says what the From of a Flow names. A name that is not a member
+// is a mesh ID, which may be spelled like a member without being one.
+type SourceKind int
+
+const (
+	// SourceMember is a member of the fleet, known by its name.
+	SourceMember SourceKind = iota
+	// SourceUnmapped is a mesh ID that none of the members reports.
+	SourceUnmapped
+	// SourceAmbiguous is a mesh ID that several members report: whichever of
+	// them sent the traffic can't be told.
+	SourceAmbiguous
+	// SourceUnknown is traffic that does not say where it came from.
+	SourceUnknown
+)
+
 // Flow is observed traffic from one cluster to another.
 type Flow struct {
-	From, To string  // fleet member names; From can be an unmapped or an ambiguous mesh ID, or "unknown"
+	From, To string // To is a member name; From is told by Source
+	Source   SourceKind
 	RPS      float64 // a Flow exists only when it was observed, so a plain float is safe
 	Weight   float64 // RPS over the inbound RPS of To
 	// Stale is set when a lane the flow comes from or goes to shows its last

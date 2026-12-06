@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/derailed/k9s/internal/flow"
+	"github.com/derailed/tcell/v2"
 )
 
 const (
@@ -55,7 +56,7 @@ func (r *renderer) flowList(y, h int) {
 	st, dim := r.fg(r.p.Header), r.fg(r.p.Dim)
 	fw := 3
 	for _, f := range r.s.Flows {
-		fw = max(fw, width(r.name(f.From)), width(r.name(f.To)))
+		fw = max(fw, width(r.from(&f)), width(r.name(f.To)))
 	}
 	fw = min(fw, 16)
 	x := r.x0 + flowIndent
@@ -74,13 +75,13 @@ func (r *renderer) flowList(y, h int) {
 	}
 	for i, f := range shown {
 		row := y + 1 + i
-		r.fit(x, row, fw, r.name(f.From), r.fg(r.p.lane(f.From)))
+		r.fit(x, row, fw, r.from(&f), r.fg(r.fromColor(&f)))
 		r.text(x+fw, row, " → ", dim)
 		r.fit(x+fw+3, row, fw, r.name(f.To), r.fg(r.p.lane(f.To)))
 		r.right(wx, row, weightW, percent(f.Weight), r.fg(r.p.Fg))
 		r.right(rx, row, rpsW, rate(f.RPS), r.fg(r.p.Fg))
 		note := ""
-		if f.From != f.To && r.isLane(f.From) {
+		if f.Source == flow.SourceMember && f.From != f.To {
 			note = "east-west"
 		}
 		if f.Stale {
@@ -99,6 +100,42 @@ func (r *renderer) flowList(y, h int) {
 	}
 }
 
+// from is how the source of a flow is shown. A mesh ID that is ambiguous, or
+// spelled like a member, is marked: it is not that member.
+func (r *renderer) from(f *flow.Flow) string {
+	switch {
+	case f.Source == flow.SourceMember:
+		return r.name(f.From)
+	case f.Source == flow.SourceAmbiguous, f.Source != flow.SourceUnknown && r.isLane(f.From):
+		return f.From + "?"
+	}
+
+	return f.From
+}
+
+func (r *renderer) fromColor(f *flow.Flow) tcell.Color {
+	if f.Source != flow.SourceMember {
+		return r.p.Fg
+	}
+
+	return r.p.lane(f.From)
+}
+
+// srcKey tells a source from another: a mesh ID may be spelled like a member.
+type srcKey struct {
+	kind flow.SourceKind
+	name string
+}
+
+func (r *renderer) srcName(k srcKey) string {
+	return r.from(&flow.Flow{From: k.name, Source: k.kind})
+}
+
+type edgeKey struct {
+	from srcKey
+	to   string
+}
+
 func (r *renderer) isLane(name string) bool {
 	_, ok := r.label[name]
 
@@ -107,22 +144,22 @@ func (r *renderer) isLane(name string) bool {
 
 // sources lists who sends traffic: members first in lane order, then the
 // rest by how much they send.
-func (r *renderer) sources() []string {
-	seen := map[string]bool{}
-	for _, f := range r.s.Flows {
-		seen[f.From] = true
+func (r *renderer) sources() []srcKey {
+	seen := map[srcKey]bool{}
+	for i := range r.s.Flows {
+		seen[srcKey{r.s.Flows[i].Source, r.s.Flows[i].From}] = true
 	}
-	var out []string
+	var out []srcKey
 	for i := range r.s.Lanes {
-		if n := r.s.Lanes[i].Cluster.Name; seen[n] {
-			out = append(out, n)
-			delete(seen, n)
+		if k := (srcKey{flow.SourceMember, r.s.Lanes[i].Cluster.Name}); seen[k] {
+			out = append(out, k)
+			delete(seen, k)
 		}
 	}
-	for _, f := range r.s.Flows {
-		if seen[f.From] {
-			out = append(out, f.From)
-			delete(seen, f.From)
+	for i := range r.s.Flows {
+		if k := (srcKey{r.s.Flows[i].Source, r.s.Flows[i].From}); seen[k] {
+			out = append(out, k)
+			delete(seen, k)
 		}
 	}
 
@@ -135,14 +172,14 @@ func (r *renderer) matrix(y, h int) {
 	srcs := r.sources()
 	fw := 4
 	for _, s := range srcs {
-		fw = max(fw, width(r.name(s)))
+		fw = max(fw, width(r.srcName(s)))
 	}
 	fw = min(fw, 16)
 	x := r.x0 + flowIndent
 
-	weights := map[[2]string]flow.Flow{}
+	weights := map[edgeKey]flow.Flow{}
 	for _, f := range r.s.Flows {
-		weights[[2]string{f.From, f.To}] = f
+		weights[edgeKey{srcKey{f.Source, f.From}, f.To}] = f
 	}
 
 	r.text(r.x0, y, "FLOWS", st)
@@ -162,12 +199,12 @@ func (r *renderer) matrix(y, h int) {
 	}
 	for i, s := range srcs {
 		row := y + 1 + i
-		r.fit(x, row, fw, r.name(s), r.fg(r.p.lane(s)))
+		r.fit(x, row, fw, r.srcName(s), r.fg(r.fromColor(&flow.Flow{From: s.name, Source: s.kind})))
 		cx = x + fw + 2
 		for j := range r.s.Lanes {
 			dst := &r.s.Lanes[j]
 			text, style := none, dim
-			switch f, ok := weights[[2]string{s, dst.Cluster.Name}]; {
+			switch f, ok := weights[edgeKey{s, dst.Cluster.Name}]; {
 			case ok:
 				text, style = percent(f.Weight), r.fg(r.p.Fg)
 				if f.Stale {
@@ -199,7 +236,7 @@ func (r *renderer) flowLine(y int) {
 	}
 	names := make([]string, 0, 2*len(r.s.Flows))
 	for _, f := range r.s.Flows {
-		names = append(names, r.name(f.From), r.name(f.To))
+		names = append(names, r.from(&f), r.name(f.To))
 	}
 	short := shortNames(names)
 	var parts []string
@@ -208,7 +245,7 @@ func (r *renderer) flowLine(y int) {
 		if f.Stale {
 			w = "~" + w
 		}
-		parts = append(parts, short[r.name(f.From)]+"→"+short[r.name(f.To)]+" "+w)
+		parts = append(parts, short[r.from(&f)]+"→"+short[r.name(f.To)]+" "+w)
 	}
 	r.fit(x, y, r.end-x, strings.Join(parts, "  "), r.fg(r.p.Fg))
 }

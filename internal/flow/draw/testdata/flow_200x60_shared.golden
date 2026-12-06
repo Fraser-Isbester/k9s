@@ -7,9 +7,9 @@
 │ ▶ ap-south  █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  27%      90.5   0.0%   31ms 210ms  prom               3s  ▄▅▇▄▅▇▄▅▆▃·▆▇▄▆▇▄▆▇▄▅▇█·▆█▅▆█▅▆▇▄▆▇█·▇█▅                                     │ |5103358e
 │     3 pods  ▫▫□                                                                                                                                                                                      │ |844f5ab9
 │                                                                                                                                                                                                      │ |5b1f4e4e
-│ FLOWS  from          → us-east  → eu-west  → ap-south                                                                                                                                                │ |d1ff6454
-│        ap-south            17%        17%        100%                                                                                                                                                │ |091d3877
-│        Kubernetes          83%        83%           –                                                                                                                                                │ |3d7d32d5
+│ FLOWS  from           → us-east  → eu-west  → ap-south                                                                                                                                               │ |c4537276
+│        ap-south             17%        17%        100%                                                                                                                                               │ |091d3877
+│        Kubernetes?          83%        83%           –                                                                                                                                               │ |f04157b8
 │                                                                                                                                                                                                      │ |5b1f4e4e
 │                                                                                                                                                                                                      │ |5b1f4e4e
 │                                                                                                                                                                                                      │ |5b1f4e4e

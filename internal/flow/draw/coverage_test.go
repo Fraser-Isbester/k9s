@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/derailed/k9s/internal/flow"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -65,5 +66,22 @@ func TestSharedMeshIDIsToldOnScreen(t *testing.T) {
 		all := strings.Join(rows(c), "\n")
 		assert.Contains(t, all, `mesh ID "Kubernetes" shared by eu-west, us-east`, "%dx%d", sz.w, sz.h)
 		assert.NotContains(t, all, "east-west\n")
+	}
+}
+
+// A mesh ID several clusters claim may be spelled like a member: it is shown
+// as not being it, and is not counted with the member's traffic.
+func TestAmbiguousSourceIsNotShownAsAMember(t *testing.T) {
+	s, cur := fixture("live")
+	s.Flows = []flow.Flow{
+		{From: "us-east", To: "eu-west", Source: flow.SourceAmbiguous, RPS: 40, Weight: 0.4},
+		{From: "us-east", To: "eu-west", Source: flow.SourceMember, RPS: 60, Weight: 0.6},
+	}
+	for _, sz := range sizes {
+		c, _ := Render(&s, cur, sz.w, sz.h, testPalette())
+		all := strings.Join(rows(c), "\n")
+		assert.Contains(t, all, "us-east?", "%dx%d", sz.w, sz.h)
+		assert.Contains(t, all, "60%", "%dx%d", sz.w, sz.h)
+		assert.Contains(t, all, "40%", "%dx%d", sz.w, sz.h)
 	}
 }
