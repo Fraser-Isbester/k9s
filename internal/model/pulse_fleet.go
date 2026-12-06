@@ -29,6 +29,10 @@ const (
 	pulseMetricsRate = time.Minute
 	// pulseRetry is how soon a fleet that is still connecting is read again.
 	pulseRetry = 2 * time.Second
+	// pulseResample is the least time between two samples of the load when a
+	// cluster that joins the sums brings the next one forward: a cluster that
+	// flaps does not make the fleet sample its load every few seconds.
+	pulseResample = 15 * time.Second
 	// pulseLoadRetries is how many times in a row a sample of the load is
 	// taken again because a cluster was late for it.
 	pulseLoadRetries = 3
@@ -338,6 +342,8 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			short int
 			// measured holds the clusters the last sample of the load read.
 			measured map[string]struct{}
+			// early is set when the next sample was brought forward.
+			early bool
 		)
 		for {
 			withLoad := time.Since(sampled) >= pulseMetricsRate
@@ -355,12 +361,18 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			case again:
 				short++
 			case withLoad:
-				sampled, short, measured = at, 0, okClusters(r.statuses)
-			case joined(measured, r.statuses):
+				sampled, short, measured, early = at, 0, okClusters(r.statuses), false
+			case !early && joined(measured, r.statuses):
 				// A cluster that was out when the load was sampled is back:
 				// the sample is of a fleet without it, and the next one is
-				// not waited for.
-				sampled = time.Time{}
+				// not waited for. Once brought forward it stays where it is:
+				// sampled no longer tells when the last sample was.
+				// Not before pulseResample after the last one.
+				next := sampled.Add(pulseResample)
+				if next.Before(at) {
+					next = at
+				}
+				sampled, early = next.Add(-pulseMetricsRate), true
 			}
 
 			if !sameStatuses(prev, r.statuses) {
@@ -392,7 +404,7 @@ func (f *pulseFleet) watch(ctx context.Context, ns string) (HealthChan, dao.Metr
 			}
 
 			wait := pulseRate
-			if r.connecting || again || sampled.IsZero() {
+			if r.connecting || again || early {
 				wait = pulseRetry
 			}
 			select {
