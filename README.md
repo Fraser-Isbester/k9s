@@ -1076,7 +1076,8 @@ With `vertex`, `provider: anthropic` runs Claude and `provider: openai` runs Gem
 | Key        | Action                                                                              |
 |------------|-------------------------------------------------------------------------------------|
 | `ctrl-x`   | Show the panel and focus it. Pressed again: focus it if it is shown, hide it if it has the focus. The conversation is kept. |
-| `esc`      | While the agent works: stop it. Otherwise: give the keyboard back to the views.      |
+| `esc`      | Give the keyboard back to the views. A running turn goes on, and the panel stays in sight. |
+| `ctrl-n`   | Stop the turn that is running. Shown in the hints and the status line only while one runs. |
 | `enter`    | Send. `ctrl-j`, `alt-enter` or `shift-enter` add a new line; a pasted text keeps its lines. |
 | `up`/`down`| Move in the text, then browse what you sent before.                                  |
 | `pgup`/`pgdn` | Scroll. `ctrl-e` jumps to the end and follows the answer again.                   |
@@ -1086,7 +1087,7 @@ With `vertex`, `provider: anthropic` runs Claude and `provider: openai` runs Gem
 | `shift-tab`| Turn auto mode on or off.                                                            |
 | `ctrl-c`   | Quits K9s, as everywhere.                                                            |
 
-While the panel has the keyboard, everything you type is text for the agent, `?`, `:`, `/`, `-` and `[` included. Press `esc` to go back to the views.
+While the panel has the keyboard, everything you type is text for the agent, `?`, `:`, `/`, `-` and `[` included. Press `esc` to go back to the views while the agent keeps working; a change that needs your approval takes the keyboard in a dialog wherever it is.
 The panel takes 35% of the screen (at least 44 columns), 50% when wide. On a small terminal, where the views would be left with fewer than 60 columns, it covers them instead.
 
 The agent sees the view you are on, and the row under the cursor, so "why is this one crashing?" works. Every cluster of a [fleet](#multi-cluster) is shown with the alias and color you gave it.
