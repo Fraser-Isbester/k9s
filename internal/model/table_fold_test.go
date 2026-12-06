@@ -20,12 +20,14 @@ import (
 func TestFoldSpecComesFromTheResource(t *testing.T) {
 	ta := NewTable(client.DpGVR)
 
-	spec := ta.foldSpec(&fleetgroup.Spec{}, 0)
+	spec := ta.foldSpec(&fleetgroup.Spec{}, -1)
 	assert.Contains(t, spec.Aggs, "READY")
 	assert.Contains(t, spec.Aggs, "UP-TO-DATE")
 	assert.Contains(t, spec.Aggs, "AVAILABLE")
 	assert.Equal(t, "READY", spec.Breakdown)
 	assert.Equal(t, math.MaxInt32, spec.ClusterPos, "the clusters go before the age, unless the view says")
+
+	assert.Equal(t, 0, ta.foldSpec(&fleetgroup.Spec{}, 0).ClusterPos, "a view may start with the clusters")
 
 	spec = ta.foldSpec(&fleetgroup.Spec{Aliases: map[string]string{"a": "A"}}, 3)
 	assert.Equal(t, 3, spec.ClusterPos)
@@ -34,7 +36,7 @@ func TestFoldSpecComesFromTheResource(t *testing.T) {
 	// What the view asked for is not overridden.
 	own := fleetgroup.Spec{}
 	own.Breakdown = "STATUS"
-	assert.Equal(t, "STATUS", ta.foldSpec(&own, 0).Breakdown)
+	assert.Equal(t, "STATUS", ta.foldSpec(&own, -1).Breakdown)
 }
 
 // A feed that is started again for a session lists from the start. Its versions

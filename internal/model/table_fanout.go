@@ -483,9 +483,9 @@ func (t *Table) applyGrouped(ns string, pos int, base *fleetgroup.Spec, in []mer
 // foldSpec makes what the clusters are folded by out of what the view asks for
 // and what the renderer of the resource knows of it.
 func (t *Table) foldSpec(base *fleetgroup.Spec, pos int) fleetgroup.Spec {
-	if pos <= 0 {
+	if pos < 0 {
 		// A table of objects starts with what names them: the clusters go behind
-		// the columns, but for the age.
+		// the columns, but for the age. A view that starts with them says so.
 		pos = math.MaxInt32
 	}
 	spec := fleetgroup.Spec{GroupSpec: base.GroupSpec, ClusterPos: pos, Aliases: base.Aliases}
