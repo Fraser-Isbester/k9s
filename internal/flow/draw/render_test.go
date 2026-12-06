@@ -342,7 +342,25 @@ func TestShortNames(t *testing.T) {
 	}
 	for k, u := range uu {
 		t.Run(k, func(t *testing.T) {
-			assert.Equal(t, u.want, shortNames(u.in))
+			var in []label
+			for _, n := range u.in {
+				switch {
+				case n == "unknown":
+					in = append(in, label{flow.SourceUnknown, n})
+				case strings.HasSuffix(n, "?"):
+					in = append(in, label{flow.SourceAmbiguous, n})
+				default:
+					in = append(in, label{flow.SourceMember, n})
+				}
+			}
+			got := map[string]string{}
+			for l, v := range shortNames(in) {
+				got[l.text] = v
+			}
+			if _, ok := u.want["unknown"]; ok {
+				got["unknown"] = unknownAbbr
+			}
+			assert.Equal(t, u.want, got)
 		})
 	}
 }

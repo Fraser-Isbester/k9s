@@ -136,3 +136,34 @@ func TestFlowsAreListedWhenTheMatrixDoesNotFit(t *testing.T) {
 	assert.NotContains(t, all, "from ")
 	assert.Contains(t, all, "40%")
 }
+
+// A member can be called unknown: what it sends is not what the mesh did not
+// label, in any layout.
+func TestMemberCalledUnknownIsNotUnreportedTraffic(t *testing.T) {
+	mm := []flow.Member{
+		{Ref: flow.ClusterRef{Name: "east", MeshID: "east"}, Synced: true},
+		{Ref: flow.ClusterRef{Name: "west", Display: "unknown", MeshID: "west"}, Synced: true},
+	}
+	samples := map[string]flow.Sample{
+		"east": {Cluster: mm[0].Ref, Basis: flow.BasisRequests, State: flow.LaneLive, At: now, Inbound: map[string]float64{"west": 30, "": 10}},
+		"west": {Cluster: mm[1].Ref, Basis: flow.BasisRequests, State: flow.LaneLive, At: now, Inbound: map[string]float64{"west": 20}},
+	}
+	s := flow.Assemble(svc, now, 5*time.Second, time.Minute, mm, samples, nil)
+
+	for _, sz := range sizes[1:] {
+		c, _ := Render(&s, Cursor{Pod: -1}, sz.w, sz.h, testPalette())
+		all := strings.Join(rows(c), "\n")
+		assert.Contains(t, all, "(unreported)", "%dx%d: %s", sz.w, sz.h, all)
+		assert.Contains(t, all, "unknown", "the member keeps its name at %dx%d", sz.w, sz.h)
+	}
+
+	c, _ := Render(&s, Cursor{Pod: -1}, 80, 24, testPalette())
+	line := ""
+	for _, r := range rows(c) {
+		if strings.Contains(r, "flows:") {
+			line = r
+		}
+	}
+	assert.Contains(t, line, "?→ea 25%", "unreported traffic is ?: %s", line)
+	assert.Contains(t, line, "un→ea 75%", "the member called unknown keeps its name: %s", line)
+}

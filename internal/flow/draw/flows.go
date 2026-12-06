@@ -15,8 +15,9 @@ const (
 	flowIndent  = 7 // "FLOWS  "
 	weightW     = 6
 	unknownAbbr = "?"
-	doubt       = "?" // ends the name of a source that is not the member it is spelled like
-	minPrefix   = 2   // fewest characters of a cluster name in the flows line
+	unreported  = "(unreported)" // unknown traffic, when a member is called unknown
+	doubt       = "?"            // ends the name of a source that is not the member it is spelled like
+	minPrefix   = 2              // fewest characters of a cluster name in the flows line
 )
 
 // flowsHeight is the rows the flows section would like, and the fewest that
@@ -107,11 +108,32 @@ func (r *renderer) from(f *flow.Flow) string {
 	switch {
 	case f.Source == flow.SourceMember:
 		return r.name(f.From)
-	case f.Source == flow.SourceAmbiguous, f.Source != flow.SourceUnknown && (r.isLane(f.From) || f.From == flow.UnknownSource):
+	case f.Source == flow.SourceUnknown:
+		return r.unknownLabel()
+	case f.Source == flow.SourceAmbiguous, r.isLane(f.From) || f.From == r.unknownLabel():
 		return f.From + doubt
 	}
 
 	return f.From
+}
+
+// unknownLabel is how traffic that does not say where it came from is shown:
+// not as what a member is shown as, whatever the members are called.
+func (r *renderer) unknownLabel() string {
+	for _, l := range r.label {
+		if l == flow.UnknownSource {
+			return unreported
+		}
+	}
+
+	return flow.UnknownSource
+}
+
+// label is a name that is shortened, with the kind of what it names: how a
+// name reads is not what it is.
+type label struct {
+	kind flow.SourceKind
+	text string
 }
 
 func (r *renderer) fromColor(f *flow.Flow) tcell.Color {
@@ -260,9 +282,9 @@ func (r *renderer) flowLine(y int) {
 		r.text(x, y, "none observed", dim)
 		return
 	}
-	names := make([]string, 0, 2*len(r.s.Flows))
+	names := make([]label, 0, 2*len(r.s.Flows))
 	for _, f := range r.s.Flows {
-		names = append(names, r.from(&f), r.name(f.To))
+		names = append(names, label{f.Source, r.from(&f)}, label{flow.SourceMember, r.name(f.To)})
 	}
 	short := shortNames(names)
 	var parts []string
@@ -271,7 +293,7 @@ func (r *renderer) flowLine(y int) {
 		if f.Stale {
 			w = "~" + w
 		}
-		parts = append(parts, short[r.from(&f)]+"→"+short[r.name(f.To)]+" "+w)
+		parts = append(parts, short[label{f.Source, r.from(&f)}]+"→"+short[label{flow.SourceMember, r.name(f.To)}]+" "+w)
 	}
 	r.fit(x, y, r.end-x, strings.Join(parts, "  "), r.fg(r.p.Fg))
 }
@@ -279,31 +301,38 @@ func (r *renderer) flowLine(y int) {
 // shortNames gives each name its shortest prefix, of at least two characters,
 // that no other name starts with: us-east and us-west become us-e and us-w
 // while eu-west stays eu. A name that begins another keeps all of itself.
-func shortNames(names []string) map[string]string {
-	uniq := make([][]rune, 0, len(names))
-	seen := map[string]bool{}
+func shortNames(names []label) map[label]string {
+	var (
+		uniq  []label
+		runes [][]rune
+	)
+	seen := map[label]bool{}
+	out := map[label]string{}
 	for _, n := range names {
-		if n == flow.UnknownSource || seen[n] {
-			continue
+		switch {
+		case n.kind == flow.SourceUnknown:
+			out[n] = unknownAbbr
+		case !seen[n]:
+			seen[n] = true
+			uniq = append(uniq, n)
+			runes = append(runes, []rune(n.text))
 		}
-		seen[n] = true
-		uniq = append(uniq, []rune(n))
 	}
 
-	out := map[string]string{flow.UnknownSource: unknownAbbr}
-	for i, n := range uniq {
+	for i, n := range runes {
 		k := min(minPrefix, len(n))
 		for ; k < len(n); k++ {
-			if !sharesPrefix(uniq, i, n[:k]) {
+			if !sharesPrefix(runes, i, n[:k]) {
 				break
 			}
 		}
-		out[string(n)] = string(n[:k])
+		short := string(n[:k])
 		// The mark of a source that is not the member must outlive the cut, or
 		// the short name reads as the member.
-		if strings.HasSuffix(string(n), doubt) && !strings.HasSuffix(out[string(n)], doubt) {
-			out[string(n)] += doubt
+		if uniq[i].kind != flow.SourceMember && strings.HasSuffix(uniq[i].text, doubt) && !strings.HasSuffix(short, doubt) {
+			short += doubt
 		}
+		out[uniq[i]] = short
 	}
 
 	return out
