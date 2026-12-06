@@ -135,6 +135,52 @@ func TestFlowIsRefusedOutsideAFleet(t *testing.T) {
 	}
 }
 
+// A refused flow is not the view to start with next time: the one that showed
+// last stays the one.
+func TestRefusedFlowIsNotSavedAsTheActiveView(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	a := e.app
+	require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+	a.gotoResource("dp", "", true, true)
+	before := a.Config.ActiveView()
+	require.Contains(t, before, "deployments")
+
+	a.gotoResource("flow shop/web", "", true, true)
+
+	assert.Equal(t, before, a.Config.ActiveView())
+}
+
+// A start whose saved view is a flow that is refused shows the default view,
+// not nothing.
+func TestStartWithARefusedFlowFallsBackToTheDefaultView(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	a := e.app
+	require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+	a.Config.SetActiveView("flow shop/web")
+
+	require.NoError(t, a.command.defaultCmd(true))
+
+	require.NotNil(t, a.Content.Top(), "a view shows")
+	_, isFlow := a.Content.Top().(*Flow)
+	assert.False(t, isFlow)
+	assert.NotEqual(t, "flow shop/web", a.Config.ActiveView())
+}
+
+// A fleet whose members are still being dialed, as at startup, is a fleet: a
+// flow saved in it shows again.
+func TestFlowOpensOnAFleetBeingDialed(t *testing.T) {
+	e := newFleetApp(t, true, "alpha", "beta")
+	a := e.app
+	require.False(t, a.isFleet(), "the members are not dialed")
+
+	a.gotoResource("flow shop/web", "", true, true)
+
+	f, ok := a.Content.Top().(*Flow)
+	require.True(t, ok, "%T", a.Content.Top())
+	f.Stop()
+	assert.Equal(t, "flow shop/web", a.Config.ActiveView())
+}
+
 // Outside a fleet the key is not offered, but pressing it says why there is
 // nothing to see, as a key that does nothing would not.
 func TestShiftIOutsideAFleetExplainsItself(t *testing.T) {

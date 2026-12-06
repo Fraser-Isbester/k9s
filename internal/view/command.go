@@ -274,7 +274,13 @@ func (c *Command) defaultCmd(isRoot bool) error {
 		return c.run(p.Reset(defCmd, ""), "", true, true)
 	}
 
-	if err := c.run(p, "", true, true); err != nil {
+	run := func() error { return c.run(p, "", true, true) }
+	if p.IsFlowCmd() {
+		// The flow command is a special one, whose failure is told only on
+		// screen: it may be refused, outside a fleet.
+		run = func() error { return c.flowCmd(p, true) }
+	}
+	if err := run(); err != nil {
 		slog.Error("Command exec failed. Using default command",
 			slogs.Command, p.GetLine(),
 			slogs.Error, err,
@@ -430,12 +436,14 @@ func (c *Command) exec(p *cmd.Interpreter, gvr *client.GVR, comp model.Component
 	}
 	comp.SetCommand(p)
 
+	if err := c.app.inject(comp, clearStack); err != nil {
+		return err
+	}
+	// Only a view that showed is the one to start with next time: one that
+	// refused to would leave the next start with nothing.
 	if clearStack {
 		v := contextRX.ReplaceAllString(p.GetLine(), "")
 		c.app.Config.SetActiveView(v)
-	}
-	if err := c.app.inject(comp, clearStack); err != nil {
-		return err
 	}
 	if pushCmd {
 		c.app.cmdHistory.Push(p.GetLine())

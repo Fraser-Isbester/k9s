@@ -74,8 +74,10 @@ func (f *Flow) Init(ctx context.Context) error {
 	if f.app, err = extractApp(ctx); err != nil {
 		return err
 	}
-	// Every way into the view, the keys and the commands, ends up here.
-	if !f.app.isFleet() {
+	// Every way into the view, the keys and the commands, ends up here. A fleet
+	// whose members are still being dialed, as at startup, is one: the model
+	// follows them as they come.
+	if !f.app.isFleet() && !f.app.Config.FleetSelection().IsFleet() {
 		f.app.Flash().Err(errFlowNeedsFleet)
 		return errFlowNeedsFleet
 	}
