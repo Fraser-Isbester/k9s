@@ -533,8 +533,15 @@ func (f *Flow) syncLanes(ctx context.Context) {
 	f.noCluster = noCluster
 	f.mx.Unlock()
 
+	// A lane that left is told to end, and not waited for: it may sit in a call
+	// to its cluster that takes its time, and the others are not held for it.
+	// Its history left with it.
 	for _, l := range gone {
-		l.stop()
+		f.runs.Add(1)
+		go func() {
+			defer f.runs.Done()
+			l.stop()
+		}()
 	}
 	if noCluster && !told {
 		f.fail(errNoFlowClusters)
