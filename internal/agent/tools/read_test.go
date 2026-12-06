@@ -365,8 +365,7 @@ func TestDriftWithAnUnhealthyCluster(t *testing.T) {
 	assert.Contains(t, res.Text, "Not read: west")
 	assert.Contains(t, res.Text, `cluster "west" is degraded`)
 
-	for west.Check() != fleet.Failed {
-	}
+	require.Eventually(t, func() bool { return west.Check() == fleet.Failed }, 30*time.Second, 10*time.Millisecond)
 	for tool, a := range map[string]map[string]any{
 		"fleet_drift": {"clusters": clusters},
 		"drift_diff":  {"clusters": clusters, "kind": "Deployment", "namespace": "default", "name": "api"},
