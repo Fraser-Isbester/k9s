@@ -17,6 +17,7 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -573,4 +574,51 @@ func TestFlowDoesNotHandTheScreenAClusterItMeasuresOtherwise(t *testing.T) {
 		all.WriteByte('\n')
 	}
 	assert.Contains(t, all.String(), "? -east", "a mark stands for the flag, over its two cells")
+}
+
+// A locale whose ambiguous characters are wide (East Asian width) makes the
+// glyphs of the frame, the bars and the arrows two cells to the screen. What is
+// painted is the canvas all the same: only a cluster that its first rune does
+// not measure is marked, as without such a locale.
+func TestFlowPaintsTheCanvasUnderAnEastAsianLocale(t *testing.T) {
+	was := runewidth.DefaultCondition.EastAsianWidth
+	runewidth.DefaultCondition.EastAsianWidth = true
+	t.Cleanup(func() { runewidth.DefaultCondition.EastAsianWidth = was })
+	require.Equal(t, 2, runewidth.RuneWidth('─'), "the locale has the frame wide")
+
+	e := flowApp(t)
+	f := flowView(t, e)
+	s := snapshotOf()
+	s.Lanes[0].Cluster.Display = "🇫🇷-east"
+	f.setSnapshot(s)
+	c, _ := draw.RenderAs(f.snap, f.cur, 120, 40, f.pal, draw.LayoutFor(f.snap, 120, 40))
+
+	scr := tcell.NewSimulationScreen("")
+	require.NoError(t, scr.Init())
+	defer scr.Fini()
+	scr.SetSize(120, 40)
+	paintCanvas(scr, 0, 0, c)
+
+	var flags, marks int
+	for y := range c.H {
+		for x := range c.W {
+			cell := c.At(x, y)
+			if cell.Width() == 0 {
+				continue
+			}
+			r, _, _, _ := scr.GetContent(x, y)
+			if cell.R == '🇫' {
+				flags++
+			}
+			if r == '?' && cell.R != '?' {
+				marks++
+				continue
+			}
+			require.Equal(t, string(cell.R), string(r), "at %d,%d", x, y)
+		}
+	}
+	require.Positive(t, flags)
+	assert.Equal(t, flags, marks, "the flags only are marked")
+	r, _, _, _ := scr.GetContent(0, 0)
+	assert.Equal(t, '┌', r)
 }

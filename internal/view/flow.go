@@ -19,7 +19,6 @@ import (
 	"github.com/derailed/k9s/internal/view/cmd"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
-	"github.com/mattn/go-runewidth"
 	"k8s.io/apimachinery/pkg/labels"
 )
 
@@ -158,7 +157,10 @@ const unpaintable = '?'
 // by its first rune alone, and the canvas by the whole cluster: where the two
 // disagree (a flag is two cells, of two runes that are one each) the terminal
 // would end up a cell off for the rest of the row. Such a cluster is not
-// handed over: a mark takes its place, over the cells the canvas gave it.
+// handed over: a mark takes its place, over the cells the canvas gave it. Both
+// are measured by the rule of the canvas: a locale that has the glyphs of the
+// frame and the bars take two cells (East Asian ambiguous width) changes how
+// the terminal shows them, as it does every border, not what is painted.
 func paintCanvas(screen tcell.Screen, x, y int, c *draw.Canvas) {
 	for cy := range c.H {
 		for cx := 0; cx < c.W; {
@@ -168,7 +170,7 @@ func paintCanvas(screen tcell.Screen, x, y int, c *draw.Canvas) {
 			case w == 0:
 				// Covered by the wide cluster before it: the screen has it already.
 				w = 1
-			case runewidth.RuneWidth(cell.R) == w:
+			case cell.Paintable():
 				screen.SetContent(x+cx, y+cy, cell.R, []rune(cell.Comb), cell.S)
 			default:
 				screen.SetContent(x+cx, y+cy, unpaintable, nil, cell.S)
