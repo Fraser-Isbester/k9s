@@ -74,19 +74,11 @@ func TestDriftKeys(t *testing.T) {
 	assert.Contains(t, s, "api")
 }
 
-// Without a k9s.agent section nothing of the agent shows: not in the menu, the
-// help, nor behind its key or its command.
-// Without k9s.agent the panel still opens: it looks for model credentials,
-// and without any says how to set one up.
+// Without k9s.agent the panel still opens: it looks for model credentials, and
+// without any says how to set one up. Esc gives the keyboard back to the views.
+// The harness keeps the host's own model credentials out of the child.
 func TestAgentWithoutConfigOrCredentials(t *testing.T) {
-	noCreds := map[string]string{}
-	for _, k := range []string{
-		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-		"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CONFIG", "CLOUDSDK_CORE_PROJECT",
-	} {
-		noCreds[k] = ""
-	}
-	h := startFleet(t, e2e.Options{Env: noCreds})
+	h := startFleet(t, e2e.Options{})
 	allReady(h)
 
 	s := h.Screen()
@@ -95,6 +87,11 @@ func TestAgentWithoutConfigOrCredentials(t *testing.T) {
 	h.Press("Ctrl-X")
 	h.WaitFor("No model credentials were found")
 	h.WaitFor("ANTHROPIC_API_KEY")
+
+	h.Press("Esc")
+	h.WaitGone("Tool Details")
+	h.Type(":ctx\n")
+	h.WaitFor("HEALTH")
 }
 
 // The look of the fleet on a light skin: the same screens, in the colors of

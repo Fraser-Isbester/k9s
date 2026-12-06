@@ -137,7 +137,11 @@ func (s *SparkLine) Draw(screen tcell.Screen) {
 	if s.legend != "" {
 		pad++
 	}
-	scale := float64(len(sparks)*(rect.Dy()-pad)) / float64(s.max)
+	// Before the first sample there is nothing to scale by: draw nothing.
+	var scale float64
+	if s.max > 0 {
+		scale = float64(len(sparks)*(rect.Dy()-pad)) / s.max
+	}
 	colors := s.colorForSeries()
 	cY := rect.Max.Y - pad - 1
 	for _, t := range s.series.Keys() {
@@ -190,7 +194,7 @@ func (*SparkLine) makeBlock(v, scale float64) block {
 		return b
 	}
 	if p > 0 && p < len(sparks) {
-		b.partial = sparks[p]
+		b.partial = Spark([]float64{float64(p)}, nil, float64(len(sparks)-1))[0]
 	}
 
 	return b

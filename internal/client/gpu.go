@@ -6,7 +6,6 @@ package client
 import (
 	"context"
 	"math"
-	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client/prom"
@@ -113,30 +112,24 @@ func (m *MetricsServer) GPUDevices(ctx context.Context) ([]GPUDevice, error) {
 		prom.GPUWindowCount(spec.Metrics, matchers, spec.IdleWindow),
 	}
 
+	// One batch: the status tells of all four, and without matchers the
+	// devices of several clusters are not listed as this one's.
 	var (
-		vv       [4]prom.Vector
-		ee       [4]error
-		clusters prom.Vector
-		clErr    error
-		wg       sync.WaitGroup
+		vv   [4]prom.Vector
+		at   = make([]int, 0, len(qq))
+		some = make([]string, 0, len(qq))
 	)
 	for i := range qq {
-		if qq[i] == "" {
-			continue
+		if qq[i] != "" {
+			at, some = append(at, i), append(some, qq[i])
 		}
-		wg.Go(func() { vv[i], ee[i] = m.Query(ctx, qq[i]) })
 	}
-	// Without matchers, devices of several clusters would be listed as this one's.
-	mixed := matchers == ""
-	if mixed {
-		wg.Go(func() { clusters, clErr = m.Query(ctx, clustersQuery) })
+	aa, err := m.QueryBatch(ctx, Batch{}, some...)
+	if err != nil {
+		return nil, err
 	}
-	wg.Wait()
-	if e := firstErr(append(ee[:], clErr)...); e != nil {
-		return nil, e
-	}
-	if mixed && len(clusters) > 0 && clusters[0].Value > 1 {
-		return nil, m.failMatchers()
+	for j, i := range at {
+		vv[i] = aa[j].Vec
 	}
 
 	ss := prom.DeviceSamples(spec.Metrics, spec.Labels, vv[0], vv[1], vv[2], vv[3])
