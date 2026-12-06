@@ -678,12 +678,31 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 	t := cl.Target(l.f.svc)
 	t.Cluster = cl.Ref()
 	t.Cluster.MeshID = mesh
+	t.MeshIDUnique = l.f.meshIDUnique(ctx, t.Cluster.Name, mesh)
 	s := sampler.Sample(ctx, t)
 	if parent.Err() != nil {
 		// The model was stopped: what was read is not for anyone.
 		return
 	}
 	l.apply(cl, mesh, &s, epoch, t.StaleAfter)
+}
+
+// meshIDUnique verifies that no other member of the fleet reports mesh as its
+// ID. A member whose ID can't be told is not verified: it may report the same.
+func (f *Flow) meshIDUnique(ctx context.Context, name, mesh string) bool {
+	if mesh == "" {
+		return false
+	}
+	for _, c := range f.env.Members() {
+		if c.Ref().Name == name {
+			continue
+		}
+		if id := c.MeshID(ctx); id == "" || id == mesh {
+			return false
+		}
+	}
+
+	return true
 }
 
 // apply keeps a sample, unless the lane settled on something else since it

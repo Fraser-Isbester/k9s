@@ -208,6 +208,28 @@ func TestIstioWithoutMeshIDRefusesASourceOfSeveralClusters(t *testing.T) {
 	assert.False(t, q.batches[0].MixedClusters)
 }
 
+// Two clusters that report the same mesh ID, as Istio's default does, can't be
+// told apart by it: a source of several clusters must be refused, not read as
+// if both lanes were one.
+func TestIstioSharedMeshIDDoesNotTellClustersApart(t *testing.T) {
+	tg := target()
+	tg.Matchers, tg.MeshIDUnique = "", false
+	q := meshed(&tg)
+	q.several = errors.New("metrics source prometheus: matchers required: series from several clusters")
+
+	_, _, err := newIstio(q).Probe(context.Background(), tg)
+	require.Error(t, err)
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneFailed, s.State)
+	assert.Contains(t, s.Reason, "matchers required")
+	assert.Nil(t, s.Inbound)
+	for _, b := range q.batches {
+		assert.False(t, b.MixedClusters)
+	}
+}
+
 func TestIstioProbeFailsVisiblyOnABadSpec(t *testing.T) {
 	tg := target()
 	bad := &source.Istio{Q: newQuerier(), Spec: client.TrafficSpec{Err: errors.New("metrics.traffic.window: bad")}}

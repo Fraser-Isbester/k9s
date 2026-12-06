@@ -32,6 +32,8 @@ func target() source.Target {
 		Service:  flow.ServiceRef{Namespace: "bookinfo", Name: "reviews"},
 		Matchers: `cluster="alpha"`,
 		HasProm:  true,
+
+		MeshIDUnique: true,
 	}
 }
 

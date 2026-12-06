@@ -29,6 +29,10 @@ type Target struct {
 	// Matchers are the extra label matchers of the cluster's metrics source,
 	// without braces. They are blank if it has none.
 	Matchers string
+	// MeshIDUnique is true if no other cluster of the fleet reports the mesh ID
+	// of the cluster, which is then enough to pick its series out of a metrics
+	// source that holds several clusters.
+	MeshIDUnique bool
 	// HasProm is true if the cluster's metrics source can run queries.
 	HasProm bool
 	// StaleAfter is how long the source serves its last good answer when it

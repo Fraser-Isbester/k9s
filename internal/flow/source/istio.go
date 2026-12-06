@@ -42,6 +42,13 @@ func (*Istio) sel(t *Target) prom.TrafficSel {
 	}
 }
 
+// tellsClustersApart is true when the selector alone picks the cluster out of
+// a Prometheus that holds several. A mesh ID that another cluster reports too
+// does not: a source of several clusters is then refused unless matchers do.
+func tellsClustersApart(t *Target) bool {
+	return t.Cluster.MeshID != "" && t.MeshIDUnique
+}
+
 func (i *Istio) source() string {
 	if i.Status == nil {
 		return "prom"
@@ -62,9 +69,7 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 		return false, noSource, nil
 	}
 	spec := i.Spec.Normalized()
-	// A Prometheus that holds several clusters is refused unless the series
-	// are told apart by the selector itself, which the mesh ID does.
-	o := client.Batch{MixedClusters: t.Cluster.MeshID != ""}
+	o := client.Batch{MixedClusters: tellsClustersApart(&t)}
 	aa, err := i.Q.QueryBatch(ctx, o, prom.TrafficPresent(spec.Metrics, i.sel(&t), spec.Lookback))
 	switch {
 	case errors.Is(err, client.ErrNoQuerySource):
@@ -83,7 +88,7 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	spec := i.Spec.Normalized()
 	sel := i.sel(&t)
-	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: t.Cluster.MeshID != ""}
+	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: tellsClustersApart(&t)}
 
 	aa, err := i.Q.QueryBatch(ctx, o,
 		prom.TrafficInbound(spec.Metrics, sel, spec.Window),

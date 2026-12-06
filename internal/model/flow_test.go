@@ -639,6 +639,32 @@ func TestFlowSnapshotsAreNumbered(t *testing.T) {
 	assert.Greater(t, second.Seq, first.Seq)
 }
 
+// A mesh ID that another member reports too does not say which cluster a
+// series is from: the target says so, and a member whose ID can't be told
+// leaves it unverified.
+func TestFlowTellsWhetherTheMeshIDIsUnique(t *testing.T) {
+	uu := map[string]struct {
+		a, b, c string
+		want    bool
+	}{
+		"distinct": {a: "a", b: "b", c: "c", want: true},
+		"shared":   {a: "Kubernetes", b: "Kubernetes", c: "c"},
+		"unknown":  {a: "a", b: "b", c: ""},
+	}
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			a, b, c := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-1"), newFakeCluster("charlie", "web-1")
+			a.mesh, b.mesh, c.mesh = u.a, u.b, u.c
+			e := newFlowEnv(t, a, b, c)
+			e.model.Start(context.Background())
+
+			e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+
+			assert.Equal(t, u.want, (<-a.targets).MeshIDUnique)
+		})
+	}
+}
+
 // What a cluster has been shown as ready when it was checked is what is read:
 // the lane is handed another view of the cluster meanwhile, which may be one
 // that can't be read at all.
