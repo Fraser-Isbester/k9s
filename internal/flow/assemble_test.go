@@ -472,6 +472,16 @@ func withoutStale(f Flow) Flow {
 	return f
 }
 
+// A pod's cell says what runs it.
+func TestPodCellsTellTheWorkload(t *testing.T) {
+	w := Workload{Kind: "StatefulSet", Name: "db"}
+	cells := podCells([]PodInfo{{Name: "db-0", Ready: true, Workload: w}, {Name: "x"}}, nil)
+
+	require.Len(t, cells, 2)
+	assert.Equal(t, w, cells[0].Workload)
+	assert.Equal(t, Workload{}, cells[1].Workload, "not known")
+}
+
 // A figure that is no load leaves the pod unmeasured, and the heat of the
 // others is what it would be without it.
 func TestPodCellsDropFiguresThatAreNoLoad(t *testing.T) {

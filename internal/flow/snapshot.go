@@ -87,10 +87,11 @@ type Share struct {
 
 // PodCell is one pod of a lane.
 type PodCell struct {
-	Name  string
-	Ready bool
-	Value Measure // rps (requests basis) or millicores (CPU basis)
-	Heat  Measure // 0..1, Value over the largest Value of the same basis in the snapshot
+	Name     string
+	Ready    bool
+	Workload Workload // what runs the pod, see PodInfo
+	Value    Measure  // rps (requests basis) or millicores (CPU basis)
+	Heat     Measure  // 0..1, Value over the largest Value of the same basis in the snapshot
 }
 
 // Lane is everything shown for one cluster.
@@ -237,4 +238,13 @@ type Member struct {
 type PodInfo struct {
 	Name  string
 	Ready bool
+	// Workload is what runs the pod, blank when it is not known.
+	Workload Workload
+}
+
+// Workload names what runs a pod: its owner, or the owner of its replica set.
+// Its kind is blank when it is not known; a pod that nothing runs is its own
+// workload, of kind Pod.
+type Workload struct {
+	Kind, Name string
 }

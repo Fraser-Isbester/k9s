@@ -16,6 +16,7 @@ import (
 	"github.com/derailed/k9s/internal/flow/source"
 	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -146,9 +147,16 @@ func (c *meshFlowCluster) Membership(svc flow.ServiceRef) (pods []flow.PodInfo, 
 	if err != nil {
 		return nil, true, err
 	}
+	var sets map[string]flow.Workload
+	owners := func() map[string]flow.Workload {
+		if sets == nil {
+			sets = replicaSetOwners(f, svc.Namespace)
+		}
+		return sets
+	}
 	for _, o := range oo {
 		if p, isU := o.(*unstructured.Unstructured); isU && podCounts(p) {
-			pods = append(pods, flow.PodInfo{Name: p.GetName(), Ready: podReady(p)})
+			pods = append(pods, flow.PodInfo{Name: p.GetName(), Ready: podReady(p), Workload: podWorkload(p, owners)})
 		}
 	}
 	slices.SortFunc(pods, func(a, b flow.PodInfo) int { return strings.Compare(a.Name, b.Name) })
@@ -176,6 +184,45 @@ func cachedService(f dao.Factory, svc flow.ServiceRef) (*unstructured.Unstructur
 	}
 
 	return nil, &model.FlowNoService{Service: svc}
+}
+
+// podWorkload tells what runs a pod: its controller, or for a replica set's pod
+// the owner of the replica set, as owners tells it. It is blank if that is not
+// known yet.
+func podWorkload(p *unstructured.Unstructured, owners func() map[string]flow.Workload) flow.Workload {
+	ref := metav1.GetControllerOfNoCopy(p)
+	switch {
+	case ref == nil:
+		return flow.Workload{Kind: "Pod", Name: p.GetName()}
+	case ref.Kind == "ReplicaSet":
+		return owners()[ref.Name]
+	default:
+		return flow.Workload{Kind: ref.Kind, Name: ref.Name}
+	}
+}
+
+// replicaSetOwners reads what runs the replica sets of a namespace from the
+// cache, by their name, and only from it: a replica set the cache does not hold
+// yet is not known, until it does.
+func replicaSetOwners(f dao.Factory, ns string) map[string]flow.Workload {
+	owners := make(map[string]flow.Workload)
+	oo, err := f.List(client.RsGVR, ns, false, labels.Everything())
+	if err != nil {
+		return owners
+	}
+	for _, o := range oo {
+		rs, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			continue
+		}
+		if ref := metav1.GetControllerOfNoCopy(rs); ref != nil {
+			owners[rs.GetName()] = flow.Workload{Kind: ref.Kind, Name: ref.Name}
+		} else {
+			owners[rs.GetName()] = flow.Workload{Kind: "ReplicaSet", Name: rs.GetName()}
+		}
+	}
+
+	return owners
 }
 
 // podCounts is false for the pods that are done: they take no traffic.

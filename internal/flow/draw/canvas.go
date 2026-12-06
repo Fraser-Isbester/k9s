@@ -108,6 +108,14 @@ func (c Cell) Width() int {
 	return max(clusterWidth(string(c.R)+c.Comb), 1)
 }
 
+// Paintable tells whether a screen that measures a cell by its first rune alone
+// gives it the cells the canvas does. Both are measured by the rule of the
+// canvas, whatever the locale: a flag, of two runes that take one cell each
+// and make one that takes two, is not paintable.
+func (c Cell) Paintable() bool {
+	return c.R == 0 || cond.RuneWidth(c.R) == c.Width()
+}
+
 // wide is true for the cell of a cluster that takes two.
 func (c Cell) wide() bool { return c.Width() == 2 }
 

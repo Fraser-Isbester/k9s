@@ -8,10 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
+	"slices"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/drift"
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/flow/draw"
 	"github.com/derailed/k9s/internal/model"
@@ -19,7 +20,6 @@ import (
 	"github.com/derailed/k9s/internal/view/cmd"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
-	"github.com/mattn/go-runewidth"
 	"k8s.io/apimachinery/pkg/labels"
 )
 
@@ -74,8 +74,10 @@ func (f *Flow) Init(ctx context.Context) error {
 	if f.app, err = extractApp(ctx); err != nil {
 		return err
 	}
-	// Every way into the view, the keys and the commands, ends up here.
-	if !f.app.isFleet() {
+	// Every way into the view, the keys and the commands, ends up here. A fleet
+	// whose members are still being dialed, as at startup, is one: the model
+	// follows them as they come.
+	if !f.app.isFleet() && !f.app.Config.FleetSelection().IsFleet() {
 		f.app.Flash().Err(errFlowNeedsFleet)
 		return errFlowNeedsFleet
 	}
@@ -156,7 +158,10 @@ const unpaintable = '?'
 // by its first rune alone, and the canvas by the whole cluster: where the two
 // disagree (a flag is two cells, of two runes that are one each) the terminal
 // would end up a cell off for the rest of the row. Such a cluster is not
-// handed over: a mark takes its place, over the cells the canvas gave it.
+// handed over: a mark takes its place, over the cells the canvas gave it. Both
+// are measured by the rule of the canvas: a locale that has the glyphs of the
+// frame and the bars take two cells (East Asian ambiguous width) changes how
+// the terminal shows them, as it does every border, not what is painted.
 func paintCanvas(screen tcell.Screen, x, y int, c *draw.Canvas) {
 	for cy := range c.H {
 		for cx := 0; cx < c.W; {
@@ -166,7 +171,7 @@ func paintCanvas(screen tcell.Screen, x, y int, c *draw.Canvas) {
 			case w == 0:
 				// Covered by the wide cluster before it: the screen has it already.
 				w = 1
-			case runewidth.RuneWidth(cell.R) == w:
+			case cell.Paintable():
 				screen.SetContent(x+cx, y+cy, cell.R, []rune(cell.Comb), cell.S)
 			default:
 				screen.SetContent(x+cx, y+cy, unpaintable, nil, cell.S)
@@ -353,32 +358,34 @@ func (f *Flow) trafficCmd(*tcell.EventKey) *tcell.EventKey {
 }
 
 // driftCmd shows whether the workload of the pod under the cursor is the same
-// in every cluster.
+// in every cluster. The workload is the pod's owner as the caches told it: one
+// that is not known, or that drift does not compare, is said so.
 func (f *Flow) driftCmd(evt *tcell.EventKey) *tcell.EventKey {
 	l, ok := f.selected()
 	if !ok || f.cur.Pod < 0 || f.cur.Pod >= len(l.Pods) {
 		f.app.Flash().Info("Select a pod to see how its workload drifts")
 		return evt
 	}
-	d := newDrift(client.DriftGVR, []string{"Deployment"})
-	d.SetFilter(exactFilter(workloadOf(l.Pods[f.cur.Pod].Name)), true)
+	p := l.Pods[f.cur.Pod]
+	switch w := p.Workload; {
+	case w.Kind == "":
+		f.app.Flash().Warnf("The workload of %s is not known yet", p.Name)
+		return nil
+	case w.Kind == "Pod":
+		f.app.Flash().Infof("%s is not run by a workload", p.Name)
+		return nil
+	case !slices.Contains(drift.Kinds, w.Kind):
+		f.app.Flash().Infof("%s is run by %s %s: drift compares deployments, stateful sets and daemon sets", p.Name, w.Kind, w.Name)
+		return nil
+	}
+	d := newDrift(client.DriftGVR, []string{p.Workload.Kind})
+	d.SetFilter(exactFilter(p.Workload.Name), true)
 
 	if err := f.app.inject(d, false); err != nil {
 		f.app.Flash().Err(err)
 	}
 
 	return nil
-}
-
-// workloadOf is the name of the deployment a pod belongs to: the pod's name
-// without the hash of its replica set and its own suffix.
-func workloadOf(pod string) string {
-	parts := strings.Split(pod, "-")
-	if len(parts) < 3 {
-		return pod
-	}
-
-	return strings.Join(parts[:len(parts)-2], "-")
 }
 
 // ----------------------------------------------------------------------------

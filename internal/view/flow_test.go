@@ -17,6 +17,7 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,7 +55,8 @@ func snapshotOf() *flow.Snapshot {
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	cl := func(n string) flow.ClusterRef { return flow.ClusterRef{Name: n, MeshID: n} }
 	pods := func(n string) []flow.PodInfo {
-		return []flow.PodInfo{{Name: "web-v1-6f8d9c7b54-" + n + "1", Ready: true}, {Name: "web-v1-6f8d9c7b54-" + n + "2", Ready: true}}
+		w := flow.Workload{Kind: "Deployment", Name: "web-v1"}
+		return []flow.PodInfo{{Name: "web-v1-6f8d9c7b54-" + n + "1", Ready: true, Workload: w}, {Name: "web-v1-6f8d9c7b54-" + n + "2", Ready: true, Workload: w}}
 	}
 	live := func(n string, rps float64) flow.Sample {
 		return flow.Sample{
@@ -133,6 +135,52 @@ func TestFlowIsRefusedOutsideAFleet(t *testing.T) {
 			assert.Contains(t, m.Text, "start k9s with several contexts")
 		})
 	}
+}
+
+// A refused flow is not the view to start with next time: the one that showed
+// last stays the one.
+func TestRefusedFlowIsNotSavedAsTheActiveView(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	a := e.app
+	require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+	a.gotoResource("dp", "", true, true)
+	before := a.Config.ActiveView()
+	require.Contains(t, before, "deployments")
+
+	a.gotoResource("flow shop/web", "", true, true)
+
+	assert.Equal(t, before, a.Config.ActiveView())
+}
+
+// A start whose saved view is a flow that is refused shows the default view,
+// not nothing.
+func TestStartWithARefusedFlowFallsBackToTheDefaultView(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta")
+	a := e.app
+	require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+	a.Config.SetActiveView("flow shop/web")
+
+	require.NoError(t, a.command.defaultCmd(true))
+
+	require.NotNil(t, a.Content.Top(), "a view shows")
+	_, isFlow := a.Content.Top().(*Flow)
+	assert.False(t, isFlow)
+	assert.NotEqual(t, "flow shop/web", a.Config.ActiveView())
+}
+
+// A fleet whose members are still being dialed, as at startup, is a fleet: a
+// flow saved in it shows again.
+func TestFlowOpensOnAFleetBeingDialed(t *testing.T) {
+	e := newFleetApp(t, true, "alpha", "beta")
+	a := e.app
+	require.False(t, a.isFleet(), "the members are not dialed")
+
+	a.gotoResource("flow shop/web", "", true, true)
+
+	f, ok := a.Content.Top().(*Flow)
+	require.True(t, ok, "%T", a.Content.Top())
+	f.Stop()
+	assert.Equal(t, "flow shop/web", a.Config.ActiveView())
 }
 
 // Outside a fleet the key is not offered, but pressing it says why there is
@@ -302,9 +350,10 @@ func TestFlowShiftDShowsTheDriftOfThePodsWorkload(t *testing.T) {
 		f.driftCmd(nil)
 
 		assert.Equal(t, before, a.Content.Top())
+		assert.Contains(t, nextFlash(t, a).Text, "Select a pod")
 	})
 
-	t.Run("a pod", func(t *testing.T) {
+	t.Run("a deployment's pod", func(t *testing.T) {
 		f.cur = draw.Cursor{Lane: 0, Pod: 0}
 
 		require.Nil(t, f.driftCmd(nil))
@@ -315,8 +364,41 @@ func TestFlowShiftDShowsTheDriftOfThePodsWorkload(t *testing.T) {
 		assert.Equal(t, `(^|\s)web-v1(\s|$)`, browserOf(t, top).CmdBuff().GetText())
 	})
 
-	assert.Equal(t, "web-v1", workloadOf("web-v1-6f8d9c7b54-a1"))
-	assert.Equal(t, "web-0", workloadOf("web-0"), "a pod that is not a deployment's is left as it is")
+	t.Run("a stateful set's pod", func(t *testing.T) {
+		s := snapshotOf()
+		s.Lanes[0].Pods[0].Name, s.Lanes[0].Pods[0].Workload = "shop-db-0", flow.Workload{Kind: "StatefulSet", Name: "shop-db"}
+		f.setSnapshot(s)
+		f.cur = draw.Cursor{Lane: 0, Pod: 0}
+
+		require.Nil(t, f.driftCmd(nil))
+
+		top, ok := a.Content.Top().(*Drift)
+		require.True(t, ok, "%T", a.Content.Top())
+		assert.Equal(t, []string{"StatefulSet"}, top.kinds)
+		assert.Equal(t, `(^|\s)shop-db(\s|$)`, browserOf(t, top).CmdBuff().GetText())
+	})
+
+	for name, u := range map[string]struct {
+		w     flow.Workload
+		flash string
+	}{
+		"a bare pod":       {w: flow.Workload{Kind: "Pod", Name: "web-0"}, flash: "not run by a workload"},
+		"an unknown owner": {flash: "not known yet"},
+		"a job's pod":      {w: flow.Workload{Kind: "Job", Name: "web-job"}, flash: "run by Job web-job"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := snapshotOf()
+			s.Lanes[0].Pods[0].Name, s.Lanes[0].Pods[0].Workload = "web-0", u.w
+			f.setSnapshot(s)
+			f.cur = draw.Cursor{Lane: 0, Pod: 0}
+			before := a.Content.Top()
+
+			require.Nil(t, f.driftCmd(nil))
+
+			assert.Equal(t, before, a.Content.Top(), "nothing is guessed")
+			assert.Contains(t, nextFlash(t, a).Text, u.flash)
+		})
+	}
 }
 
 func TestFlowDrawsTheSnapshot(t *testing.T) {
@@ -527,4 +609,51 @@ func TestFlowDoesNotHandTheScreenAClusterItMeasuresOtherwise(t *testing.T) {
 		all.WriteByte('\n')
 	}
 	assert.Contains(t, all.String(), "? -east", "a mark stands for the flag, over its two cells")
+}
+
+// A locale whose ambiguous characters are wide (East Asian width) makes the
+// glyphs of the frame, the bars and the arrows two cells to the screen. What is
+// painted is the canvas all the same: only a cluster that its first rune does
+// not measure is marked, as without such a locale.
+func TestFlowPaintsTheCanvasUnderAnEastAsianLocale(t *testing.T) {
+	was := runewidth.DefaultCondition.EastAsianWidth
+	runewidth.DefaultCondition.EastAsianWidth = true
+	t.Cleanup(func() { runewidth.DefaultCondition.EastAsianWidth = was })
+	require.Equal(t, 2, runewidth.RuneWidth('─'), "the locale has the frame wide")
+
+	e := flowApp(t)
+	f := flowView(t, e)
+	s := snapshotOf()
+	s.Lanes[0].Cluster.Display = "🇫🇷-east"
+	f.setSnapshot(s)
+	c, _ := draw.RenderAs(f.snap, f.cur, 120, 40, f.pal, draw.LayoutFor(f.snap, 120, 40))
+
+	scr := tcell.NewSimulationScreen("")
+	require.NoError(t, scr.Init())
+	defer scr.Fini()
+	scr.SetSize(120, 40)
+	paintCanvas(scr, 0, 0, c)
+
+	var flags, marks int
+	for y := range c.H {
+		for x := range c.W {
+			cell := c.At(x, y)
+			if cell.Width() == 0 {
+				continue
+			}
+			r, _, _, _ := scr.GetContent(x, y)
+			if cell.R == '🇫' {
+				flags++
+			}
+			if r == '?' && cell.R != '?' {
+				marks++
+				continue
+			}
+			require.Equal(t, string(cell.R), string(r), "at %d,%d", x, y)
+		}
+	}
+	require.Positive(t, flags)
+	assert.Equal(t, flags, marks, "the flags only are marked")
+	r, _, _, _ := scr.GetContent(0, 0)
+	assert.Equal(t, '┌', r)
 }
