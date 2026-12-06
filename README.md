@@ -714,7 +714,8 @@ share the ID. Give each cluster its own unique `clusterName` to get them.
 A Prometheus that holds the series of several clusters is read with the cluster ID in the selector only when no other
 cluster of the fleet reports the same ID. Otherwise the clusters can't be told apart by it: set `matchers` on the
 source of each cluster (such as `cluster="${context}"`), or the cluster says `matchers required` instead of showing
-figures that may be another cluster's.
+figures that may be another cluster's. Only the clusters of the fleet are checked: if the Prometheus also holds
+a cluster outside the fleet that reports the same ID, nothing tells the two apart, and `matchers` are the only way to.
 
 How the service is sampled is tuned under `k9s.metrics.traffic`, every key optional:
 

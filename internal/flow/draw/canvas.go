@@ -98,8 +98,18 @@ func firstRune(g string) (first rune, rest string) {
 	return r, g[n:]
 }
 
+// Width is the number of cells the cluster of the cell takes: 2 for a wide one,
+// and 0 for the cell a wide one covers.
+func (c Cell) Width() int {
+	if c.R == 0 {
+		return 0
+	}
+
+	return max(clusterWidth(string(c.R)+c.Comb), 1)
+}
+
 // wide is true for the cell of a cluster that takes two.
-func (c Cell) wide() bool { return c.R != 0 && clusterWidth(string(c.R)+c.Comb) == 2 }
+func (c Cell) wide() bool { return c.Width() == 2 }
 
 // blankHalves clears the wide clusters that one of w cells at x overlaps.
 func (p *pen) blankHalves(x, y, w int) {

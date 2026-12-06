@@ -19,6 +19,7 @@ import (
 	"github.com/derailed/k9s/internal/view/cmd"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
+	"github.com/mattn/go-runewidth"
 	"k8s.io/apimachinery/pkg/labels"
 )
 
@@ -145,14 +146,35 @@ func (f *Flow) Draw(screen tcell.Screen) {
 		mode = draw.Compact
 	}
 	c, _ := draw.RenderAs(s, f.cur, w, h, f.pal, mode)
+	paintCanvas(screen, x, y, c)
+}
+
+// unpaintable stands for a cluster the screen can't be trusted with.
+const unpaintable = '?'
+
+// paintCanvas puts a canvas on the screen at x, y. The screen measures a cell
+// by its first rune alone, and the canvas by the whole cluster: where the two
+// disagree (a flag is two cells, of two runes that are one each) the terminal
+// would end up a cell off for the rest of the row. Such a cluster is not
+// handed over: a mark takes its place, over the cells the canvas gave it.
+func paintCanvas(screen tcell.Screen, x, y int, c *draw.Canvas) {
 	for cy := range c.H {
-		for cx := range c.W {
+		for cx := 0; cx < c.W; {
 			cell := c.At(cx, cy)
-			if cell.R == 0 {
-				// The second cell of a wide rune: the screen has it already.
-				continue
+			w := cell.Width()
+			switch {
+			case w == 0:
+				// Covered by the wide cluster before it: the screen has it already.
+				w = 1
+			case runewidth.RuneWidth(cell.R) == w:
+				screen.SetContent(x+cx, y+cy, cell.R, []rune(cell.Comb), cell.S)
+			default:
+				screen.SetContent(x+cx, y+cy, unpaintable, nil, cell.S)
+				for i := 1; i < w; i++ {
+					screen.SetContent(x+cx+i, y+cy, ' ', nil, cell.S)
+				}
 			}
-			screen.SetContent(x+cx, y+cy, cell.R, []rune(cell.Comb), cell.S)
+			cx += w
 		}
 	}
 }
