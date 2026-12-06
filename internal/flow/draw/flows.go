@@ -15,7 +15,8 @@ const (
 	flowIndent  = 7 // "FLOWS  "
 	weightW     = 6
 	unknownAbbr = "?"
-	minPrefix   = 2 // fewest characters of a cluster name in the flows line
+	doubt       = "?" // ends the name of a source that is not the member it is spelled like
+	minPrefix   = 2   // fewest characters of a cluster name in the flows line
 )
 
 // flowsHeight is the rows the flows section would like, and the fewest that
@@ -107,7 +108,7 @@ func (r *renderer) from(f *flow.Flow) string {
 	case f.Source == flow.SourceMember:
 		return r.name(f.From)
 	case f.Source == flow.SourceAmbiguous, f.Source != flow.SourceUnknown && r.isLane(f.From):
-		return f.From + "?"
+		return f.From + doubt
 	}
 
 	return f.From
@@ -273,6 +274,11 @@ func shortNames(names []string) map[string]string {
 			}
 		}
 		out[string(n)] = string(n[:k])
+		// The mark of a source that is not the member must outlive the cut, or
+		// the short name reads as the member.
+		if strings.HasSuffix(string(n), doubt) && !strings.HasSuffix(out[string(n)], doubt) {
+			out[string(n)] += doubt
+		}
 	}
 
 	return out

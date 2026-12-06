@@ -331,6 +331,10 @@ func TestShortNames(t *testing.T) {
 			in:   []string{"a", "b"},
 			want: map[string]string{"a": "a", "b": "b", "unknown": "?"},
 		},
+		"a mark of doubt is kept": {
+			in:   []string{"alpha?", "bravo"},
+			want: map[string]string{"alpha?": "al?", "bravo": "br", "unknown": "?"},
+		},
 		"repeated": {
 			in:   []string{"us-east", "us-east", "eu-west"},
 			want: map[string]string{"us-east": "us", "eu-west": "eu", "unknown": "?"},
