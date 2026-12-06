@@ -64,18 +64,13 @@ func (a *App) Init() {
 	a.SetRoot(a.Main, true).EnableMouse(a.Config.K9s.UI.EnableMouse)
 	a.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		w, _ := screen.Size()
-		a.SetScreenWidth(w)
+		a.screenW.Store(int32(w))
+		if fn := a.onWidth; fn != nil {
+			fn(w)
+		}
 
 		return false
 	})
-}
-
-// SetScreenWidth tells the width of the screen, as each draw does.
-func (a *App) SetScreenWidth(w int) {
-	a.screenW.Store(int32(w))
-	if fn := a.onWidth; fn != nil {
-		fn(w)
-	}
 }
 
 // OnWidth sets what to call with the width of the screen before each draw, so

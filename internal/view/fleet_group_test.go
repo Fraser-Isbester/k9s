@@ -524,14 +524,14 @@ func TestFitGroupsActsOnGroupedViewsOnly(t *testing.T) {
 }
 
 // drawAt tells the app the screen is w columns wide, and draws the table on it.
-func drawAt(t *testing.T, a *App, b *Browser, w int) {
+func drawAt(t *testing.T, b *Browser, w int) {
 	t.Helper()
 
 	scr := tcell.NewSimulationScreen("")
 	require.NoError(t, scr.Init())
 	t.Cleanup(scr.Fini)
 	scr.SetSize(w, 40)
-	a.SetScreenWidth(w)
+	b.SetRect(0, 0, w, 40)
 	b.Draw(scr)
 }
 
@@ -540,7 +540,7 @@ func groupedDeployments(t *testing.T, e *routeEnv, w int) *Browser {
 
 	b := NewBrowser(client.DpGVR).(*Browser)
 	require.NoError(t, b.Init(e.ctx()))
-	e.app.SetScreenWidth(w)
+	b.drawW.Store(int32(w))
 	loadRows(t, b, 1)
 
 	return b
@@ -561,17 +561,17 @@ func TestGroupFitSurvivesSorting(t *testing.T) {
 	assert.Equal(t, fit, b.GetColumnCount())
 }
 
-// A table that does not change is fit again when the screen is resized.
+// A table that does not change is fit again when the room it has changes.
 func TestGroupFitFollowsTheScreen(t *testing.T) {
 	e := newRouteEnv(t).grouped()
 	b := groupedDeployments(t, e, 300)
 	wide := b.GetColumnCount()
 
-	drawAt(t, e.app, b, 40)
+	drawAt(t, b, 40)
 	narrow := b.GetColumnCount()
 	assert.Less(t, narrow, wide)
 
-	drawAt(t, e.app, b, 300)
+	drawAt(t, b, 300)
 	assert.Equal(t, wide, b.GetColumnCount())
 }
 
@@ -592,11 +592,11 @@ func TestGroupFitForgetsATableThatIsNotOfGroups(t *testing.T) {
 func TestPinnedViewIsNotRefitOnResize(t *testing.T) {
 	e := newRouteEnv(t).grouped()
 	b := groupedDeployments(t, e, 300)
-	require.False(t, b.gfit.resized(296), "fit to the screen")
+	require.False(t, b.gfit.resized(b.groupWidth()), "fit to the screen")
 
 	b.pinTo(cA)
-	drawAt(t, e.app, b, 40)
-	assert.False(t, b.gfit.resized(36), "nothing is left to fit")
+	drawAt(t, b, 40)
+	assert.False(t, b.gfit.resized(b.groupWidth()), "nothing is left to fit")
 }
 
 // What a table shows is not left on screen when the clusters it was listed from
@@ -672,4 +672,19 @@ func TestFirstGroupRow(t *testing.T) {
 		assert.False(t, ok)
 		assert.Empty(t, got)
 	}
+}
+
+// What shares the screen with the table, the agent panel, takes room from it:
+// the table is fit to the room it is given, and again when that changes.
+func TestGroupFitFollowsTheRoomOfTheTable(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := groupedDeployments(t, e, 300)
+	wide := b.GetColumnCount()
+
+	drawAt(t, b, 40)
+	narrow := b.GetColumnCount()
+	assert.Less(t, narrow, wide, "the panel opened")
+
+	drawAt(t, b, 300)
+	assert.Equal(t, wide, b.GetColumnCount(), "the panel closed")
 }

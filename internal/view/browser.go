@@ -39,6 +39,8 @@ type Browser struct {
 
 	// gfit is which columns of a table of groups the screen has no room for.
 	gfit groupFit
+	// drawW is the width the table had when it was last drawn, inside its frame.
+	drawW atomic.Int32
 
 	namespaces    map[int]string
 	meta          *metav1.APIResource

@@ -256,9 +256,15 @@ func hiddenToFit(data *model1.TableData, width int) []string {
 	return out
 }
 
-// groupWidth is the width a table of groups has: the frame and its padding take
-// 4 columns of the screen.
+// groupWidth is the width a table of groups has: what the table was last drawn
+// with, which is less than the screen where something else shares it, like the
+// agent panel. Before it is drawn the table is taken to fill the screen, but for
+// its frame and padding, which take 4 columns.
 func (b *Browser) groupWidth() int {
+	if w := int(b.drawW.Load()); w > 0 {
+		return w
+	}
+
 	return b.app.ScreenWidth() - 4
 }
 
@@ -277,6 +283,8 @@ func (b *Browser) fitGroups(data *model1.TableData) {
 // Draw shows the table again where the screen changed its width since the table
 // was fit to it: nothing else tells that a table that does not change needs it.
 func (b *Browser) Draw(screen tcell.Screen) {
+	_, _, w, _ := b.GetInnerRect()
+	b.drawW.Store(int32(w))
 	if b.gfit.resized(b.groupWidth()) {
 		b.Refresh()
 	}
