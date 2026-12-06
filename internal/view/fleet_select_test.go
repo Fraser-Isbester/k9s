@@ -16,8 +16,17 @@ import (
 )
 
 // captureFlash collects what the app flashes through its flash model.
+// flashReaders holds the one reader of each app's messages: a second one would
+// take every other message from the first.
+var flashReaders sync.Map
+
 func captureFlash(t *testing.T, a *App) func() []model.LevelMessage {
 	t.Helper()
+
+	if got, ok := flashReaders.Load(a); ok {
+		return got.(func() []model.LevelMessage)
+	}
+	t.Cleanup(func() { flashReaders.Delete(a) })
 
 	var (
 		mx  sync.Mutex
@@ -31,12 +40,15 @@ func captureFlash(t *testing.T, a *App) func() []model.LevelMessage {
 		}
 	}()
 
-	return func() []model.LevelMessage {
+	read := func() []model.LevelMessage {
 		mx.Lock()
 		defer mx.Unlock()
 
 		return append([]model.LevelMessage(nil), all...)
 	}
+	flashReaders.Store(a, read)
+
+	return read
 }
 
 func withFleets(a *App) {

@@ -82,6 +82,8 @@ type GPUMeta struct {
 	IdleKnown bool
 	// Reporting is the number of clusters that told what their GPUs are.
 	Reporting int
+	// Late is how many of them did not answer the last time they were asked.
+	Late int
 }
 
 // newGPUMeta returns what a sum of GPUs tells, nil if there are none.
@@ -139,6 +141,9 @@ type FleetMeta struct {
 	Cpu, Mem int
 	// Measured counts the members that reported their usage.
 	Measured int
+	// Late counts those of them that did not answer the last time they were
+	// asked: their figures are from before.
+	Late int
 	// GPU tells what the GPUs of the members add up to. It is nil if they have
 	// none.
 	GPU *GPUMeta
@@ -170,7 +175,7 @@ func fleetDiffers(a, b *FleetMeta) bool {
 		return a != b
 	}
 
-	return a.Name != b.Name || !slices.Equal(a.Members, b.Members) || gpuDiffers(a.GPU, b.GPU)
+	return a.Name != b.Name || a.Late != b.Late || !slices.Equal(a.Members, b.Members) || gpuDiffers(a.GPU, b.GPU)
 }
 
 // FleetRef is a cluster of the fleet, as the header fetches its details.
@@ -254,6 +259,54 @@ type ClusterInfo struct {
 	settleFrom time.Time
 	// fetchTimeout bounds the wait for the members of a fleet.
 	fetchTimeout time.Duration
+	// refreshFn replaces the refresh in tests.
+	refreshFn func()
+	// stragglers counts the fetches in flight; tests join them.
+	stragglers sync.WaitGroup
+	// round numbers the fetches of the members. A fetch outlives its round when
+	// a member is slow: the round each figure was last stored in keeps such a
+	// straggler from overwriting what a later round told of the same member.
+	round                         uint64
+	loadRound, gpuRound, verRound rounds
+	refreshing                    bool
+	nextRefresh                   *refreshWait
+}
+
+// rounds tells, per member, the newest round that stored or cleared a figure.
+type rounds map[string]uint64
+
+// take tells if round may write for name: only a round that is not older than
+// the last to write does. It becomes the latest if final, which a failure to
+// answer in time is not: a slower answer of an earlier round is still the best
+// there is.
+func (r rounds) take(name string, round uint64, final bool) bool {
+	if round < r[name] {
+		return false
+	}
+	if final {
+		r[name] = round
+	}
+
+	return true
+}
+
+// late counts the figures that the current round did not tell: they are what
+// an earlier one did, kept for want of an answer.
+func late[V any](r rounds, held map[string]V, round uint64) int {
+	n := 0
+	for name := range held {
+		if r[name] < round {
+			n++
+		}
+	}
+
+	return n
+}
+
+// refreshWait is a refresh that callers queued behind a running one wait for.
+type refreshWait struct {
+	done    chan struct{}
+	callers int
 }
 
 // NewClusterInfo returns a new instance.
@@ -329,13 +382,26 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 	if c.answered == nil {
 		c.answered = make(map[string]struct{})
 	}
+	if c.loadRound == nil {
+		c.loadRound, c.gpuRound, c.verRound = make(rounds), make(rounds), make(rounds)
+	}
+	c.round++
+	round := c.round
+	c.forgetLeft(v, round)
 	for _, m := range v.Members {
+		// Every member asked has rounds to close when it leaves, even one
+		// that never answered.
+		for _, r := range []rounds{c.loadRound, c.gpuRound, c.verRound} {
+			r[m.Name] += 0
+		}
 		if m.Load == nil || m.Health != fleet.Ready {
 			// What can't be measured now doesn't count in the fleet's load.
+			c.loadRound.take(m.Name, round, true)
 			delete(c.loads, m.Name)
 			delete(c.answered, m.Name)
 		}
 		if m.GPU == nil || m.Health != fleet.Ready {
+			c.gpuRound.take(m.Name, round, true)
 			delete(c.gpus, m.Name)
 		}
 	}
@@ -352,7 +418,9 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 			continue
 		}
 		pending++
+		c.stragglers.Add(1)
 		go func() {
+			defer c.stragglers.Done()
 			defer func() { done <- struct{}{} }()
 			select {
 			case sem <- struct{}{}:
@@ -360,28 +428,7 @@ func (c *ClusterInfo) fleetMeta(v *FleetView) *FleetMeta {
 			case <-ctx.Done():
 				return
 			}
-			if m.Load != nil && m.Health == fleet.Ready {
-				mx, err := m.Load(ctx)
-				c.mx.Lock()
-				if ctx.Err() == nil {
-					// Not having answered in time is not an answer.
-					c.answered[m.Name] = struct{}{}
-				}
-				if err != nil {
-					delete(c.loads, m.Name)
-				} else {
-					c.loads[m.Name] = mx
-				}
-				c.mx.Unlock()
-			}
-			c.fetchGPU(ctx, &m)
-			ver, err := m.Version(ctx)
-			if err != nil || ver == "" {
-				return
-			}
-			c.mx.Lock()
-			c.versions[m.Name] = ver
-			c.mx.Unlock()
+			c.fetchMember(ctx, &m, round)
 		}()
 	}
 wait:
@@ -395,6 +442,8 @@ wait:
 
 	c.mx.Lock()
 	defer c.mx.Unlock()
+	// A fetch from before a cluster left may have stored its figures meanwhile.
+	c.forgetLeft(v, round)
 	meta := &FleetMeta{Name: v.Name, Members: make([]FleetMember, 0, len(v.Members))}
 	for _, m := range v.Members {
 		meta.Members = append(meta.Members, FleetMember{
@@ -407,30 +456,67 @@ wait:
 		})
 	}
 
-	c.setLoad(v, meta)
+	c.setLoad(v, meta, round)
 
 	sum := c.gpuTotal()
 	meta.GPU = newGPUMeta(sum, len(c.gpus))
+	if meta.GPU != nil {
+		meta.GPU.Late = late(c.gpuRound, c.gpus, round)
+	}
 
 	return meta
 }
 
+// forgetLeft drops what was told of the clusters that are not members of v, or
+// of every cluster if v is nil: a cluster that left does not count in the
+// fleet, and one that comes back starts afresh. Their rounds are not dropped
+// but closed at round, which is newer than any fetch still out for them: an
+// answer from before a cluster left is not taken once it is back. The lock is
+// held.
+func (c *ClusterInfo) forgetLeft(v *FleetView, round uint64) {
+	in := make(map[string]struct{})
+	if v != nil {
+		for _, m := range v.Members {
+			in[m.Name] = struct{}{}
+		}
+	}
+	for _, r := range []rounds{c.loadRound, c.gpuRound, c.verRound} {
+		for name := range r {
+			if _, ok := in[name]; !ok {
+				r[name] = round
+			}
+		}
+	}
+	forgetOthers(c.loads, in)
+	forgetOthers(c.gpus, in)
+	forgetOthers(c.versions, in)
+	forgetOthers(c.answered, in)
+}
+
+// forgetOthers deletes the entries of held whose name is not in keep.
+func forgetOthers[V any](held map[string]V, keep map[string]struct{}) {
+	for name := range held {
+		if _, ok := keep[name]; !ok {
+			delete(held, name)
+		}
+	}
+}
+
 // setLoad tells the load of the fleet in its meta. The lock is held.
-func (c *ClusterInfo) setLoad(v *FleetView, meta *FleetMeta) {
+func (c *ClusterInfo) setLoad(v *FleetView, meta *FleetMeta, round uint64) {
 	// The load of a fleet is its total usage over its total capacity, not the
 	// mean of its clusters' percentages: big clusters weigh more.
 	var mx client.ClusterMetrics
 	for _, l := range c.loads {
-		mx.UsedCPU, mx.AllocCPU = mx.UsedCPU+l.UsedCPU, mx.AllocCPU+l.AllocCPU
-		mx.UsedMEM, mx.AllocMEM = mx.UsedMEM+l.UsedMEM, mx.AllocMEM+l.AllocMEM
+		mx.Add(&l)
 	}
-	meta.Measured = len(c.loads)
+	meta.Measured, meta.Late = len(c.loads), late(c.loadRound, c.loads, round)
 	meta.Cpu, meta.Mem = client.ToPercentage(mx.UsedCPU, mx.AllocCPU), client.ToPercentage(mx.UsedMEM, mx.AllocMEM)
 	if c.settling(v) {
 		// A figure over the members that answered first is not the fleet's.
-		meta.Measured, meta.Cpu, meta.Mem = 0, 0, 0
+		meta.Measured, meta.Late, meta.Cpu, meta.Mem = 0, 0, 0, 0
 		if p := c.prevFleet(); p != nil {
-			meta.Measured, meta.Cpu, meta.Mem = p.Measured, p.Cpu, p.Mem
+			meta.Measured, meta.Late, meta.Cpu, meta.Mem = p.Measured, p.Late, p.Cpu, p.Mem
 		}
 	}
 }
@@ -467,20 +553,69 @@ func (c *ClusterInfo) settling(v *FleetView) bool {
 	return false
 }
 
+// fetchMember asks a member for its load, GPUs and version, and keeps what it
+// answers unless a later round has told better.
+func (c *ClusterInfo) fetchMember(ctx context.Context, m *FleetRef, round uint64) {
+	if m.Load != nil && m.Health == fleet.Ready {
+		mx, err := m.Load(ctx)
+		// Judged once: the deadline may pass between two looks at it.
+		told := err == nil || ctx.Err() == nil
+		c.mx.Lock()
+		// An answer that comes after a later round has told better is dropped;
+		// one that comes late and finds nothing newer stands.
+		if c.loadRound.take(m.Name, round, told) {
+			if told {
+				// Not having answered in time is not an answer; a usage that
+				// came late is.
+				c.answered[m.Name] = struct{}{}
+			}
+			switch {
+			case err == nil:
+				c.loads[m.Name] = mx
+			case told:
+				// The member says it has no usage to tell.
+				delete(c.loads, m.Name)
+			default:
+				// It did not answer in time, which tells nothing: the figure
+				// of an earlier round stays, and is shown as late.
+			}
+		}
+		c.mx.Unlock()
+	}
+	c.fetchGPU(ctx, m, round)
+	ver, err := m.Version(ctx)
+	if err != nil || ver == "" {
+		return
+	}
+	c.mx.Lock()
+	if c.verRound.take(m.Name, round, true) {
+		c.versions[m.Name] = ver
+	}
+	c.mx.Unlock()
+}
+
 // fetchGPU keeps what the GPUs of a member add up to, or forgets it if they
-// can't be told.
-func (c *ClusterInfo) fetchGPU(ctx context.Context, m *FleetRef) {
+// can't be told. A round older than the one that last stored them is dropped.
+func (c *ClusterInfo) fetchGPU(ctx context.Context, m *FleetRef, round uint64) {
 	if m.GPU == nil || m.Health != fleet.Ready {
 		return
 	}
 	sum, err := m.GPU(ctx)
+	told := err == nil || ctx.Err() == nil
 	c.mx.Lock()
 	defer c.mx.Unlock()
-	if err != nil {
-		delete(c.gpus, m.Name)
+	if !c.gpuRound.take(m.Name, round, told) {
 		return
 	}
-	c.gpus[m.Name] = sum
+	switch {
+	case err == nil:
+		c.gpus[m.Name] = sum
+	case told:
+		delete(c.gpus, m.Name)
+	default:
+		// Not answering in time tells nothing: what an earlier round told
+		// stays, and is shown as late.
+	}
 }
 
 // gpuTotal adds up the GPUs of the members. The lock is held.
@@ -520,8 +655,51 @@ func (c *ClusterInfo) Rebind(f dao.Factory) {
 	c.factory, c.cluster, c.data = f, NewCluster(f), NewClusterMeta()
 }
 
-// Refresh fetches the latest cluster meta.
+// Refresh fetches the latest cluster meta. Callers that come while one is
+// running share the next, which starts once it is over: one refresh at a time,
+// and whoever asks gets one that began after the call.
 func (c *ClusterInfo) Refresh() {
+	c.mx.Lock()
+	if c.refreshing {
+		if c.nextRefresh == nil {
+			c.nextRefresh = &refreshWait{done: make(chan struct{})}
+		}
+		w := c.nextRefresh
+		w.callers++
+		c.mx.Unlock()
+		<-w.done
+
+		return
+	}
+	c.refreshing = true
+	c.mx.Unlock()
+
+	c.runRefresh()
+	for {
+		c.mx.Lock()
+		w := c.nextRefresh
+		c.nextRefresh = nil
+		if w == nil {
+			c.refreshing = false
+			c.mx.Unlock()
+
+			return
+		}
+		c.mx.Unlock()
+		c.runRefresh()
+		close(w.done)
+	}
+}
+
+func (c *ClusterInfo) runRefresh() {
+	if c.refreshFn != nil {
+		c.refreshFn()
+		return
+	}
+	c.refresh()
+}
+
+func (c *ClusterInfo) refresh() {
 	c.mx.RLock()
 	factory, cluster := c.factory, c.cluster
 	c.mx.RUnlock()
@@ -556,6 +734,12 @@ func (c *ClusterInfo) Refresh() {
 			} else {
 				data.Cpu, data.Mem = 0, 0
 			}
+		} else {
+			// Out of fleet mode nothing of the members is shown or kept.
+			c.mx.Lock()
+			c.round++
+			c.forgetLeft(nil, c.round)
+			c.mx.Unlock()
 		}
 	}
 	data.K9sVer = c.version

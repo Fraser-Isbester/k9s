@@ -71,7 +71,6 @@ func (f *Factory) Terminate() {
 	defer f.mx.Unlock()
 
 	f.gen.Add(1)
-	f.gen.Add(1)
 	f.stopMetas()
 	if f.stopChan != nil {
 		close(f.stopChan)

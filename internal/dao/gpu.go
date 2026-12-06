@@ -5,15 +5,15 @@ package dao
 
 import (
 	"context"
+	"maps"
 	"runtime"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"weak"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/gpu/count"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
@@ -31,7 +31,7 @@ type gpuHold struct {
 type gpuListing struct {
 	nodes map[string]*client.NodeGPU
 	// alias maps the name an exporter gives a node to the node.
-	alias map[string]string
+	alias *count.Index
 	byPod map[string][]gpuHold
 }
 
@@ -45,7 +45,7 @@ type gpuCache struct {
 	// ver counts the readings of the nodes.
 	ver    uint64
 	totals map[string]int
-	alias  map[string]string
+	alias  *count.Index
 
 	base    *gpuListing
 	baseVer uint64
@@ -114,21 +114,22 @@ func loadGPU(ctx context.Context, f Factory, pods bool) *gpuListing {
 
 // read returns the GPU nodes of the listing of the nodes, and which reading of
 // the nodes they come from.
-func (c *gpuCache) read(oo []kruntime.Object) (ver uint64, totals map[string]int, alias map[string]string) {
+func (c *gpuCache) read(oo []kruntime.Object) (ver uint64, totals map[string]int, alias *count.Index) {
 	stamp, ok := nodesStamp(oo)
 
 	c.mx.Lock()
 	defer c.mx.Unlock()
 	if !ok || !c.stamped || stamp != c.stamp {
 		c.totals = make(map[string]int)
+		res := count.ResourceNames(config.KnownGPUVendors)
 		for _, o := range oo {
 			if u, isU := o.(*unstructured.Unstructured); isU {
-				if n := gpuAllocatable(u); n > 0 {
+				if n := count.Allocatable(u.Object, res); n > 0 {
 					c.totals[u.GetName()] = n
 				}
 			}
 		}
-		c.alias = nodeAliases(c.totals)
+		c.alias = count.NewIndex(slices.Collect(maps.Keys(c.totals)))
 		c.stamp, c.stamped = stamp, ok
 		c.ver++
 	}
@@ -138,7 +139,7 @@ func (c *gpuCache) read(oo []kruntime.Object) (ver uint64, totals map[string]int
 
 // listing returns what is made of the nodes and the devices of a generation.
 // It is shared, and not to be changed.
-func (c *gpuCache) listing(ver uint64, totals map[string]int, alias map[string]string, devs []client.GPUDevice, gen uint64, have bool) *gpuListing {
+func (c *gpuCache) listing(ver uint64, totals map[string]int, alias *count.Index, devs []client.GPUDevice, gen uint64, have bool) *gpuListing {
 	c.mx.Lock()
 	defer c.mx.Unlock()
 	if c.base != nil && c.baseVer == ver && c.baseGen == gen && c.baseHave == have {
@@ -204,39 +205,12 @@ func (g *gpuListing) withRequests(f Factory) *gpuListing {
 	return r
 }
 
-// nodeAliases maps the names an exporter may give the nodes to them: the node
-// itself, or the part of its fully qualified name before a dot.
-func nodeAliases(nodes map[string]int) map[string]string {
-	names := make([]string, 0, len(nodes))
-	for n := range nodes {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-
-	alias := make(map[string]string, len(names))
-	for _, n := range names {
-		alias[n] = n
-	}
-	for _, n := range names {
-		for i := range len(n) {
-			if n[i] != '.' {
-				continue
-			}
-			if _, ok := alias[n[:i]]; !ok {
-				alias[n[:i]] = n
-			}
-		}
-	}
-
-	return alias
-}
-
 func (g *gpuListing) addDevices(devs []client.GPUDevice) {
 	g.byPod = make(map[string][]gpuHold)
 	for i := range devs {
 		d := &devs[i]
-		node, ok := g.alias[d.Node]
-		if !ok {
+		node := g.alias.Match(d.Node)
+		if node == "" {
 			continue
 		}
 		n := g.nodes[node]
@@ -268,6 +242,7 @@ func (g *gpuListing) countRequests(f Factory) {
 	if err != nil {
 		return
 	}
+	res := count.ResourceNames(config.KnownGPUVendors)
 	for _, o := range oo {
 		u, ok := o.(*unstructured.Unstructured)
 		if !ok {
@@ -281,7 +256,7 @@ func (g *gpuListing) countRequests(f Factory) {
 		if phase, _, _ := unstructured.NestedString(u.Object, "status", "phase"); phase == "Succeeded" || phase == "Failed" {
 			continue
 		}
-		n.Alloc += gpuRequest(u)
+		n.Alloc += count.Requested(u.Object, res)
 	}
 }
 
@@ -319,81 +294,4 @@ func (g *gpuListing) forPod(fqn string, u *unstructured.Unstructured) *client.Po
 // forNode returns what is known of the GPUs of a node, nil if it has none.
 func (g *gpuListing) forNode(name string) *client.NodeGPU {
 	return g.nodes[name]
-}
-
-// gpuAllocatable returns the number of GPUs a node can allocate.
-func gpuAllocatable(u *unstructured.Unstructured) int {
-	v, _, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "allocatable")
-	alloc, ok := v.(map[string]any)
-	if !ok {
-		return 0
-	}
-
-	var n int
-	for _, res := range config.KnownGPUVendors {
-		n += wholeNumber(alloc[res])
-	}
-
-	return n
-}
-
-// gpuRequest returns the number of GPUs a pod asks for: those of its
-// containers, or those of its largest init container if they ask for more.
-func gpuRequest(u *unstructured.Unstructured) int {
-	var n, init int
-	cc, _, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", "containers")
-	list, _ := cc.([]any)
-	for _, c := range list {
-		n += containerGPUs(c)
-	}
-	cc, _, _ = unstructured.NestedFieldNoCopy(u.Object, "spec", "initContainers")
-	list, _ = cc.([]any)
-	for _, c := range list {
-		init = max(init, containerGPUs(c))
-	}
-
-	return max(n, init)
-}
-
-func containerGPUs(c any) int {
-	m, ok := c.(map[string]any)
-	if !ok {
-		return 0
-	}
-	res, _ := m["resources"].(map[string]any)
-	reqs, _ := res["requests"].(map[string]any)
-	lims, _ := res["limits"].(map[string]any)
-
-	var n int
-	for _, name := range config.KnownGPUVendors {
-		// A limit stands for the request that is not given.
-		if q, ok := reqs[name]; ok {
-			n += wholeNumber(q)
-		} else {
-			n += wholeNumber(lims[name])
-		}
-	}
-
-	return n
-}
-
-// wholeNumber reads a quantity that counts things.
-func wholeNumber(v any) int {
-	switch x := v.(type) {
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(x))
-		if err != nil {
-			return 0
-		}
-
-		return n
-	case int64:
-		return int(x)
-	case float64:
-		return int(x)
-	case int:
-		return x
-	}
-
-	return 0
 }

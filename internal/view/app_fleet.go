@@ -169,16 +169,9 @@ func (a *App) setActiveNS(ns string) error {
 // activateSession starts a connected session's factory for the active
 // namespace and loads its resource metadata.
 func (a *App) activateSession(s *fleet.Session) {
-	f := s.Factory()
-	if f == nil {
-		return
+	if s.Activate(a.Config.ActiveNamespace()) {
+		a.noteSeen(s.Name(), fleet.Ready)
 	}
-	f.Terminate()
-	f.Start(a.Config.ActiveNamespace())
-	if err := s.Meta().LoadResources(f); err != nil {
-		slog.Warn("Unable to load resources", slogs.Context, s.Context(), slogs.Error, err)
-	}
-	a.noteSeen(s.Name(), fleet.Ready)
 }
 
 // startFleet dials the other members of a fleet in the background, once, until
