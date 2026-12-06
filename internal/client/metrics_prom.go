@@ -424,10 +424,14 @@ func (b *promBackend) run(ctx context.Context, maxAge time.Duration, guard bool,
 	}
 	if n < len(qq) && stales[n] != nil {
 		// The guard is what was last known of the source, not what it holds
-		// now: the answers it vouches for are no fresher than it is.
+		// now: the answers it vouches for are no fresher than it is, and no
+		// younger.
 		for i := range answers[:n] {
 			if answers[i].Stale == nil {
 				answers[i].Stale = stales[n]
+			}
+			if answers[n].At.Before(answers[i].At) {
+				answers[i].At = answers[n].At
 			}
 		}
 	}

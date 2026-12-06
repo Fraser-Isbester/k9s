@@ -536,6 +536,7 @@ func TestQueryBatchStaleGuardMakesTheAnswersStale(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, aa, 1)
 	require.NoError(t, aa[0].Stale)
+	guarded := aa[0].At
 
 	guardFails.Store(true)
 	time.Sleep(60 * time.Millisecond)
@@ -543,6 +544,7 @@ func TestQueryBatchStaleGuardMakesTheAnswersStale(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, aa, 1)
 	require.Error(t, aa[0].Stale, "fresh itself, and no fresher than its guard")
+	assert.False(t, aa[0].At.After(guarded.Add(40*time.Millisecond)), "nor younger: it ages out with the guard")
 	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
 }
 
