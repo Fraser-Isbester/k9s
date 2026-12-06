@@ -7,12 +7,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/gpu/count"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -171,13 +171,8 @@ func limitsOf(s *client.GPUSpec) Limits {
 }
 
 // resources are the names of the resources that ask for GPUs.
-func resources() sets.Set[string] {
-	ss := sets.New[string]()
-	for _, v := range config.KnownGPUVendors {
-		ss.Insert(v)
-	}
-
-	return ss
+func resources() []string {
+	return count.ResourceNames(config.KnownGPUVendors)
 }
 
 // listAll lists a resource of a cluster as its informer holds it. Its answer is
@@ -214,14 +209,7 @@ func listNodes(f dao.Factory) ([]Node, error) {
 		if !ok {
 			continue
 		}
-		var n int
-		alloc, _, _ := unstructured.NestedMap(u.Object, "status", "allocatable")
-		for k, v := range alloc {
-			if res.Has(k) {
-				n += quantityOf(v)
-			}
-		}
-		if n > 0 {
+		if n := count.Allocatable(u.Object, res); n > 0 {
 			nodes = append(nodes, Node{Name: u.GetName(), GPUs: n})
 		}
 	}
@@ -252,7 +240,7 @@ func listPods(f dao.Factory, nodes sets.Set[string]) ([]Pod, error) {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &po); err != nil {
 			return nil, err
 		}
-		p := Pod{Namespace: po.Namespace, Name: po.Name, Node: node, Phase: string(po.Status.Phase), GPUs: podGPUs(&po, res)}
+		p := Pod{Namespace: po.Namespace, Name: po.Name, Node: node, Phase: string(po.Status.Phase), GPUs: count.Requested(u.Object, res)}
 		if po.Status.StartTime != nil {
 			p.Started = po.Status.StartTime.Time
 		}
@@ -263,45 +251,4 @@ func listPods(f dao.Factory, nodes sets.Set[string]) ([]Pod, error) {
 	})
 
 	return pods, nil
-}
-
-// podGPUs returns the number of GPUs a pod asks for: those of its containers,
-// or those of its largest init container if they ask for more.
-func podGPUs(po *v1.Pod, res sets.Set[string]) int {
-	ask := func(c *v1.Container) int {
-		var n int
-		for name := range res {
-			q, ok := c.Resources.Requests[v1.ResourceName(name)]
-			if l, has := c.Resources.Limits[v1.ResourceName(name)]; !ok && has {
-				q = l
-			}
-			n += int(q.Value())
-		}
-
-		return n
-	}
-
-	var n, init int
-	for i := range po.Spec.Containers {
-		n += ask(&po.Spec.Containers[i])
-	}
-	for i := range po.Spec.InitContainers {
-		init = max(init, ask(&po.Spec.InitContainers[i]))
-	}
-
-	return max(n, init)
-}
-
-// quantityOf reads the whole number a node reports for a resource.
-func quantityOf(v any) int {
-	s, ok := v.(string)
-	if !ok {
-		return 0
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0
-	}
-
-	return n
 }

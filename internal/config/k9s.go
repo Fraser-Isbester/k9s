@@ -65,10 +65,13 @@ type K9s struct {
 	dir                 *data.Dir
 	activeContextName   string
 	activeConfig        *data.Config
-	conn                client.Connection
-	ks                  data.KubeSettings
-	mx                  sync.RWMutex
-	contextSwitch       bool
+	// activeConfigOf names the context activeConfig was loaded for. It trails
+	// activeContextName while a switch is loading the next configuration.
+	activeConfigOf string
+	conn           client.Connection
+	ks             data.KubeSettings
+	mx             sync.RWMutex
+	contextSwitch  bool
 }
 
 // NewK9s create a new K9s configuration.
@@ -114,19 +117,15 @@ func (k *K9s) resetConnection(conn client.Connection, ks data.KubeSettings) {
 // ContextProxy returns the proxy configured for a given context, or nil if
 // the context has none.
 func (k *K9s) ContextProxy(contextName string) (func(*http.Request) (*url.URL, error), error) {
-	ct, err := k.ks.GetContext(contextName)
+	ct, err := k.peekContext(contextName)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := k.dir.Load(contextName, ct)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Context == nil || cfg.Context.Proxy == nil {
+	if ct == nil || ct.Proxy == nil {
 		return nil, nil
 	}
 
-	return proxyFunc(cfg.Context.Proxy.Address), nil
+	return proxyFunc(ct.Proxy.Address), nil
 }
 
 func proxyFunc(address string) func(*http.Request) (*url.URL, error) {
@@ -232,7 +231,7 @@ func (k *K9s) contextPath() string {
 
 // Reset resets configuration and context.
 func (k *K9s) Reset() {
-	k.setActiveConfig(nil)
+	k.setActiveConfig("", nil)
 	k.setActiveContextName("")
 }
 
@@ -269,11 +268,11 @@ func (k *K9s) ActiveContext() (*data.Context, error) {
 	return ct, err
 }
 
-func (k *K9s) setActiveConfig(c *data.Config) {
+func (k *K9s) setActiveConfig(contextName string, c *data.Config) {
 	k.mx.Lock()
 	defer k.mx.Unlock()
 
-	k.activeConfig = c
+	k.activeConfig, k.activeConfigOf = c, contextName
 }
 
 func (k *K9s) getActiveConfig() *data.Config {
@@ -305,9 +304,22 @@ func (k *K9s) ContextFor(contextName string) (*data.Context, error) {
 		return k.ActiveContext()
 	}
 
+	return k.peekContext(contextName)
+}
+
+// peekContext reads the configuration of a context and changes nothing: it
+// neither activates the context nor writes its defaults. It is safe to call
+// while the active context is being switched, when the active one has no
+// configuration loaded for a moment.
+func (k *K9s) peekContext(contextName string) (*data.Context, error) {
 	k.mx.RLock()
-	ks, dir := k.ks, k.dir
+	ks, dir, active, of := k.ks, k.dir, k.activeConfig, k.activeConfigOf
 	k.mx.RUnlock()
+	// The loaded configuration is matched by the context it was loaded for,
+	// not by the active name: mid-switch the two name different contexts.
+	if active != nil && active.Context != nil && contextName == of {
+		return active.Context, nil
+	}
 	if ks == nil || dir == nil {
 		return nil, fmt.Errorf("no configuration available for context %q", contextName)
 	}
@@ -341,7 +353,7 @@ func (k *K9s) ActivateContext(contextName string) (*data.Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	k.setActiveConfig(cfg)
+	k.setActiveConfig(contextName, cfg)
 
 	if cfg.Context.Proxy != nil {
 		k.ks.SetProxy(proxyFunc(cfg.Context.Proxy.Address))
@@ -387,12 +399,14 @@ func (k *K9s) Reload() error {
 		return err
 	}
 
-	cfg, err := k.dir.Load(k.getActiveContextName(), ct)
+	cfg, err := k.dir.Load(ctxName, ct)
 	if err != nil {
 		return err
 	}
-	k.setActiveConfig(cfg)
-	k.getActiveConfig().Validate(k.conn, k.getActiveContextName(), ct.Cluster)
+	// Validated before it is published: validation may fill in the context,
+	// which readers of the published configuration look at unlocked.
+	cfg.Validate(k.conn, ctxName, ct.Cluster)
+	k.setActiveConfig(ctxName, cfg)
 
 	return nil
 }

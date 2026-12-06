@@ -147,7 +147,7 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 	fl := fleet.New(conn.Config(), fleet.Options{
 		ProxyFor:  cfg.K9s.ContextProxy,
 		FailAfter: int(cfg.K9s.MaxConnRetry),
-		OnReady:   func(s *fleet.Session) { activateMCPSession(cfg, s) },
+		OnReady:   func(s *fleet.Session) { s.Activate(cfg.ActiveNamespace()) },
 	})
 	defer fl.Close()
 	s, err := fl.Adopt(conn, nil)
@@ -158,7 +158,7 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 			slog.Error("Unable to set the primary cluster", slogs.Error, perr)
 		}
 		if s.Health() == fleet.Ready {
-			activateMCPSession(cfg, s)
+			s.Activate(cfg.ActiveNamespace())
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(sel.Contexts), func(c string) bool { return c == conn.ActiveContext() })
@@ -223,19 +223,6 @@ func namesSet(names []string) map[string]bool {
 	}
 
 	return m
-}
-
-// activateMCPSession starts what the tools read through for a connected session.
-func activateMCPSession(cfg *config.Config, s *fleet.Session) {
-	f := s.Factory()
-	if f == nil {
-		return
-	}
-	f.Terminate()
-	f.Start(cfg.ActiveNamespace())
-	if err := s.Meta().LoadResources(f); err != nil {
-		slog.Warn("Unable to load resources", slogs.Context, s.Context(), slogs.Error, err)
-	}
 }
 
 // watchFleet checks the clusters on a timer and dials again those that are gone.

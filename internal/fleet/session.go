@@ -6,10 +6,12 @@ package fleet
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/watch"
 )
 
@@ -100,6 +102,23 @@ func (s *Session) Meta() *dao.Meta {
 	}
 
 	return dao.MetaFor(s.factory)
+}
+
+// Activate starts the session's factory for the given namespace and loads the
+// resource metadata of its cluster. It returns false when the session is not
+// connected. A metadata failure is logged and leaves the session active.
+func (s *Session) Activate(ns string) bool {
+	f := s.Factory()
+	if f == nil {
+		return false
+	}
+	f.Terminate()
+	f.Start(ns)
+	if err := s.Meta().LoadResources(f); err != nil {
+		slog.Warn("Unable to load resources", slogs.Context, s.context, slogs.Error, err)
+	}
+
+	return true
 }
 
 // Health returns the current health.

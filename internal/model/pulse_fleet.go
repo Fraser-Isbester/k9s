@@ -255,8 +255,7 @@ func (f *pulseFleet) cycle(ctx context.Context, ns string, withLoad bool) *sums 
 		}
 		out.loadPending = out.loadPending || r.loadPending
 		if r.load != nil {
-			total.UsedCPU, total.AllocCPU = total.UsedCPU+r.load.UsedCPU, total.AllocCPU+r.load.AllocCPU
-			total.UsedMEM, total.AllocMEM = total.UsedMEM+r.load.UsedMEM, total.AllocMEM+r.load.AllocMEM
+			total.Add(r.load)
 			out.reported++
 		}
 	}
