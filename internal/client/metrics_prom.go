@@ -422,6 +422,15 @@ func (b *promBackend) run(ctx context.Context, maxAge time.Duration, guard bool,
 	if n < len(qq) && len(answers[n].Vec) > 0 && answers[n].Vec[0].Value > 1 {
 		return nil, nil, errMatchersRequired
 	}
+	if n < len(qq) && stales[n] != nil {
+		// The guard is what was last known of the source, not what it holds
+		// now: the answers it vouches for are no fresher than it is.
+		for i := range answers[:n] {
+			if answers[i].Stale == nil {
+				answers[i].Stale = stales[n]
+			}
+		}
+	}
 	if guard {
 		for i := range answers[:n] {
 			if err := b.checkClusters(answers[i].Vec); err != nil {

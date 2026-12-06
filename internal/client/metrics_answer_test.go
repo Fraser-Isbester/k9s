@@ -513,3 +513,35 @@ func TestQueryBatchPendingKeepsWhatIsKnownStale(t *testing.T) {
 	require.ErrorIs(t, err, client.ErrMetricsPending)
 	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
 }
+
+// A guard that is served from the cache as the source fails for it vouches for
+// what the source held, not for what it holds: the answers are stale with it.
+func TestQueryBatchStaleGuardMakesTheAnswersStale(t *testing.T) {
+	var guardFails atomic.Bool
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.Matchers, s.TTL, s.StaleAfter = "", 50*time.Millisecond, time.Minute
+	})
+	e.cluster.SetPrometheus(promNS, promSvc, func(q string) (int, string) {
+		if !strings.HasPrefix(q, "count(count by (cluster)") {
+			return oneSample(q)
+		}
+		if guardFails.Load() {
+			return 500, "boom"
+		}
+
+		return 200, vec(fakecluster.PromSample{Value: "1"})
+	})
+
+	aa, err := e.mx.QueryBatch(context.Background(), client.Batch{}, answerQ)
+	require.NoError(t, err)
+	require.Len(t, aa, 1)
+	require.NoError(t, aa[0].Stale)
+
+	guardFails.Store(true)
+	time.Sleep(60 * time.Millisecond)
+	aa, err = e.mx.QueryBatch(context.Background(), client.Batch{}, answerQ)
+	require.NoError(t, err)
+	require.Len(t, aa, 1)
+	require.Error(t, aa[0].Stale, "fresh itself, and no fresher than its guard")
+	assert.Equal(t, client.MetricsStale, e.mx.Status().State)
+}

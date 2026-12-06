@@ -110,6 +110,20 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 		return s.Tiers[c.tier].Sample(ctx, t)
 	}
 
+	// The preferred tier, if it spoke before, is asked for its readings right
+	// away: having them is being able to speak, and a probe first would be a
+	// second round of queries to learn the same. Only when it has none is it
+	// probed again, with the others.
+	if c, had := s.prior(k); had && c.tier == 0 {
+		smp := s.Tiers[0].Sample(ctx, t)
+		if smp.State == flow.LaneLive {
+			s.remember(k, c)
+		}
+		if smp.State != flow.LaneNoData {
+			return smp
+		}
+	}
+
 	var why []string
 	for i, tier := range s.Tiers {
 		ok, w, err := tier.Probe(ctx, t)
