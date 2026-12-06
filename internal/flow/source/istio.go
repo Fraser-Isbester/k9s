@@ -57,6 +57,33 @@ func (i *Istio) source() string {
 	return i.Status().Short()
 }
 
+// reading is what an answer of the metrics source is worth.
+type reading int
+
+const (
+	// observed is an answer fetched now: what it holds, and does not hold, is
+	// what the source saw.
+	observed reading = iota
+	// staleFigures is the last answer that had figures, served as the source is
+	// failing: they are what was seen, and old.
+	staleFigures
+	// staleEmpty is a cached answer with nothing in it, served as the source is
+	// failing. It is nothing that was seen: not an absence, not a zero.
+	staleEmpty
+)
+
+// readingOf classifies an answer. Every use of one goes through it.
+func readingOf(a *client.Answer) reading {
+	switch {
+	case a.Stale == nil:
+		return observed
+	case len(a.Vec) > 0:
+		return staleFigures
+	}
+
+	return staleEmpty
+}
+
 // Probe implements Source. A cluster without a Prometheus is a definite no;
 // one that can't be asked, or whose Prometheus holds the series of several
 // clusters that can't be told apart, is an error: it must not look like a
@@ -76,6 +103,9 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 		return false, noSource, nil
 	case err != nil:
 		return false, "", err
+	case len(aa) == 1 && readingOf(&aa[0]) == staleEmpty:
+		// The source is failing: that it holds nothing is not an answer.
+		return false, "", aa[0].Stale
 	case len(aa) != 1 || len(aa[0].Vec) == 0:
 		return false, "no " + spec.Metrics.Requests + " for this service", nil
 	}
@@ -107,6 +137,11 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 		return failed(&t, flow.BasisRequests, src, errors.New("incomplete answer"))
 	}
 
+	// What a failing source served from its cache, and empty, is no reading:
+	// the lane fails with why, instead of reporting absence or zero.
+	if readingOf(&aa[0]) == staleEmpty {
+		return failed(&t, flow.BasisRequests, src, aa[0].Stale)
+	}
 	// No series at all is not a rate of zero: an idle service that is scraped
 	// has samples of value zero, and one that is not has none to tell.
 	if len(aa[0].Vec) == 0 {
@@ -120,10 +155,17 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 		Source:  src,
 		At:      aa[0].At,
 		Inbound: bySource(aa[0].Vec),
-		Errors:  bySource(aa[1].Vec),
-		PerPod:  i.byPod(&spec, aa[2].Vec),
 	}
-	s.P50, s.P99 = latencies(aa[3].Vec)
+	// The readings that were not made are not known, which is not zero.
+	if readingOf(&aa[1]) != staleEmpty {
+		s.Errors = bySource(aa[1].Vec)
+	}
+	if readingOf(&aa[2]) != staleEmpty {
+		s.PerPod = i.byPod(&spec, aa[2].Vec)
+	}
+	if readingOf(&aa[3]) != staleEmpty {
+		s.P50, s.P99 = latencies(aa[3].Vec)
+	}
 	// The readings are as old as the oldest of them, and as fresh as the
 	// stalest: any one of them that is served late makes the sample stale.
 	for k := range aa {

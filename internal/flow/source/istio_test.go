@@ -102,6 +102,61 @@ func TestIstioNoSeriesIsNoDataNotZero(t *testing.T) {
 	assert.False(t, s.P50.Known())
 }
 
+// An answer served stale from the cache, and empty, says what was seen before
+// the source failed: it is not that the service is absent, nor idle.
+func TestIstioStaleEmptyInboundIsAFailureNotAbsence(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{}, stale: errors.New("connection refused")})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneFailed, s.State)
+	assert.Equal(t, "prometheus: connection refused", s.Reason)
+	assert.Nil(t, s.Inbound)
+}
+
+func TestIstioStaleEmptyAnswersAreNotZeroes(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	cause := errors.New("connection refused")
+	q.on(prom.TrafficErrors(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{}, stale: cause})
+	q.on(prom.TrafficPods(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{}, stale: cause})
+	q.on(prom.TrafficLatency(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{}, stale: cause})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneStale, s.State)
+	assert.NotEmpty(t, s.Inbound)
+	assert.Nil(t, s.Errors, "what was not read is not an error rate of zero")
+	assert.Nil(t, s.PerPod)
+	assert.False(t, s.P50.Known())
+}
+
+func TestIstioProbeStaleEmptyAnswerIsAnErrorNotAbsence(t *testing.T) {
+	tg := target()
+	q := newQuerier().on(prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback),
+		reply{vec: prom.Vector{}, stale: errors.New("connection refused")})
+
+	ok, why, err := newIstio(q).Probe(context.Background(), tg)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "connection refused")
+	assert.False(t, ok)
+	assert.Empty(t, why, "it is not a service the mesh does not carry")
+}
+
+func TestIstioProbeStaleAnswerWithFiguresStillSpeaks(t *testing.T) {
+	tg := target()
+	q := newQuerier().on(prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback),
+		reply{vec: prom.Vector{sample(1)}, stale: errors.New("connection refused")})
+
+	ok, _, err := newIstio(q).Probe(context.Background(), tg)
+
+	require.NoError(t, err)
+	assert.True(t, ok)
+}
+
 func TestIstioSampleIsAsOldAsTheOldestAnswer(t *testing.T) {
 	tg := target()
 	q := meshed(&tg)
