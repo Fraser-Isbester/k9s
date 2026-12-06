@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
@@ -596,4 +597,65 @@ func TestPinnedViewIsNotRefitOnResize(t *testing.T) {
 	b.pinTo(cA)
 	drawAt(t, e.app, b, 40)
 	assert.False(t, b.gfit.resized(36), "nothing is left to fit")
+}
+
+// What a table shows is not left on screen when the clusters it was listed from
+// are all lost, the primary one too: the browser holds back what it paints
+// while the primary is down, but not this.
+func TestRowsOfLostClustersLeaveTheScreen(t *testing.T) {
+	for name, grouped := range map[string]bool{"grouped": true, "merged": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newRouteEnv(t)
+			if grouped {
+				e.grouped()
+			}
+			b := NewBrowser(client.DpGVR).(*Browser)
+			require.NoError(t, b.Init(e.ctx()))
+			loadRows(t, b, 1)
+			require.Greater(t, b.GetRowCount(), 1, "rows are shown")
+
+			scr := tcell.NewSimulationScreen("")
+			require.NoError(t, scr.Init())
+			scr.SetSize(200, 40)
+			e.app.SetScreen(scr)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = e.app.Application.Run()
+			}()
+			t.Cleanup(func() {
+				e.app.Application.Stop()
+				<-done
+			})
+			e.app.SetRunning(true)
+
+			m, ok := b.GetModel().(interface{ SetRefreshRate(time.Duration) })
+			require.True(t, ok)
+			m.SetRefreshRate(50 * time.Millisecond)
+			ctx := b.prepareContext()
+			b.GetModel().AddListener(b)
+			t.Cleanup(func() { b.GetModel().RemoveListener(b) })
+
+			for _, c := range e.clusters {
+				c.SetReachable(false)
+			}
+			require.Eventually(t, func() bool {
+				for _, s := range e.app.fleet.Sessions() {
+					s.Check()
+				}
+				return !e.app.ConOK() && b.GetModel().Refresh(ctx) != nil
+			}, 30*time.Second, 100*time.Millisecond, "every cluster is lost, the primary too")
+
+			require.Eventually(t, func() bool {
+				rows := make(chan int, 1)
+				e.app.QueueUpdate(func() { rows <- b.GetRowCount() })
+				select {
+				case n := <-rows:
+					return n == 1
+				case <-time.After(time.Second):
+					return false
+				}
+			}, 10*time.Second, 100*time.Millisecond, "only the header is left on screen")
+		})
+	}
 }

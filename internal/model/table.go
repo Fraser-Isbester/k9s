@@ -517,6 +517,29 @@ func (t *Table) fireNoData(data *model1.TableData) {
 	}
 }
 
+// EmptiedListener is implemented by the listeners that are to be told that a
+// table was emptied because its data could no longer be had, so that what they
+// show is not taken for current. Others are told as of a table with no data.
+type EmptiedListener interface {
+	// TableEmptied notifies listener the table was emptied by a failure.
+	TableEmptied(*model1.TableData)
+}
+
+func (t *Table) fireEmptied(data *model1.TableData) {
+	var ll []TableListener
+	t.mx.RLock()
+	ll = t.listeners
+	t.mx.RUnlock()
+
+	for _, l := range ll {
+		if e, ok := l.(EmptiedListener); ok {
+			e.TableEmptied(data)
+			continue
+		}
+		l.TableNoData(data)
+	}
+}
+
 func (t *Table) fireTableLoadFailed(err error) {
 	var ll []TableListener
 	t.mx.RLock()

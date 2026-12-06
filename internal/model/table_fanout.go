@@ -248,7 +248,7 @@ func (t *Table) publishEmptied() {
 		return
 	}
 	if _, ok := t.changes(true); ok {
-		t.fireNoData(t.Peek())
+		t.fireEmptied(t.Peek())
 	}
 }
 

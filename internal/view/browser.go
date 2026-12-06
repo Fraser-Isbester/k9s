@@ -450,6 +450,24 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 	b.frames.publish(&tableFrame{mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
 }
 
+// TableEmptied notifies view the table was emptied because its data could no
+// longer be had. What it shows is not held back while the cluster is down or
+// the table is still loading, or the rows it shows would pass for current.
+func (b *Browser) TableEmptied(mdata *model1.TableData) {
+	b.mx.RLock()
+	cancel := b.cancelFn
+	b.mx.RUnlock()
+
+	if cancel == nil || !b.app.IsRunning() {
+		b.pend.note(model.TableChange{Reset: true})
+		return
+	}
+	b.gfit.invalidate()
+	b.Decorate(mdata, b.hasMetrics())
+	b.pend.note(model.TableChange{Reset: true})
+	b.frames.publish(&tableFrame{mdata: mdata, noData: true}, b.app.QueueUpdateDraw, b.showFrame)
+}
+
 // TableDataChanged notifies view new data is available.
 func (b *Browser) TableDataChanged(mdata *model1.TableData) {
 	b.TableDataDelta(mdata, model.TableChange{Reset: true})
