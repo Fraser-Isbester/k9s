@@ -339,3 +339,31 @@ func TestIstioProbeFailsVisiblyOnABadSpec(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "metrics.traffic.window")
 }
+
+// With no mesh ID and no matchers the selector names no cluster. A source that
+// is one cluster's is read as before; one that holds the service on several is
+// refused, though nothing else tells that it does: the readings would be the
+// total of them all, shown as this cluster's.
+func TestIstioUnscopedSampleIsRefusedWhenTheServiceIsOnSeveralClusters(t *testing.T) {
+	tg := target()
+	tg.Matchers, tg.Cluster.MeshID = "", ""
+	guard := prom.TrafficDestinations(spec.Metrics, sel(&tg), spec.Window)
+
+	q := meshed(&tg).on(guard, reply{vec: prom.Vector{sample(1)}})
+	s := newIstio(q).Sample(context.Background(), tg)
+	assert.Equal(t, flow.LaneLive, s.State, "one cluster: its own")
+	assert.Contains(t, q.queries, guard)
+
+	q = meshed(&tg).on(guard, reply{vec: prom.Vector{sample(3)}})
+	s = newIstio(q).Sample(context.Background(), tg)
+	assert.Equal(t, flow.LaneFailed, s.State)
+	assert.Contains(t, s.Reason, "matchers required")
+	assert.Nil(t, s.Inbound, "nothing of the total is shown")
+
+	// A selector that names the cluster needs no such question.
+	scoped := target()
+	q = meshed(&scoped)
+	s = newIstio(q).Sample(context.Background(), scoped)
+	assert.Equal(t, flow.LaneLive, s.State)
+	assert.Len(t, q.queries, 4)
+}
