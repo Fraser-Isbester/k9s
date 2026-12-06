@@ -193,6 +193,13 @@ func (c *Command) flowCmd(p *cmd.Interpreter, pushCmd bool) error {
 	if client.IsAllNamespace(ns) || ns == "" {
 		return errFlowNeedsService
 	}
+	// The clusters the command names are the ones the view is of, as for any
+	// other command: it is not shown of those that happen to be selected.
+	if _, ok := p.HasContext(); ok {
+		if err := c.app.useContextArg(p); err != nil {
+			return err
+		}
+	}
 
 	return c.exec(p, client.FlowGVR, NewFlowOf(client.FlowGVR, flow.ServiceRef{Namespace: ns, Name: name}), true, pushCmd)
 }

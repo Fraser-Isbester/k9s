@@ -657,3 +657,27 @@ func TestFlowPaintsTheCanvasUnderAnEastAsianLocale(t *testing.T) {
 	r, _, _, _ := scr.GetContent(0, 0)
 	assert.Equal(t, '┌', r)
 }
+
+// The clusters a flow command names are the ones the view is of: they are
+// selected first, as for any other command.
+func TestFlowCommandSelectsTheContextsItNames(t *testing.T) {
+	e := newFleetApp(t, false, "alpha", "beta", "gamma")
+	runApp(t, e)
+	a := e.app
+	require.Equal(t, []string{"alpha"}, names(a))
+
+	a.gotoResource("flow shop/web @alpha,gamma", "", true, true)
+
+	waitReady(t, a, 2)
+	assert.Equal(t, []string{"alpha", "gamma"}, names(a))
+	f, ok := a.Content.Top().(*Flow)
+	require.True(t, ok, "%T", a.Content.Top())
+	assert.Equal(t, shopWeb, f.svc)
+	f.Stop()
+
+	t.Run("one that is not there changes nothing", func(t *testing.T) {
+		a.gotoResource("flow shop/web @alpha,nope", "", true, true)
+
+		assert.Equal(t, []string{"alpha", "gamma"}, names(a))
+	})
+}
