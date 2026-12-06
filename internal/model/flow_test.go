@@ -887,7 +887,10 @@ func TestFlowMeshIDFoundLateIsUsedFromTheNextSample(t *testing.T) {
 	require.True(t, found, "the ID found late is not used")
 	assert.Equal(t, "alpha-mesh", tg.Cluster.MeshID)
 	assert.True(t, tg.MeshIDUnique)
-	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.Cluster.MeshID == "alpha-mesh" })
+	e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.Cluster.MeshID == "alpha-mesh"
+	})
 
 	// A lookup that tells nothing later does not make it unknown.
 	a.mx.Lock()
@@ -899,7 +902,10 @@ func TestFlowMeshIDFoundLateIsUsedFromTheNextSample(t *testing.T) {
 	for len(a.targets) > 0 {
 		assert.Equal(t, "alpha-mesh", (<-a.targets).Cluster.MeshID)
 	}
-	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.Cluster.MeshID == "alpha-mesh" })
+	e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.Cluster.MeshID == "alpha-mesh"
+	})
 }
 
 // What a cluster has been shown as ready when it was checked is what is read:
