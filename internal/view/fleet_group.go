@@ -160,19 +160,25 @@ type groupFit struct {
 	stale bool
 	// measured counts the times the table was measured.
 	measured int
+	// grouped tells that the table last shown was one of groups.
+	grouped bool
 }
 
 // fit leaves out of the header of data the columns that don't fit. It does
 // nothing to a table that is not one of groups.
 func (f *groupFit) fit(data *model1.TableData, width int) {
 	hdr := data.Header()
-	if _, ok := hdr.IndexOf(model1.ClustersColName, true); !ok {
-		return
-	}
-	key := strings.Join(data.ColumnNames(true), "\x00")
+	_, grouped := hdr.IndexOf(model1.ClustersColName, true)
 
 	f.mx.Lock()
 	defer f.mx.Unlock()
+	// A table that is not of groups has nothing to fit again when the screen
+	// changes, see resized.
+	f.grouped = grouped
+	if !grouped {
+		return
+	}
+	key := strings.Join(data.ColumnNames(true), "\x00")
 	if f.stale || width != f.width || key != f.key {
 		f.width, f.key, f.hidden = width, key, hiddenToFit(data, width)
 		f.stale = false
@@ -197,7 +203,7 @@ func (f *groupFit) resized(width int) bool {
 	f.mx.Lock()
 	defer f.mx.Unlock()
 
-	return f.measured > 0 && f.width != width
+	return f.grouped && f.width != width
 }
 
 // hiddenToFit tells which of the columns of groupDropOrder to leave out of a

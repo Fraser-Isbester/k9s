@@ -563,3 +563,15 @@ func TestGroupFitFollowsTheScreen(t *testing.T) {
 	drawAt(t, e.app, b, 300)
 	assert.Equal(t, wide, b.GetColumnCount())
 }
+
+// A table that stopped being one of groups is not shown again on every draw
+// for a width it was never fit to.
+func TestGroupFitForgetsATableThatIsNotOfGroups(t *testing.T) {
+	var f groupFit
+	f.grouped, f.width = true, 80
+	require.True(t, f.resized(40))
+
+	f.fit(model1.NewTableData(client.PodGVR), 40)
+	assert.False(t, f.resized(40))
+	assert.False(t, f.resized(120))
+}
