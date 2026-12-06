@@ -89,7 +89,10 @@ func (p *pen) put(x, y int, r rune, st tcell.Style) {
 // one where the mark would have been painted. A mark with nothing under it, or
 // out of the clip, has nothing to go on.
 func (p *pen) combine(x, y int, mark rune) {
-	if x >= 0 && p.c.Cells[y*p.c.W+x].R == 0 {
+	if !(image.Point{X: x, Y: y}).In(p.clip) {
+		return
+	}
+	if p.c.Cells[y*p.c.W+x].R == 0 {
 		x-- // the second cell of a wide rune
 	}
 	if !(image.Point{X: x, Y: y}).In(p.clip) {

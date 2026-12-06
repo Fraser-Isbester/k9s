@@ -133,3 +133,12 @@ func TestCombiningMarksStayWithTheirRune(t *testing.T) {
 	p.put(0, 0, 'a', tcell.StyleDefault)
 	assert.Equal(t, Cell{R: 'a'}, p.c.At(0, 0), "a rune painted over takes its marks with it")
 }
+
+// Text that runs past the clip keeps advancing: a mark after what was cut off
+// has nothing to go on, and must not reach outside the canvas.
+func TestCombiningMarkPastTheClipIsDropped(t *testing.T) {
+	p := newPen(8, 1, tcell.StyleDefault)
+
+	assert.NotPanics(t, func() { p.text(0, 0, "0123456789é", tcell.StyleDefault) })
+	assert.Equal(t, Cell{R: '7'}, p.c.At(7, 0))
+}
