@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
@@ -108,6 +109,11 @@ func hotKeyCmd(r Runner, command string, clearStack bool) ui.ActionHandler {
 	return func(evt *tcell.EventKey) *tcell.EventKey {
 		env, err := r.EnvFn()()
 		if err != nil {
+			// A row of several clusters has no environment, but a command that
+			// doesn't use one is not about the row.
+			if errors.Is(err, client.ErrGroupRow) && !envRX.MatchString(command) {
+				return gotoCmd(r, command, "", clearStack)(evt)
+			}
 			// Don't run what can't tell which cluster it is for.
 			return refuse(r, "hotkey", err)(evt)
 		}

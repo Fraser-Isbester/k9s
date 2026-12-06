@@ -8,6 +8,7 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestClusterFQN(t *testing.T) {
@@ -57,10 +58,21 @@ func TestPlainPath(t *testing.T) {
 		client.ClusterFQN("east", "ns/n"):   "ns/n",
 		client.ClusterFQN("east", "-/node"): "-/node",
 		client.ClusterFQN("east", ""):       "",
+		client.GroupFQN("ns/n"):             client.GroupFQN("ns/n"),
 	}
 	for in, want := range uu {
 		assert.Equal(t, want, client.PlainPath(in))
 	}
+}
+
+// A group ID names no object: what is made of it never reads as the path of one.
+func TestPlainPathLeavesGroupsAlone(t *testing.T) {
+	id := client.GroupFQN("default/api")
+	assert.Equal(t, id, client.PlainPath(id))
+	assert.NotEqual(t, "default/api", client.PlainPath(id))
+	assert.Equal(t, "default/api", client.GroupPath(id))
+	assert.Equal(t, "default/api", client.GroupPath("default/api"))
+	assert.Equal(t, "default/api", client.GroupPath(client.ClusterFQN("east", "default/api")))
 }
 
 func TestScrubClusterSep(t *testing.T) {
@@ -87,4 +99,44 @@ func TestScrubClusterSep(t *testing.T) {
 			assert.NotContains(t, got, client.ClusterSep)
 		})
 	}
+}
+
+func TestGroupFQN(t *testing.T) {
+	id := client.GroupFQN("default/web")
+
+	assert.True(t, client.IsGroupFQN(id))
+	assert.False(t, client.IsGroupFQN("default/web"))
+	assert.False(t, client.IsGroupFQN(client.ClusterFQN("east", "default/web")))
+
+	p, ok := client.SplitGroupFQN(id)
+	assert.True(t, ok)
+	assert.Equal(t, "default/web", p)
+
+	p, ok = client.SplitGroupFQN("default/web")
+	assert.False(t, ok)
+	assert.Equal(t, "default/web", p)
+
+	// A group is not a cluster qualified path.
+	c, _ := client.SplitClusterFQN(id)
+	assert.Empty(t, c)
+
+	assert.Equal(t, id, client.PlainPath(id), "a group is not the path of an object")
+	ns, n := client.Namespaced(id)
+	assert.Equal(t, "default", ns)
+	assert.Equal(t, "web", n)
+}
+
+func TestScrubGroupSep(t *testing.T) {
+	got := client.ScrubClusterSep("Delete " + client.GroupFQN("default/web") + " now")
+	assert.Equal(t, "Delete default/web now", got)
+	assert.NotContains(t, got, client.GroupSep)
+}
+
+func TestGroupRowError(t *testing.T) {
+	err := error(&client.GroupRowError{ID: client.GroupFQN("default/web")})
+
+	require.ErrorIs(t, err, client.ErrGroupRow)
+	assert.Contains(t, err.Error(), "default/web")
+	assert.NotContains(t, err.Error(), "Shift-G", "the wording is the view's")
+	assert.NotContains(t, err.Error(), client.GroupSep)
 }

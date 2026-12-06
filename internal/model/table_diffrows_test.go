@@ -4,6 +4,7 @@
 package model
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -62,7 +63,14 @@ func TestDiffRows(t *testing.T) {
 		u := uu[k]
 		t.Run(k, func(t *testing.T) {
 			changed, deleted := diffRows(u.prev, u.next)
-			assert.Equal(t, u.changed, changed)
+			var ids []string
+			for i := range changed {
+				ids = append(ids, changed[i].ID)
+				// The row is the one of next: nothing is looked up to find it.
+				j := slices.IndexFunc(u.next, func(r model1.Row) bool { return r.ID == changed[i].ID })
+				assert.Equal(t, u.next[j], changed[i])
+			}
+			assert.Equal(t, u.changed, ids)
 			assert.Equal(t, u.deleted, deleted)
 		})
 	}
