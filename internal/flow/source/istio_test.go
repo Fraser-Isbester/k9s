@@ -34,12 +34,26 @@ func TestIstioSample(t *testing.T) {
 	assert.Equal(t, "prom", s.Source)
 	assert.Equal(t, at, s.At)
 	assert.Equal(t, tg.Cluster, s.Cluster)
-	assert.Equal(t, map[string]float64{"alpha-mesh": 30, "bravo-mesh": 10, flow.UnknownSource: 2}, s.Inbound)
+	assert.Equal(t, map[string]float64{"alpha-mesh": 30, "bravo-mesh": 10, "": 2}, s.Inbound)
 	assert.Equal(t, map[string]float64{"alpha-mesh": 2.1}, s.Errors)
 	assert.Equal(t, map[string]float64{"reviews-v1-abc-x1": 25, "reviews-v1-abc-x2": 17}, s.PerPod, "the first pod label that is set wins")
 	assert.Equal(t, flow.Some(12), s.P50)
 	assert.Equal(t, flow.Some(88), s.P99)
 	assert.Empty(t, q.unwanted, "only the queries of the builders are made")
+}
+
+// A cluster may be named unknown: what the mesh did not label stays blank, to
+// be told apart from it.
+func TestIstioUnlabelledSourceIsNotACluster(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{
+		sample(10, "source_cluster", "unknown"), sample(5, "source_cluster", ""), sample(2),
+	}})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.Equal(t, map[string]float64{"unknown": 10, "": 7}, s.Inbound)
 }
 
 func TestIstioSampleIsOneBatchOfFreshAnswers(t *testing.T) {

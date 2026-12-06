@@ -266,7 +266,7 @@ func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []Sha
 				e.from, e.kind = n, SourceMember
 			case ambiguous[src]:
 				e.kind = SourceAmbiguous
-			case src == "" || src == UnknownSource:
+			case src == "":
 				e.from, e.kind = UnknownSource, SourceUnknown
 			}
 			rps[e] += v

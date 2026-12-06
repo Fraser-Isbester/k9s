@@ -259,13 +259,15 @@ func TestAssemble(t *testing.T) {
 					{From: "east", To: "east", RPS: 90, Weight: 90.0 / 110},
 					{From: "west", To: "west", RPS: 20, Weight: 1},
 					{From: "west", To: "east", RPS: 10, Weight: 10.0 / 110},
-					{From: "mesh-gone", To: "east", RPS: 5, Weight: 5.0 / 110},
-					{From: UnknownSource, To: "east", RPS: 5, Weight: 5.0 / 110},
+					{From: "mesh-gone", To: "east", Source: SourceUnmapped, RPS: 5, Weight: 5.0 / 110},
+					{From: UnknownSource, To: "east", Source: SourceUnknown, RPS: 4, Weight: 4.0 / 110},
+					{From: UnknownSource, To: "east", Source: SourceUnmapped, RPS: 1, Weight: 1.0 / 110},
 				}
 				require.Len(t, s.Flows, len(want))
 				for i, w := range want {
 					assert.Equal(t, w.From, s.Flows[i].From, i)
 					assert.Equal(t, w.To, s.Flows[i].To, i)
+					assert.Equal(t, w.Source, s.Flows[i].Source, i)
 					assert.InDelta(t, w.RPS, s.Flows[i].RPS, 1e-9, i)
 					assert.InDelta(t, w.Weight, s.Flows[i].Weight, 1e-9, i)
 				}
@@ -336,6 +338,15 @@ func TestAssemble(t *testing.T) {
 				w := lane(t, &s, "west")
 				noZero(t, w)
 				assert.Equal(t, "prometheus: forbidden", w.Reason)
+			},
+		},
+		"unlabelled requests are not the cluster whose id is unknown": {
+			members: []Member{{Ref: ClusterRef{Name: "east", MeshID: "unknown"}, Synced: true}},
+			samples: bySample(live("east", map[string]float64{"unknown": 10, "": 5}, nil)),
+			check: func(t *testing.T, s Snapshot) {
+				require.Len(t, s.Flows, 2)
+				assert.Equal(t, Flow{From: "east", To: "east", RPS: 10, Weight: 10.0 / 15}, withoutStale(s.Flows[0]))
+				assert.Equal(t, Flow{From: UnknownSource, To: "east", Source: SourceUnknown, RPS: 5, Weight: 5.0 / 15}, withoutStale(s.Flows[1]))
 			},
 		},
 		"an ambiguous or unmapped id is not a member, whatever it is spelled like": {
@@ -440,4 +451,10 @@ func TestAssembleDoesNotMutateInputs(t *testing.T) {
 
 	assert.Equal(t, "pod-b", m.Pods[0].Name, "membership order is the caller's")
 	assert.Len(t, smp.Inbound, 1)
+}
+
+func withoutStale(f Flow) Flow {
+	f.Stale = false
+
+	return f
 }

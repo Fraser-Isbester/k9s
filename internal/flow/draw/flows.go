@@ -107,7 +107,7 @@ func (r *renderer) from(f *flow.Flow) string {
 	switch {
 	case f.Source == flow.SourceMember:
 		return r.name(f.From)
-	case f.Source == flow.SourceAmbiguous, f.Source != flow.SourceUnknown && r.isLane(f.From):
+	case f.Source == flow.SourceAmbiguous, f.Source != flow.SourceUnknown && (r.isLane(f.From) || f.From == flow.UnknownSource):
 		return f.From + doubt
 	}
 

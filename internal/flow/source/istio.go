@@ -139,14 +139,12 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 }
 
 // bySource sums a rate by the cluster the requests came from. The mesh does
-// not label a request that came from outside of it: its source is unknown.
+// not label a request that came from outside of it: that source stays blank,
+// for assembly to name, so that it can't be mistaken for a cluster by its name.
 func bySource(vec prom.Vector) map[string]float64 {
 	out := make(map[string]float64, len(vec))
 	for i := range vec {
 		src := vec[i].Labels["source_cluster"]
-		if src == "" {
-			src = flow.UnknownSource
-		}
 		out[src] += vec[i].Value
 	}
 
