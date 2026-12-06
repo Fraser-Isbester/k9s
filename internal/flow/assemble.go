@@ -132,7 +132,7 @@ func podCells(pods []PodInfo, usage map[string]float64) []PodCell {
 	}
 	cells := make([]PodCell, len(pods))
 	for i, p := range pods {
-		cells[i] = PodCell{Name: p.Name, Ready: p.Ready}
+		cells[i] = PodCell{Name: p.Name, Ready: p.Ready, Workload: p.Workload}
 		// A figure that is no load (negative, or not a number) is not one
 		// the pod is measured by: it stays unmeasured.
 		if v, ok := usage[p.Name]; ok && v >= 0 && !math.IsInf(v, 0) {

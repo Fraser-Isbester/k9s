@@ -17,6 +17,7 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -78,8 +79,50 @@ func TestMeshFlowClusterMembership(t *testing.T) {
 		return err == nil && synced && len(pods) == 2
 	}, 5*time.Second, 10*time.Millisecond)
 
-	assert.Equal(t, []flow.PodInfo{{Name: "reviews-a", Ready: true}, {Name: "reviews-b"}}, pods,
-		"pods of the service, by name, without the ones that are done or are another service's")
+	assert.Equal(t, []flow.PodInfo{
+		{Name: "reviews-a", Ready: true, Workload: flow.Workload{Kind: "Pod", Name: "reviews-a"}},
+		{Name: "reviews-b", Workload: flow.Workload{Kind: "Pod", Name: "reviews-b"}},
+	}, pods, "pods of the service, by name, without the ones that are done or are another service's")
+}
+
+// owned has o owned by a controller.
+func owned(o *unstructured.Unstructured, kind, name string) *unstructured.Unstructured {
+	ctl := true
+	o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "apps/v1", Kind: kind, Name: name, Controller: &ctl}})
+
+	return o
+}
+
+// The workload of a pod is its real owner, as the caches tell it: a deployment
+// through its replica set, a stateful set, or none. A replica set the cache does
+// not hold leaves it unknown, not guessed from the pod's name.
+func TestMeshFlowClusterTellsTheWorkloadOfAPod(t *testing.T) {
+	c, mc := alphaFlowCluster(t)
+	c.Add(meshSvc(map[string]any{"app": "reviews"}),
+		owned(fakecluster.NewObject("apps/v1", "ReplicaSet", "bookinfo", "reviews-v1-6f8d9c7b54"), "Deployment", "reviews-v1"),
+		owned(meshPod("reviews-v1-6f8d9c7b54-a1", true, "Running"), "ReplicaSet", "reviews-v1-6f8d9c7b54"),
+		owned(meshPod("reviews-db-0", true, "Running"), "StatefulSet", "reviews-db"),
+		owned(meshPod("reviews-gone-x1", true, "Running"), "ReplicaSet", "reviews-gone"),
+		meshPod("reviews", true, "Running"))
+
+	want := map[string]flow.Workload{
+		"reviews-v1-6f8d9c7b54-a1": {Kind: "Deployment", Name: "reviews-v1"},
+		"reviews-db-0":             {Kind: "StatefulSet", Name: "reviews-db"},
+		"reviews-gone-x1":          {},
+		"reviews":                  {Kind: "Pod", Name: "reviews"},
+	}
+	got := map[string]flow.Workload{}
+	require.Eventually(t, func() bool {
+		pods, synced, err := mc.Membership(reviews)
+		if err != nil || !synced {
+			return false
+		}
+		clear(got)
+		for _, p := range pods {
+			got[p.Name] = p.Workload
+		}
+		return assert.ObjectsAreEqual(want, got)
+	}, 5*time.Second, 10*time.Millisecond, "%v", got)
 }
 
 func TestMeshFlowClusterWithoutTheService(t *testing.T) {

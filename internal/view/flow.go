@@ -8,10 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
+	"slices"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/drift"
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/flow/draw"
 	"github.com/derailed/k9s/internal/model"
@@ -357,32 +358,34 @@ func (f *Flow) trafficCmd(*tcell.EventKey) *tcell.EventKey {
 }
 
 // driftCmd shows whether the workload of the pod under the cursor is the same
-// in every cluster.
+// in every cluster. The workload is the pod's owner as the caches told it: one
+// that is not known, or that drift does not compare, is said so.
 func (f *Flow) driftCmd(evt *tcell.EventKey) *tcell.EventKey {
 	l, ok := f.selected()
 	if !ok || f.cur.Pod < 0 || f.cur.Pod >= len(l.Pods) {
 		f.app.Flash().Info("Select a pod to see how its workload drifts")
 		return evt
 	}
-	d := newDrift(client.DriftGVR, []string{"Deployment"})
-	d.SetFilter(exactFilter(workloadOf(l.Pods[f.cur.Pod].Name)), true)
+	p := l.Pods[f.cur.Pod]
+	switch w := p.Workload; {
+	case w.Kind == "":
+		f.app.Flash().Warnf("The workload of %s is not known yet", p.Name)
+		return nil
+	case w.Kind == "Pod":
+		f.app.Flash().Infof("%s is not run by a workload", p.Name)
+		return nil
+	case !slices.Contains(drift.Kinds, w.Kind):
+		f.app.Flash().Infof("%s is run by %s %s: drift compares deployments, stateful sets and daemon sets", p.Name, w.Kind, w.Name)
+		return nil
+	}
+	d := newDrift(client.DriftGVR, []string{p.Workload.Kind})
+	d.SetFilter(exactFilter(p.Workload.Name), true)
 
 	if err := f.app.inject(d, false); err != nil {
 		f.app.Flash().Err(err)
 	}
 
 	return nil
-}
-
-// workloadOf is the name of the deployment a pod belongs to: the pod's name
-// without the hash of its replica set and its own suffix.
-func workloadOf(pod string) string {
-	parts := strings.Split(pod, "-")
-	if len(parts) < 3 {
-		return pod
-	}
-
-	return strings.Join(parts[:len(parts)-2], "-")
 }
 
 // ----------------------------------------------------------------------------

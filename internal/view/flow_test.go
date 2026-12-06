@@ -55,7 +55,8 @@ func snapshotOf() *flow.Snapshot {
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	cl := func(n string) flow.ClusterRef { return flow.ClusterRef{Name: n, MeshID: n} }
 	pods := func(n string) []flow.PodInfo {
-		return []flow.PodInfo{{Name: "web-v1-6f8d9c7b54-" + n + "1", Ready: true}, {Name: "web-v1-6f8d9c7b54-" + n + "2", Ready: true}}
+		w := flow.Workload{Kind: "Deployment", Name: "web-v1"}
+		return []flow.PodInfo{{Name: "web-v1-6f8d9c7b54-" + n + "1", Ready: true, Workload: w}, {Name: "web-v1-6f8d9c7b54-" + n + "2", Ready: true, Workload: w}}
 	}
 	live := func(n string, rps float64) flow.Sample {
 		return flow.Sample{
@@ -349,9 +350,10 @@ func TestFlowShiftDShowsTheDriftOfThePodsWorkload(t *testing.T) {
 		f.driftCmd(nil)
 
 		assert.Equal(t, before, a.Content.Top())
+		assert.Contains(t, nextFlash(t, a).Text, "Select a pod")
 	})
 
-	t.Run("a pod", func(t *testing.T) {
+	t.Run("a deployment's pod", func(t *testing.T) {
 		f.cur = draw.Cursor{Lane: 0, Pod: 0}
 
 		require.Nil(t, f.driftCmd(nil))
@@ -362,8 +364,41 @@ func TestFlowShiftDShowsTheDriftOfThePodsWorkload(t *testing.T) {
 		assert.Equal(t, `(^|\s)web-v1(\s|$)`, browserOf(t, top).CmdBuff().GetText())
 	})
 
-	assert.Equal(t, "web-v1", workloadOf("web-v1-6f8d9c7b54-a1"))
-	assert.Equal(t, "web-0", workloadOf("web-0"), "a pod that is not a deployment's is left as it is")
+	t.Run("a stateful set's pod", func(t *testing.T) {
+		s := snapshotOf()
+		s.Lanes[0].Pods[0].Name, s.Lanes[0].Pods[0].Workload = "shop-db-0", flow.Workload{Kind: "StatefulSet", Name: "shop-db"}
+		f.setSnapshot(s)
+		f.cur = draw.Cursor{Lane: 0, Pod: 0}
+
+		require.Nil(t, f.driftCmd(nil))
+
+		top, ok := a.Content.Top().(*Drift)
+		require.True(t, ok, "%T", a.Content.Top())
+		assert.Equal(t, []string{"StatefulSet"}, top.kinds)
+		assert.Equal(t, `(^|\s)shop-db(\s|$)`, browserOf(t, top).CmdBuff().GetText())
+	})
+
+	for name, u := range map[string]struct {
+		w     flow.Workload
+		flash string
+	}{
+		"a bare pod":       {w: flow.Workload{Kind: "Pod", Name: "web-0"}, flash: "not run by a workload"},
+		"an unknown owner": {flash: "not known yet"},
+		"a job's pod":      {w: flow.Workload{Kind: "Job", Name: "web-job"}, flash: "run by Job web-job"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := snapshotOf()
+			s.Lanes[0].Pods[0].Name, s.Lanes[0].Pods[0].Workload = "web-0", u.w
+			f.setSnapshot(s)
+			f.cur = draw.Cursor{Lane: 0, Pod: 0}
+			before := a.Content.Top()
+
+			require.Nil(t, f.driftCmd(nil))
+
+			assert.Equal(t, before, a.Content.Top(), "nothing is guessed")
+			assert.Contains(t, nextFlash(t, a).Text, u.flash)
+		})
+	}
 }
 
 func TestFlowDrawsTheSnapshot(t *testing.T) {
