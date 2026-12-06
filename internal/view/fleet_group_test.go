@@ -659,3 +659,17 @@ func TestRowsOfLostClustersLeaveTheScreen(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstGroupRow(t *testing.T) {
+	id := groupIDOf("default/api")
+
+	got, ok := firstGroupRow([]string{"default/a", id, groupIDOf("default/b")})
+	assert.True(t, ok)
+	assert.Equal(t, id, got)
+
+	for _, ids := range [][]string{nil, {}, {"default/a", pathOf(cA, "default/b")}} {
+		got, ok = firstGroupRow(ids)
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	}
+}

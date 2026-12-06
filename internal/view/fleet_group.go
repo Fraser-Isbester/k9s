@@ -126,8 +126,9 @@ func (b *Browser) guardGroupRows(aa *ui.KeyActions, known map[tcell.Key]string) 
 		}
 		do := ka.Action
 		ka.Action = func(evt *tcell.EventKey) *tcell.EventKey {
-			if i := slices.IndexFunc(b.GetSelectedItems(), client.IsGroupFQN); i >= 0 {
-				b.app.refuseGroupRow(b.GetSelectedItems()[i])
+			// The selection is read once: it can change under the action.
+			if id, ok := firstGroupRow(b.GetSelectedItems()); ok {
+				b.app.refuseGroupRow(id)
 
 				return nil
 			}
@@ -139,6 +140,16 @@ func (b *Browser) guardGroupRows(aa *ui.KeyActions, known map[tcell.Key]string) 
 	for _, g := range guarded {
 		aa.Add(g.key, g.act)
 	}
+}
+
+// firstGroupRow returns the first of the IDs that is that of a group row.
+func firstGroupRow(ids []string) (string, bool) {
+	i := slices.IndexFunc(ids, client.IsGroupFQN)
+	if i < 0 {
+		return "", false
+	}
+
+	return ids[i], true
 }
 
 // groupDropOrder lists the columns of a table of groups to leave out, the first
