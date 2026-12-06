@@ -739,8 +739,8 @@ What it assumes of your Prometheus:
 - The series are those of the Istio sidecars, read as `reporter="destination"`, so that a request is counted once.
 - Istio does not label the pod that served a request: it comes from your scrape configuration, as one of the pod
   labels above. Without it the lanes are drawn and the pod cells say they are not measured.
-- A Prometheus holding several clusters needs a `matchers` entry on the source (`cluster="${context}"`), and the
-  series are told apart by the mesh's own name for the cluster, `destination_cluster`.
+- A Prometheus holding several clusters needs a `matchers` entry on the source (`cluster="${context}"`), unless
+  every cluster of the fleet has its own cluster ID, which then tells the series apart as `destination_cluster`.
 - Ambient mode is not supported: its ztunnel does not report these series.
 
 ### Metrics sources
