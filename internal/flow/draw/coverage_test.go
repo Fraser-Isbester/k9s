@@ -205,3 +205,14 @@ func TestLaneColumnFitsTheAliasesItShows(t *testing.T) {
 	assert.Contains(t, all, "production-eu")
 	assert.Contains(t, all, "production-us")
 }
+
+// A member whose ID is not known is named: nothing is attributed while it is.
+func TestUnknownMeshIDIsToldOnScreen(t *testing.T) {
+	s, cur := fixture("live")
+	s.UnknownIDs = []string{"ap-south"}
+	for _, sz := range sizes {
+		c, _ := Render(&s, cur, sz.w, sz.h, testPalette())
+		all := strings.Join(rows(c), "\n")
+		assert.Contains(t, all, "mesh ID of ap-south not known", "%dx%d", sz.w, sz.h)
+	}
+}

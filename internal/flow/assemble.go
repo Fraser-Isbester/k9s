@@ -35,7 +35,7 @@ func Assemble(svc ServiceRef, at time.Time, iv, win time.Duration,
 	}
 	applyShares(&s)
 	applyHeat(&s)
-	s.Flows, s.Ambiguous = flows(lanes, inbound)
+	s.Flows, s.Ambiguous, s.UnknownIDs = flows(lanes, inbound)
 	s.Coverage = coverage(&s)
 
 	return s
@@ -225,18 +225,24 @@ type edge struct {
 }
 
 // flows turns each lane's inbound-by-source map into edges between members.
-// A mesh ID that several members report, as Istio's default does, can not say
-// which of them sent the traffic: that traffic is attributed to none, and the
-// IDs are returned.
-func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []SharedID) {
+// A mesh ID is attributed to a member only if the ID of every member is known
+// and it is that member's alone. A mesh ID that several members report, as
+// Istio's default does, can not say which of them sent the traffic, and one
+// that a member of unknown ID may report as well can't either: that traffic is
+// attributed to none. The IDs shared, and the members whose ID is not known,
+// are returned.
+func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []SharedID, unknown []string) {
 	names := map[string]string{} // mesh ID -> member name
 	ambiguous := map[string]bool{}
 	owners := map[string][]string{}
 	for i := range lanes {
-		if id := lanes[i].Cluster.MeshID; id != "" {
-			names[id] = lanes[i].Cluster.Name
-			owners[id] = append(owners[id], lanes[i].Cluster.Name)
+		id := lanes[i].Cluster.MeshID
+		if id == "" {
+			unknown = append(unknown, lanes[i].Cluster.Name)
+			continue
 		}
+		names[id] = lanes[i].Cluster.Name
+		owners[id] = append(owners[id], lanes[i].Cluster.Name)
 	}
 	for id, cc := range owners {
 		if len(cc) > 1 {
@@ -245,6 +251,13 @@ func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []Sha
 			sort.Strings(cc)
 			shared = append(shared, SharedID{MeshID: id, Clusters: cc})
 		}
+	}
+	if len(unknown) > 0 {
+		for id := range names {
+			ambiguous[id] = true
+		}
+		clear(names)
+		sort.Strings(unknown)
 	}
 	sort.Slice(shared, func(i, j int) bool { return shared[i].MeshID < shared[j].MeshID })
 	stale := map[string]bool{}
@@ -292,5 +305,5 @@ func flows(lanes []Lane, inbound []map[string]float64) (out []Flow, shared []Sha
 		}
 	})
 
-	return out, shared
+	return out, shared, unknown
 }

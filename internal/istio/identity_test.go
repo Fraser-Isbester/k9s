@@ -176,3 +176,21 @@ func TestIdentityCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "use1", id3.ClusterID)
 }
+
+// What is kept of a cluster is told without asking it.
+func TestIdentityCacheCached(t *testing.T) {
+	c := meshCluster(t, "use1")
+	var cache istio.Cache
+
+	_, ok := cache.Cached("use1")
+	assert.False(t, ok, "nothing was resolved yet")
+
+	_, err := cache.Identify(ctx5(t), "use1", newFactory(t, c), "istio-system")
+	require.NoError(t, err)
+	before := len(c.Requests())
+
+	id, ok := cache.Cached("use1")
+	assert.True(t, ok)
+	assert.Equal(t, "use1", id.ClusterID)
+	assert.Len(t, c.Requests(), before, "no request was made")
+}

@@ -300,11 +300,15 @@ func (r *renderer) coverage() string {
 	return strings.Join(parts, " · ")
 }
 
-// ambiguity words the mesh IDs that several clusters claim, or is blank.
+// ambiguity words the mesh IDs that several clusters claim, and the clusters
+// whose ID is not known, or is blank.
 func (r *renderer) ambiguity() string {
 	var parts []string
 	for _, a := range r.s.Ambiguous {
 		parts = append(parts, fmt.Sprintf("mesh ID %q shared by %s", a.MeshID, strings.Join(a.Clusters, ", ")))
+	}
+	if len(r.s.UnknownIDs) > 0 {
+		parts = append(parts, "mesh ID of "+strings.Join(r.s.UnknownIDs, ", ")+" not known")
 	}
 	if len(parts) == 0 {
 		return ""

@@ -349,6 +349,18 @@ func TestAssemble(t *testing.T) {
 				assert.Equal(t, Flow{From: UnknownSource, To: "east", Source: SourceUnknown, RPS: 5, Weight: 5.0 / 15}, withoutStale(s.Flows[1]))
 			},
 		},
+		"an id is attributed only when every member's id is known": {
+			members: []Member{
+				{Ref: ClusterRef{Name: "alpha", MeshID: "a"}, Synced: true},
+				{Ref: ClusterRef{Name: "beta"}, Synced: true},
+			},
+			samples: bySample(live("alpha", map[string]float64{"a": 10}, nil)),
+			check: func(t *testing.T, s Snapshot) {
+				require.Len(t, s.Flows, 1)
+				assert.Equal(t, SourceAmbiguous, s.Flows[0].Source, "beta may be a too")
+				assert.Equal(t, []string{"beta"}, s.UnknownIDs)
+			},
+		},
 		"an ambiguous or unmapped id is not a member, whatever it is spelled like": {
 			members: []Member{
 				{Ref: ClusterRef{Name: "Kubernetes", MeshID: "Kubernetes"}, Synced: true},

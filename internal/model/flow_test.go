@@ -116,6 +116,9 @@ type fakeFlowCluster struct {
 	cancels atomic.Int64
 	subs    atomic.Int64
 	mesh    string
+	// meshBlock has the identity of the cluster wait for its context.
+	meshBlock bool
+	matchers  string
 	// memErr and watchErr make the cluster fail to tell its pods, and to
 	// follow them; staleAfter is what its source serves a good answer for.
 	memErr, watchErr error
@@ -190,13 +193,24 @@ func (c *fakeFlowCluster) Membership(flow.ServiceRef) ([]flow.PodInfo, bool, err
 	return slices.Clone(c.pods), c.synced, c.memErr
 }
 
-func (c *fakeFlowCluster) MeshID(context.Context) string { return c.mesh }
+func (c *fakeFlowCluster) MeshID(ctx context.Context) string {
+	c.mx.Lock()
+	block, mesh := c.meshBlock, c.mesh
+	c.mx.Unlock()
+	if block {
+		<-ctx.Done()
+
+		return ""
+	}
+
+	return mesh
+}
 
 func (c *fakeFlowCluster) Target(svc flow.ServiceRef) source.Target {
 	c.mx.Lock()
 	defer c.mx.Unlock()
 
-	return source.Target{Service: svc, HasProm: true, StaleAfter: c.staleAfter}
+	return source.Target{Service: svc, HasProm: true, StaleAfter: c.staleAfter, Matchers: c.matchers}
 }
 
 func (c *fakeFlowCluster) Sampler(client.TrafficSpec) model.FlowSampler { return c }
@@ -663,6 +677,47 @@ func TestFlowTellsWhetherTheMeshIDIsUnique(t *testing.T) {
 			assert.Equal(t, u.want, (<-a.targets).MeshIDUnique)
 		})
 	}
+}
+
+// A member that has no such service is not sampled, but its identity counts:
+// the ID it shares with a member that has the service can't be told apart.
+func TestFlowIdentityDoesNotDependOnTheServiceBeingThere(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo")
+	a.mesh, b.mesh = "Kubernetes", "Kubernetes"
+	b.memErr = &model.FlowNoService{Service: flowSvc}
+	e := newFlowEnv(t, a, b)
+	e.model.Start(context.Background())
+
+	s := e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.State == flow.LaneLive && len(s.Ambiguous) > 0 && len(s.Flows) > 0 && s.Flows[0].Source == flow.SourceAmbiguous
+	})
+
+	assert.Equal(t, []flow.SharedID{{MeshID: "Kubernetes", Clusters: []string{"alpha", "bravo"}}}, s.Ambiguous)
+	for _, f := range s.Flows {
+		assert.Equal(t, flow.SourceAmbiguous, f.Source)
+	}
+}
+
+// What a member that can't be reached takes to answer is its own: the lanes
+// that can be read do not wait on it, and say that its ID is not known.
+func TestFlowMemberThatCannotTellItsIdentityDoesNotDelayOthers(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
+	a.matchers, b.matchers = `cluster="x"`, `cluster="y"`
+	b.meshBlock = true
+	e := newFlowEnv(t, a, b)
+	e.model.Start(context.Background())
+
+	select {
+	case <-a.targets:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the lane waited for another member's identity")
+	}
+	s := e.settleUntil(func(s *flow.Snapshot) bool {
+		l := lane(s, "alpha")
+		return l != nil && l.State == flow.LaneLive && l.Cluster.MeshID != ""
+	})
+	assert.Equal(t, []string{"bravo"}, s.UnknownIDs)
 }
 
 // What a cluster has been shown as ready when it was checked is what is read:

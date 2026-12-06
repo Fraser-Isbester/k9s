@@ -65,6 +65,9 @@ type FlowCluster interface {
 	// shown as it is; a *FlowNoService says the service is not there.
 	Membership(svc flow.ServiceRef) (pods []flow.PodInfo, synced bool, err error)
 	// MeshID returns the mesh's own name of the cluster, blank if it can't tell.
+	// It is asked of every member, whatever the service and the state of the
+	// member: one that can't be reached answers from what is kept of it, and
+	// does not use the network.
 	MeshID(ctx context.Context) string
 	// Target says what to ask the cluster's metrics source.
 	Target(svc flow.ServiceRef) source.Target
@@ -129,18 +132,28 @@ type Flow struct {
 	last      *flow.Snapshot
 	seq       uint64
 	noCluster bool
+
+	// ids are the mesh IDs of the members by name, blank if one is not known.
+	// They are resolved apart from the lanes: by their own step, within their
+	// own timeout, and for every member, whether it has the service or not.
+	idMx      sync.Mutex
+	ids       map[string]string
+	idDone    map[string]chan struct{}
+	identBusy atomic.Bool
 }
 
 // NewFlow returns a model of the traffic of a service.
 func NewFlow(env *FlowEnv, svc flow.ServiceRef) *Flow {
 	f := &Flow{
-		env:   *env,
-		svc:   svc,
-		spec:  env.Settings.Normalized(),
-		clk:   env.Clock,
-		sig:   make(chan struct{}, 1),
-		lanes: make(map[string]*flowLane),
-		hist:  make(map[string]*flow.Ring),
+		env:    *env,
+		svc:    svc,
+		spec:   env.Settings.Normalized(),
+		clk:    env.Clock,
+		sig:    make(chan struct{}, 1),
+		lanes:  make(map[string]*flowLane),
+		hist:   make(map[string]*flow.Ring),
+		ids:    make(map[string]string),
+		idDone: make(map[string]chan struct{}),
 	}
 	if f.clk == nil {
 		f.clk = realClock{}
@@ -249,6 +262,7 @@ func (f *Flow) signal() { nudge(f.sig) }
 func (f *Flow) coordinate(ctx context.Context) {
 	defer f.stopLanes()
 
+	f.identify(ctx)
 	f.syncLanes(ctx)
 	tick, stop := f.clk.After(f.spec.Interval)
 	defer stop()
@@ -262,11 +276,145 @@ func (f *Flow) coordinate(ctx context.Context) {
 			}
 			f.publish()
 		case <-tick:
+			f.identify(ctx)
 			f.syncLanes(ctx)
 			stop()
 			tick, stop = f.clk.After(f.spec.Interval)
 		}
 	}
+}
+
+// identify resolves the mesh ID of every member, each within the timeout of
+// the model and none waiting for another, and wakes the lanes and the
+// coordinator when what is known changed. It is a step of its own: a member
+// that is slow to tell does not hold a lane back.
+func (f *Flow) identify(ctx context.Context) {
+	if !f.identBusy.CompareAndSwap(false, true) {
+		return
+	}
+	f.runs.Add(1)
+	go func() {
+		defer f.runs.Done()
+		defer f.identBusy.Store(false)
+
+		var wg sync.WaitGroup
+		names := map[string]bool{}
+		var changed atomic.Bool
+		for _, c := range f.env.Members() {
+			name := c.Ref().Name
+			names[name] = true
+			done := f.idSlot(name)
+			wg.Go(func() {
+				cctx, cancel := context.WithTimeout(ctx, f.spec.Timeout)
+				defer cancel()
+
+				id := c.MeshID(cctx)
+				if ctx.Err() != nil {
+					return
+				}
+				f.idMx.Lock()
+				old, had := f.ids[name]
+				f.ids[name] = id
+				f.idMx.Unlock()
+				// Whoever waited for this member's answer, waits no more.
+				select {
+				case <-done:
+				default:
+					close(done)
+				}
+				if had && old != id {
+					changed.Store(true)
+				}
+			})
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return
+		}
+
+		f.idMx.Lock()
+		for name := range f.ids {
+			if !names[name] {
+				delete(f.ids, name)
+				changed.Store(true)
+			}
+		}
+		f.idMx.Unlock()
+		if changed.Load() {
+			f.Poke()
+			f.signal()
+		}
+	}()
+}
+
+// idSlot is closed when the mesh ID of a member was resolved, for the first
+// time or not.
+func (f *Flow) idSlot(name string) chan struct{} {
+	f.idMx.Lock()
+	defer f.idMx.Unlock()
+
+	c, ok := f.idDone[name]
+	if !ok {
+		c = make(chan struct{})
+		f.idDone[name] = c
+	}
+
+	return c
+}
+
+// waitIDs waits for the mesh ID of every member.
+func (f *Flow) waitIDs(ctx context.Context) {
+	f.mx.Lock()
+	order := slices.Clone(f.order)
+	f.mx.Unlock()
+
+	for _, n := range order {
+		f.waitID(ctx, n)
+	}
+}
+
+// waitID waits for the mesh ID of a member to be resolved, which is done on
+// its own and in its own time: a lane waits for its own member, never for the
+// others.
+func (f *Flow) waitID(ctx context.Context, name string) {
+	select {
+	case <-f.idSlot(name):
+	case <-ctx.Done():
+	}
+}
+
+// meshID is the mesh ID of a member, blank if it is not known.
+func (f *Flow) meshID(name string) string {
+	f.idMx.Lock()
+	defer f.idMx.Unlock()
+
+	return f.ids[name]
+}
+
+// meshIDUnique verifies that no other member reports the mesh ID of name as its
+// own. A member whose ID is not known is not verified: it may report the same.
+func (f *Flow) meshIDUnique(name string) bool {
+	f.mx.Lock()
+	order := slices.Clone(f.order)
+	f.mx.Unlock()
+
+	f.idMx.Lock()
+	defer f.idMx.Unlock()
+
+	mine := f.ids[name]
+	if mine == "" {
+		return false
+	}
+	for _, n := range order {
+		if n == name {
+			continue
+		}
+		if id := f.ids[n]; id == "" || id == mine {
+			return false
+		}
+	}
+
+	return true
 }
 
 // settle waits for the lanes of a burst of changes to be done, and returns false
@@ -460,7 +608,6 @@ type flowLane struct {
 	cl         FlowCluster
 	sampler    FlowSampler
 	samplerGen any
-	mesh       string
 	pods       []flow.PodInfo
 	synced     bool
 	// epoch changes whenever the lane settles on a state of its own, such as
@@ -641,7 +788,7 @@ func (l *flowLane) settle(state flow.LaneState, reason string, gap bool) {
 
 func (l *flowLane) refLocked(cl FlowCluster) flow.ClusterRef {
 	ref := cl.Ref()
-	ref.MeshID = l.mesh
+	ref.MeshID = l.f.meshID(ref.Name)
 
 	return ref
 }
@@ -674,48 +821,35 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 	ctx, cancel := context.WithTimeout(parent, l.f.spec.Timeout)
 	defer cancel()
 
-	mesh := cl.MeshID(ctx)
+	l.f.waitID(ctx, cl.Ref().Name)
 	t := cl.Target(l.f.svc)
+	if t.Matchers == "" {
+		// Nothing but the mesh ID picks the cluster out: it is only as good as
+		// the knowledge that no other member has it. Each member is waited for
+		// once, within the timeout of the identity step.
+		l.f.waitIDs(ctx)
+	}
 	t.Cluster = cl.Ref()
-	t.Cluster.MeshID = mesh
-	t.MeshIDUnique = l.f.meshIDUnique(ctx, t.Cluster.Name, mesh)
+	t.Cluster.MeshID = l.f.meshID(t.Cluster.Name)
+	t.MeshIDUnique = l.f.meshIDUnique(t.Cluster.Name)
 	s := sampler.Sample(ctx, t)
 	if parent.Err() != nil {
 		// The model was stopped: what was read is not for anyone.
 		return
 	}
-	l.apply(cl, mesh, &s, epoch, t.StaleAfter)
-}
-
-// meshIDUnique verifies that no other member of the fleet reports mesh as its
-// ID. A member whose ID can't be told is not verified: it may report the same.
-func (f *Flow) meshIDUnique(ctx context.Context, name, mesh string) bool {
-	if mesh == "" {
-		return false
-	}
-	for _, c := range f.env.Members() {
-		if c.Ref().Name == name {
-			continue
-		}
-		if id := c.MeshID(ctx); id == "" || id == mesh {
-			return false
-		}
-	}
-
-	return true
+	l.apply(cl, &s, epoch, t.StaleAfter)
 }
 
 // apply keeps a sample, unless the lane settled on something else since it
 // was asked for. One that is still being answered does not replace the last
 // good sample: that keeps showing, as stale, for as long as the source would
 // serve it. Whatever is not a good sample leaves a gap in the history.
-func (l *flowLane) apply(cl FlowCluster, mesh string, s *flow.Sample, epoch uint64, staleAfter time.Duration) {
+func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfter time.Duration) {
 	l.mx.Lock()
 	if epoch != l.epoch {
 		l.mx.Unlock()
 		return
 	}
-	l.mesh = mesh
 	s.Cluster = l.refLocked(cl)
 	now := l.f.clk.Now()
 	if s.State == flow.LaneLive && s.At.IsZero() {

@@ -179,8 +179,15 @@ func podReady(p *unstructured.Unstructured) bool {
 
 // MeshID implements model.FlowCluster.
 func (c *meshFlowCluster) MeshID(ctx context.Context) string {
-	if c.cache == nil || c.member.Factory == nil {
+	if c.cache == nil {
 		return ""
+	}
+	if c.Ready() != nil {
+		// A member that is not ready is not asked: what is kept of it is all
+		// there is to tell, and if nothing is, its ID is not known.
+		id, _ := c.cache.Cached(c.member.Name)
+
+		return id.ClusterID
 	}
 	id, err := c.cache.Identify(ctx, c.member.Name, c.member.Factory, c.rootNS)
 	if err != nil {

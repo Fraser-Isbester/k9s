@@ -157,3 +157,16 @@ func TestMeshFlowClusterWithoutAFactoryReadsNothing(t *testing.T) {
 		_ = mc.Generation()
 	})
 }
+
+// A member that is not ready is not asked who it is: that is the one thing the
+// sampling of the others must never wait on.
+func TestMeshFlowClusterNotReadyDoesNotUseTheNetworkForItsIdentity(t *testing.T) {
+	c, mc := alphaFlowCluster(t)
+	mc.MeshID(context.Background())
+	before := len(c.Requests())
+	mc.member.Ready = false
+	mc.cache = &istio.Cache{}
+
+	assert.Empty(t, mc.MeshID(context.Background()), "nothing is known of it")
+	assert.Len(t, c.Requests(), before, "and nothing was asked")
+}

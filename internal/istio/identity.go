@@ -252,6 +252,17 @@ func (c *Cache) Identify(ctx context.Context, key string, f dao.Factory, rootNS 
 	return id, nil
 }
 
+// Cached returns what is kept of the cluster known as key, whatever factory it
+// was resolved with, without asking the cluster: for one that can't be reached.
+func (c *Cache) Cached(key string) (Identity, bool) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	e, ok := c.m[key]
+
+	return e.id, ok
+}
+
 // Forget drops what is kept of a cluster.
 func (c *Cache) Forget(key string) {
 	c.mx.Lock()

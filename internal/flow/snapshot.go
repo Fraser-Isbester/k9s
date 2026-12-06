@@ -174,6 +174,9 @@ type Snapshot struct {
 	// Ambiguous lists the mesh IDs that several clusters claim. The traffic
 	// whose source is one of them is not attributed to any cluster.
 	Ambiguous []SharedID
+	// UnknownIDs lists the members whose mesh ID is not known. While there is
+	// one, no ID is attributed to a member: it may be that member's.
+	UnknownIDs []string
 }
 
 // Sample is what a source returns for one cluster. It is the input to Assemble.
