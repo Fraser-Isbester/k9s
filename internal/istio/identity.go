@@ -370,7 +370,9 @@ func (c *Cache) ClusterID(ctx context.Context, key string, f dao.Factory, rootNS
 		return "", err
 	case l.busy == nil:
 		l.busy = make(chan struct{})
-		go c.lookup(l)
+		// It is shared by whoever asks meanwhile: it does not end with the
+		// caller that happened to start it.
+		go c.lookup(context.WithoutCancel(ctx), l)
 	}
 	busy := l.busy
 	c.mx.Unlock()
@@ -387,8 +389,8 @@ func (c *Cache) ClusterID(ctx context.Context, key string, f dao.Factory, rootNS
 }
 
 // lookup resolves the cluster ID of l, and keeps what it found.
-func (c *Cache) lookup(l *idLookup) {
-	ctx, cancel := context.WithTimeout(context.Background(), idTimeout)
+func (c *Cache) lookup(ctx context.Context, l *idLookup) {
+	ctx, cancel := context.WithTimeout(ctx, idTimeout)
 	defer cancel()
 
 	id, err := ClusterID(ctx, l.f, l.root)

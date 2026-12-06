@@ -805,6 +805,14 @@ func TestFlowIdentityDoesNotDependOnTheServiceBeingThere(t *testing.T) {
 	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo")
 	a.mesh, b.mesh = "Kubernetes", "Kubernetes"
 	b.memErr = &model.FlowNoService{Service: flowSvc}
+	// The source names where the requests came from whatever is known of the
+	// IDs when it is asked: the first sample may well be taken before they are.
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		s := liveSample(&t, 10)
+		s.Inbound = map[string]float64{"Kubernetes": 10}
+
+		return s
+	}
 	e := newFlowEnv(t, a, b)
 	e.model.Start(context.Background())
 

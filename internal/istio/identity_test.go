@@ -280,8 +280,9 @@ func TestCacheClusterIDOneLookupPerCluster(t *testing.T) {
 	for range 5 {
 		wg.Go(func() {
 			id, err := cache.ClusterID(ctx5(t), "use1", f, "istio-system")
-			assert.NoError(t, err)
-			assert.Equal(t, "use1", id)
+			if assert.NoError(t, err) { // Not the goroutine of the test: require may not end it.
+				assert.Equal(t, "use1", id)
+			}
 		})
 	}
 	wg.Wait()
