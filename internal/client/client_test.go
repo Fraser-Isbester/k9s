@@ -181,12 +181,17 @@ func TestCheckCacheBool(t *testing.T) {
 		},
 	}
 
-	expiry := 1 * time.Millisecond
 	for k := range uu {
 		u := uu[k]
+		// Cases that expect a hit get an expiry no loaded machine can outrun;
+		// only the expired case uses a short one and sleeps past it.
+		expiry := time.Hour
+		if u.sleep {
+			expiry = time.Millisecond
+		}
 		c.cache.Add(key, u.val, expiry)
 		if u.sleep {
-			time.Sleep(expiry)
+			time.Sleep(2 * expiry)
 		}
 		t.Run(k, func(t *testing.T) {
 			val, ok := c.checkCacheBool(u.key)
