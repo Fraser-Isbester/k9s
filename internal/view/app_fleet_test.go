@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 type flashed struct {
@@ -81,6 +83,14 @@ type fleetEnv struct {
 // initialized fleet. Each cluster holds a pod named after it.
 func newFleetApp(t *testing.T, fleetMode bool, names ...string) *fleetEnv {
 	t.Helper()
+
+	return newFleetAppOf(t, fleetMode, nil, names...)
+}
+
+// newFleetAppOf is newFleetApp with a kubeconfig that edit changed, before the
+// app reads it.
+func newFleetAppOf(t *testing.T, fleetMode bool, edit func(*api.Config), names ...string) *fleetEnv {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 
 	cc := make([]*fakecluster.Cluster, len(names))
@@ -91,6 +101,12 @@ func newFleetApp(t *testing.T, fleetMode bool, names ...string) *fleetEnv {
 		clusters[n] = cc[i]
 	}
 	kc := fakecluster.Kubeconfig(t, cc...)
+	if edit != nil {
+		raw, err := clientcmd.LoadFromFile(kc)
+		require.NoError(t, err)
+		edit(raw)
+		require.NoError(t, clientcmd.WriteToFile(*raw, kc))
+	}
 	conn, err := client.NewConnection(fakecluster.Config(t, kc, names[0]), slog.Default())
 	require.NoError(t, err)
 

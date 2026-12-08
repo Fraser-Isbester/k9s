@@ -5,12 +5,16 @@ package view
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config"
+	"github.com/derailed/k9s/internal/config/data"
 	"github.com/derailed/k9s/internal/fakecluster"
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/k9s/internal/flow/draw"
@@ -20,6 +24,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 var shopWeb = flow.ServiceRef{Namespace: "shop", Name: "web"}
@@ -693,4 +698,101 @@ func TestFlowCommandSelectsTheContextsItNames(t *testing.T) {
 		assert.Equal(t, shopWeb, f.svc)
 		f.Stop()
 	})
+}
+
+// A flow command that is refused leaves the fleet as it was: the clusters it
+// names are not selected first.
+func TestRefusedFlowCommandChangesNothing(t *testing.T) {
+	t.Run("one cluster", func(t *testing.T) {
+		e := newFleetApp(t, true, "alpha", "beta")
+		e.dial(t)
+		flashes := runApp(t, e)
+		a := e.app
+		require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+		require.NoError(t, a.Config.SetActiveNamespace("shop"))
+		a.gotoResource("dp", "", true, true)
+		top, view, sel := a.Content.Top(), a.Config.ActiveView(), a.Config.FleetSelection()
+
+		a.gotoResource("flow shop/web @beta", "", true, true)
+
+		assertFlowRefused(t, a, flashes, "start k9s with several contexts")
+		assert.Equal(t, sel, a.Config.FleetSelection())
+		assert.Equal(t, "alpha", a.Config.ActiveContextName())
+		assert.Equal(t, []string{"alpha", "beta"}, names(a))
+		assert.Same(t, top, a.Content.Top())
+		assert.Equal(t, view, a.Config.ActiveView())
+	})
+
+	t.Run("no namespace on the new primary", func(t *testing.T) {
+		e := newFleetAppOf(t, false, noKubeconfigNamespace, "alpha", "beta", "gamma")
+		flashes := runApp(t, e)
+		a := e.app
+		require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+		require.NoError(t, a.Config.SetActiveNamespace("shop"))
+		saveNamespaceOf(t, a, "beta", client.NamespaceAll)
+		a.gotoResource("dp", "", true, true)
+		top, view, sel := a.Content.Top(), a.Config.ActiveView(), a.Config.FleetSelection()
+
+		a.gotoResource("flow web @beta,gamma", "", true, true)
+
+		assertFlowRefused(t, a, flashes, "flow needs a service")
+		assert.Equal(t, sel, a.Config.FleetSelection())
+		assert.Equal(t, "alpha", a.Config.ActiveContextName())
+		assert.Equal(t, "shop", a.Config.ActiveNamespace())
+		assert.Equal(t, []string{"alpha"}, names(a))
+		assert.Same(t, top, a.Content.Top())
+		assert.Equal(t, view, a.Config.ActiveView())
+	})
+}
+
+// A service named alone is of the namespace the new primary is switched to:
+// the one saved for it, not the one active before.
+func TestFlowCommandTakesTheNamespaceOfTheNewPrimary(t *testing.T) {
+	e := newFleetAppOf(t, false, noKubeconfigNamespace, "alpha", "beta", "gamma")
+	runApp(t, e)
+	a := e.app
+	require.NoError(t, a.Config.SetActiveNamespace(client.NamespaceAll))
+	saveNamespaceOf(t, a, "beta", "shop")
+
+	a.gotoResource("flow web @beta,gamma", "", true, true)
+
+	waitReady(t, a, 2)
+	assert.Equal(t, "beta", a.Config.ActiveContextName())
+	f, ok := a.Content.Top().(*Flow)
+	require.True(t, ok, "%T", a.Content.Top())
+	assert.Equal(t, shopWeb, f.svc)
+	f.Stop()
+}
+
+// noKubeconfigNamespace has the contexts of the kubeconfig name no namespace:
+// each is then in the one saved for it.
+func noKubeconfigNamespace(cfg *api.Config) {
+	for _, ct := range cfg.Contexts {
+		ct.Namespace = client.BlankNamespace
+	}
+}
+
+// saveNamespaceOf stores ns as the namespace a context was last in.
+func saveNamespaceOf(t *testing.T, a *App, ctxName, ns string) {
+	t.Helper()
+
+	ct, err := a.Conn().Config().GetContext(ctxName)
+	require.NoError(t, err)
+	cfg := data.NewConfig(ct)
+	cfg.Context.Namespace.Active = ns
+	p := filepath.Join(config.AppContextsDir, data.SanitizeContextSubpath(ct.Cluster, ctxName), data.MainConfigFile)
+	require.NoError(t, data.EnsureDirPath(p, data.DefaultDirMod))
+	require.NoError(t, data.SaveYAML(p, cfg))
+}
+
+func assertFlowRefused(t *testing.T, a *App, flashes func() []model.LevelMessage, msg string) {
+	t.Helper()
+
+	eventually(t, "the refusal to flash", func() bool {
+		return slices.ContainsFunc(flashes(), func(m model.LevelMessage) bool {
+			return m.Level == model.FlashErr && strings.Contains(m.Text, msg)
+		})
+	})
+	_, isFlow := a.Content.Top().(*Flow)
+	assert.False(t, isFlow)
 }
