@@ -311,6 +311,37 @@ func (k *K9s) ContextFor(contextName string) (*data.Context, error) {
 	return k.peekContext(contextName)
 }
 
+// ContextNamespace returns the namespace a context is active in once switched
+// to, without switching: as ActivateContext has it, the one its kubeconfig
+// context names wins over the one saved for it.
+func (k *K9s) ContextNamespace(contextName string) (string, error) {
+	if contextName == "" || contextName == k.ActiveContextName() {
+		return k.ActiveContextNamespace()
+	}
+	k.mx.RLock()
+	ks := k.ks
+	k.mx.RUnlock()
+	if ks == nil {
+		return "", fmt.Errorf("no configuration available for context %q", contextName)
+	}
+	kct, err := ks.GetContext(contextName)
+	if err != nil {
+		return "", err
+	}
+	if kct.Namespace != client.BlankNamespace {
+		return kct.Namespace, nil
+	}
+	ct, err := k.peekContext(contextName)
+	if err != nil {
+		return "", err
+	}
+	if ct.Namespace == nil || ct.Namespace.Active == client.BlankNamespace {
+		return client.DefaultNamespace, nil
+	}
+
+	return ct.Namespace.Active, nil
+}
+
 // peekContext reads the configuration of a context and changes nothing: it
 // neither activates the context nor writes its defaults. It is safe to call
 // while the active context is being switched, when the active one has no

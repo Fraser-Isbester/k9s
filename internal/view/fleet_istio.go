@@ -57,11 +57,12 @@ func (a *App) primaryFactory() dao.Factory {
 
 // istioSelection builds the selection of `@istio`: the primary, which stays
 // the primary, and every cluster its Istio holds a remote secret for that has
-// a context in the kubeconfig. It changes nothing: it is up to the caller to
-// apply the selection.
+// a context in the kubeconfig. It changes nothing, and returns the summary of
+// what it found: it is up to the caller to apply the selection and to tell of
+// it with announceMesh.
 //
 // A context that is itself named after the keyword is the one that is meant.
-func (a *App) istioSelection(known []string, active string) (config.FleetSelection, error) {
+func (a *App) istioSelection(known []string, active string) (config.FleetSelection, string, error) {
 	cur := a.Config.FleetSelection()
 	if slices.Contains(known, "istio") {
 		return config.FleetSelection{
@@ -69,23 +70,23 @@ func (a *App) istioSelection(known []string, active string) (config.FleetSelecti
 			Primary:  "istio",
 			Aliases:  keepKey(cur.Aliases, "istio"),
 			Colors:   keepKey(cur.Colors, "istio"),
-		}, nil
+		}, "", nil
 	}
 
 	f := a.primaryFactory()
 	if f == nil || f.Client() == nil {
-		return config.FleetSelection{}, errNoSession
+		return config.FleetSelection{}, "", errNoSession
 	}
 	raw, err := f.Client().Config().RawConfig()
 	if err != nil {
-		return config.FleetSelection{}, err
+		return config.FleetSelection{}, "", err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), istioTimeout)
 	defer cancel()
 	ps, err := istio.ListPeers(ctx, f, a.istioRootNS())
 	if err != nil {
-		return config.FleetSelection{}, fmt.Errorf("@istio on %s: %w", active, err)
+		return config.FleetSelection{}, "", fmt.Errorf("@istio on %s: %w", active, err)
 	}
 	choices, unmatched := istio.MatchDetail(ps.Peers, &raw)
 
@@ -96,7 +97,7 @@ func (a *App) istioSelection(known []string, active string) (config.FleetSelecti
 		}
 	}
 	if len(ctxs) == 1 {
-		return config.FleetSelection{}, fmt.Errorf("@istio on %s: none of the %d remote clusters has a context in your kubeconfig: %s",
+		return config.FleetSelection{}, "", fmt.Errorf("@istio on %s: none of the %d remote clusters has a context in your kubeconfig: %s",
 			active, len(ps.Peers), describePeers(unmatched))
 	}
 	sel := config.FleetSelection{
@@ -106,18 +107,24 @@ func (a *App) istioSelection(known []string, active string) (config.FleetSelecti
 		Colors:   restrictKeys(cur.Colors, ctxs),
 	}
 	if err := config.ValidateSelection(sel, known); err != nil {
-		return config.FleetSelection{}, err
+		return config.FleetSelection{}, "", err
 	}
 
-	note := meshSummary(ctxs, choices, unmatched, len(ps.Skipped))
-	if sameSelection(cur, sel) {
+	return sel, meshSummary(ctxs, choices, unmatched, len(ps.Skipped)), nil
+}
+
+// announceMesh tells what a mesh discovery found, for the selection about to
+// be applied.
+func (a *App) announceMesh(sel config.FleetSelection, note string) {
+	if note == "" {
+		return
+	}
+	if sameSelection(a.Config.FleetSelection(), sel) {
 		// Applying it is a no-op, with nothing to say about it.
 		a.flashLater(model.FlashInfo, note)
-	} else {
-		a.setMeshNote(note, ctxs)
+		return
 	}
-
-	return sel, nil
+	a.setMeshNote(note, sel.Contexts)
 }
 
 func describePeers(pp []istio.Peer) string {

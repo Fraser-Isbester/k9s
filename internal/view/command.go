@@ -188,21 +188,37 @@ func (c *Command) flowCmd(p *cmd.Interpreter, pushCmd bool) error {
 		return errFlowNeedsService
 	}
 	// The clusters the command names are the ones the view is of, as for any
-	// other command: it is not shown of those that happen to be selected. The
-	// selection is told of them alone: what follows the command is a service
-	// here, and would be taken for the namespace to go to.
+	// other command: it is not shown of those that happen to be selected. A
+	// flow that is refused changes nothing, so the selection is planned and
+	// checked, then applied as planned.
+	var pl *contextPlan
 	if ctx, ok := p.HasContext(); ok {
-		if err := c.app.useContextArg(cmd.NewInterpreter(p.Cmd() + " @" + ctx)); err != nil {
+		var err error
+		if pl, err = c.app.planContextArg(ctx); err != nil {
 			return err
 		}
-	}
-	// A service that is named alone is of the namespace that is active once
-	// the clusters are selected.
-	if ns == "" {
+		if !pl.sel.IsFleet() {
+			return errFlowNeedsFleet
+		}
+		// A service that is named alone is of the namespace that is active
+		// once the clusters are selected.
+		if ns == "" {
+			if ns, err = c.app.namespaceAfter(pl); err != nil {
+				return err
+			}
+		}
+	} else if ns == "" {
 		ns = c.app.Config.ActiveNamespace()
 	}
 	if client.IsAllNamespace(ns) || ns == "" {
 		return errFlowNeedsService
+	}
+	// The selection is told of the command alone: what follows it is a service
+	// here, and would be taken for the namespace to go to.
+	if pl != nil {
+		if err := c.app.applyContextPlan(pl, cmd.NewInterpreter(p.Cmd())); err != nil {
+			return err
+		}
 	}
 
 	return c.exec(p, client.FlowGVR, NewFlowOf(client.FlowGVR, flow.ServiceRef{Namespace: ns, Name: name}), true, pushCmd)

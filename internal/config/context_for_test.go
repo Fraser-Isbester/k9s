@@ -49,3 +49,42 @@ func TestContextFor(t *testing.T) {
 	_, err = cfg.K9s.ContextFor("nope")
 	require.Error(t, err)
 }
+
+func TestContextNamespace(t *testing.T) {
+	cfg := mock.NewMockConfig(t)
+	_, err := cfg.K9s.ActivateContext("ct-1-2")
+	require.NoError(t, err)
+
+	cl := "cl-1"
+	ks := mock.NewMockKubeSettings(&genericclioptions.ConfigFlags{ClusterName: &cl})
+	save := func(ctx, ns string) {
+		api, e := ks.GetContext(ctx)
+		require.NoError(t, e)
+		stored := data.NewConfig(api)
+		stored.Context.Namespace.Active = ns
+		path := filepath.Join(config.AppContextsDir, data.SanitizeContextSubpath(cl, ctx), data.MainConfigFile)
+		require.NoError(t, data.NewDir(config.AppContextsDir).Save(path, stored))
+	}
+
+	ns, err := cfg.K9s.ContextNamespace("ct-1-1")
+	require.NoError(t, err)
+	assert.Equal(t, "default", ns, "nothing saved yet")
+
+	save("ct-1-1", "all")
+	ns, err = cfg.K9s.ContextNamespace("ct-1-1")
+	require.NoError(t, err)
+	assert.Equal(t, "all", ns, "the saved one")
+
+	save("ct-1-3", "shop")
+	ns, err = cfg.K9s.ContextNamespace("ct-1-3")
+	require.NoError(t, err)
+	assert.Equal(t, "default", ns, "the kubeconfig's wins")
+
+	ns, err = cfg.K9s.ContextNamespace("ct-1-2")
+	require.NoError(t, err)
+	assert.Equal(t, "ns-2", ns, "the active one")
+	assert.Equal(t, "ct-1-2", cfg.K9s.ActiveContextName(), "it stays active")
+
+	_, err = cfg.K9s.ContextNamespace("nope")
+	require.Error(t, err)
+}

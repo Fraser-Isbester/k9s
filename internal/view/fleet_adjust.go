@@ -41,12 +41,17 @@ func (a *App) adjustFleet(s *cmd.ContextSelector) error {
 	if err != nil {
 		return err
 	}
-	cur := a.currentSelection()
 	ch, err := a.planFor(s, known)
 	if err != nil {
 		return err
 	}
-	if !ch.changed(cur) {
+
+	return a.applyAdjust(ch)
+}
+
+// applyAdjust puts a planned incremental change in effect, if it changes anything.
+func (a *App) applyAdjust(ch *fleetChange) error {
+	if !ch.changed(a.currentSelection()) {
 		a.Flash().Info(ch.note)
 		return nil
 	}

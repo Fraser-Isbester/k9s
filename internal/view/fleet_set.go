@@ -227,10 +227,24 @@ func (a *App) selectionFor(arg string) (config.FleetSelection, error) {
 	return a.resolveSelector(&s)
 }
 
+// resolveSelector is planSelector for a selection about to be applied: what
+// an @istio discovery found is told.
 func (a *App) resolveSelector(s *cmd.ContextSelector) (config.FleetSelection, error) {
-	known, err := a.kubeContexts()
+	sel, note, err := a.planSelector(s)
 	if err != nil {
 		return config.FleetSelection{}, err
+	}
+	a.announceMesh(sel, note)
+
+	return sel, nil
+}
+
+// planSelector works out the selection of a selector and changes nothing. It
+// returns what an @istio discovery found, to be told once applied.
+func (a *App) planSelector(s *cmd.ContextSelector) (config.FleetSelection, string, error) {
+	known, err := a.kubeContexts()
+	if err != nil {
+		return config.FleetSelection{}, "", err
 	}
 	cur := a.Config.FleetSelection()
 	active := a.Config.ActiveContextName()
@@ -254,27 +268,27 @@ func (a *App) resolveSelector(s *cmd.ContextSelector) (config.FleetSelection, er
 		}
 	case cmd.SelectFleet:
 		if sel, err = a.Config.NamedFleet(s.Fleet); err != nil {
-			return config.FleetSelection{}, err
+			return config.FleetSelection{}, "", err
 		}
 	case cmd.SelectIstio:
 		return a.istioSelection(known, active)
 	case cmd.SelectAdjust, cmd.SelectPrimary:
 		ch, err := a.planFor(s, known)
 		if err != nil {
-			return config.FleetSelection{}, err
+			return config.FleetSelection{}, "", err
 		}
 		sel = ch.sel
 	default:
-		return config.FleetSelection{}, errors.New("unsupported context selector")
+		return config.FleetSelection{}, "", errors.New("unsupported context selector")
 	}
 	if sel.Primary == "" {
 		sel.Primary = config.PickPrimary(sel.Contexts, active)
 	}
 	if err := config.ValidateSelection(sel, known); err != nil {
-		return config.FleetSelection{}, err
+		return config.FleetSelection{}, "", err
 	}
 
-	return sel, nil
+	return sel, "", nil
 }
 
 // fleetNames returns the names of the fleets defined in the config.
@@ -365,6 +379,58 @@ func (a *App) memberOf(ctx string) bool {
 	return slices.Contains(a.Config.FleetSelection().Contexts, ctx)
 }
 
+// contextPlan is what the context argument of a command does, worked out with
+// nothing changed.
+type contextPlan struct {
+	sel config.FleetSelection
+	// change is the plan of an incremental selector, which is applied in place.
+	change *fleetChange
+	// meshNote is what an @istio discovery found.
+	meshNote string
+}
+
+// planContextArg works out what a context argument does, and changes nothing.
+func (a *App) planContextArg(arg string) (*contextPlan, error) {
+	s, err := cmd.ParseContextSelector(arg)
+	if err != nil {
+		return nil, err
+	}
+	if s.Kind == cmd.SelectAdjust || s.Kind == cmd.SelectPrimary {
+		known, e := a.kubeContexts()
+		if e != nil {
+			return nil, e
+		}
+		ch, e := a.planFor(&s, known)
+		if e != nil {
+			return nil, e
+		}
+		return &contextPlan{sel: ch.sel, change: ch}, nil
+	}
+	sel, note, err := a.planSelector(&s)
+	if err != nil {
+		return nil, err
+	}
+
+	return &contextPlan{sel: sel, meshNote: note}, nil
+}
+
+// namespaceAfter returns the namespace that is active once the plan is
+// applied, without applying it: a member that is promoted keeps the one that
+// is active, a context that is switched to brings its own.
+func (a *App) namespaceAfter(pl *contextPlan) (string, error) {
+	primary := pl.sel.Primary
+	if primary == a.Config.ActiveContextName() {
+		return a.Config.ActiveNamespace(), nil
+	}
+	if pl.change != nil && a.fleet != nil {
+		if _, ok := a.fleet.Get(fleet.ClusterName(primary)); ok {
+			return a.Config.ActiveNamespace(), nil
+		}
+	}
+
+	return a.Config.K9s.ContextNamespace(primary)
+}
+
 // useContextArg applies the context argument of a command: one context, an
 // ad-hoc fleet, every context or a named fleet. On error nothing changes.
 func (a *App) useContextArg(p *cmd.Interpreter) error {
@@ -372,17 +438,22 @@ func (a *App) useContextArg(p *cmd.Interpreter) error {
 	if !ok {
 		return nil
 	}
-	s, err := cmd.ParseContextSelector(arg)
+	pl, err := a.planContextArg(arg)
 	if err != nil {
 		return err
 	}
-	if s.Kind == cmd.SelectAdjust || s.Kind == cmd.SelectPrimary {
-		return a.adjustFleet(&s)
+
+	return a.applyContextPlan(pl, p)
+}
+
+// applyContextPlan puts a plan in effect, with the namespace of the command
+// that asked for it.
+func (a *App) applyContextPlan(pl *contextPlan, p *cmd.Interpreter) error {
+	if pl.change != nil {
+		return a.applyAdjust(pl.change)
 	}
-	sel, err := a.resolveSelector(&s)
-	if err != nil {
-		return err
-	}
+	sel := pl.sel
+	a.announceMesh(sel, pl.meshNote)
 	if sel.Primary != a.Config.ActiveContextName() {
 		if err := a.Config.Save(true); err != nil {
 			slog.Error("Config save failed during command exec", slogs.Error, err)
