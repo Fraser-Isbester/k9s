@@ -58,6 +58,16 @@ func TestLoadConfigurationDialsThePrimary(t *testing.T) {
 			args:    []string{"--contexts", "east,west"},
 			want:    "east",
 		},
+		"current-a-later-member": {
+			current: "west",
+			args:    []string{"--contexts", "east,west"},
+			want:    "east",
+		},
+		"fleet-current-a-later-member": {
+			current: "east",
+			args:    []string{"--fleet", "prod"},
+			want:    "west",
+		},
 		"context-flag": {
 			args: []string{"--contexts", "east,west", "--context", "west"},
 			want: "west",

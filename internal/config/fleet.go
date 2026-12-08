@@ -168,7 +168,10 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 	if ctxFlag != "" && !slices.Contains(sel.Contexts, ctxFlag) && len(unknownContexts(sel.Contexts, known)) == 0 {
 		return FleetSelection{}, fmt.Errorf("--context %q is not a member of the selected contexts: %s", ctxFlag, strings.Join(sel.Contexts, ", "))
 	}
-	sel.Primary = PickPrimary(sel.Contexts, ctxFlag, raw.CurrentContext)
+	// The kubeconfig's current context plays no part: the order given is the
+	// user's choice of primary, and the current context may name a deleted
+	// cluster or nothing at all.
+	sel.Primary = PickPrimary(sel.Contexts, ctxFlag)
 	if err := ValidateSelection(sel, known); err != nil {
 		return FleetSelection{}, err
 	}

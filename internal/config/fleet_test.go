@@ -99,9 +99,9 @@ func TestResolveFleet(t *testing.T) {
 			want:     config.FleetSelection{Contexts: []string{"ct-1-2", "ct-2-1"}, Primary: "ct-1-2"},
 			isFleet:  true,
 		},
-		"adhoc-primary-current": {
+		"adhoc-primary-first-not-current": {
 			contexts: []string{"ct-2-1", "ct-1-1"},
-			want:     config.FleetSelection{Contexts: []string{"ct-2-1", "ct-1-1"}, Primary: "ct-1-1"},
+			want:     config.FleetSelection{Contexts: []string{"ct-2-1", "ct-1-1"}, Primary: "ct-2-1"},
 			isFleet:  true,
 		},
 		"adhoc-primary-flag": {
@@ -128,7 +128,7 @@ func TestResolveFleet(t *testing.T) {
 			want: config.FleetSelection{
 				Name:     "prod",
 				Contexts: []string{"ct-1-2", "ct-2-1", "ct-1-1"},
-				Primary:  "ct-1-1",
+				Primary:  "ct-1-2",
 				Aliases:  map[string]string{"ct-1-2": "two"},
 				Colors:   map[string]string{"ct-2-1": "orange"},
 			},
