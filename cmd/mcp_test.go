@@ -226,6 +226,21 @@ func TestMCPServesReadToolsOverStdio(t *testing.T) {
 	assert.Contains(t, text, "north")
 }
 
+func TestMCPServesWithoutACurrentContext(t *testing.T) {
+	kc := withCurrentContext(t, fakeFleet(t, "east", "west"), "")
+	p := startMCP(t, kc, "--contexts", "west,east")
+	p.init()
+
+	text, failed := p.tool("list_clusters", map[string]any{})
+	require.False(t, failed, text)
+	assert.Contains(t, text, "east")
+	assert.Contains(t, text, "west")
+
+	text, failed = p.tool("list_resources", map[string]any{"cluster": "west", "resource": "pods", "namespace": "default"})
+	require.False(t, failed, text)
+	assert.Contains(t, text, "web-west")
+}
+
 func TestMCPWritesNeedTheContextToBeNamed(t *testing.T) {
 	kc := fakeFleet(t, "east", "west")
 	p := startMCP(t, kc, "--contexts", "east,west", "--allow-writes", "east", "--max-writes", "1")
