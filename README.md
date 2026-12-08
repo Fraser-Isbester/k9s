@@ -522,7 +522,7 @@ k9s --contexts prod-use1,prod-euw1   # ad-hoc fleet, comma separated and/or repe
 k9s --fleet prod --context prod-euw1 # --context selects the primary cluster, which must be a member
 ```
 
-Without `--context`, the primary is the kubeconfig current-context if it is a member, else the first listed context. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
+Without `--context`, the primary is the first listed context; the kubeconfig current-context plays no part. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
 
 The fleet can be changed from inside K9s. The `@` argument of a command, and the `:ctx` command, take:
 
