@@ -58,8 +58,8 @@ func TestContextNamespace(t *testing.T) {
 	cl := "cl-1"
 	ks := mock.NewMockKubeSettings(&genericclioptions.ConfigFlags{ClusterName: &cl})
 	save := func(ctx, ns string) {
-		api, err := ks.GetContext(ctx)
-		require.NoError(t, err)
+		api, e := ks.GetContext(ctx)
+		require.NoError(t, e)
 		stored := data.NewConfig(api)
 		stored.Context.Namespace.Active = ns
 		path := filepath.Join(config.AppContextsDir, data.SanitizeContextSubpath(cl, ctx), data.MainConfigFile)
