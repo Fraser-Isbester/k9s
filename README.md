@@ -615,7 +615,7 @@ Clipboard behavior can also be controlled via environment variables:
     defaultView: ""
     # Toggles whether k9s should exit when CTRL-C is pressed. When set to true, you will need to exit k9s via the :quit command. Default is false.
     noExitOnCtrlC: false
-    # The local address port-forwards bind to. When unset, uses K9S_DEFAULT_PF_ADDRESS if set, otherwise localhost.
+    # The local address port-forwards bind to; localhost when unset. K9S_DEFAULT_PF_ADDRESS, when set, overrides this value.
     portForwardAddress: localhost
     #UI settings
     ui:
