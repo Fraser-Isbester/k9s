@@ -764,6 +764,59 @@ func TestFlowCommandTakesTheNamespaceOfTheNewPrimary(t *testing.T) {
 	f.Stop()
 }
 
+// A flow command that is refused says so and nothing else: what an @istio
+// discovery found is told only of a fleet that is applied.
+func TestRefusedFlowCommandTellsNothingOfTheMesh(t *testing.T) {
+	uu := map[string]bool{
+		"the fleet it finds": true,
+		"another fleet":      false,
+	}
+	for k, fleetMode := range uu {
+		t.Run(k, func(t *testing.T) {
+			e := newFleetApp(t, fleetMode, "alpha", "beta")
+			if fleetMode {
+				e.dial(t)
+			}
+			flashes := runApp(t, e)
+			a := e.app
+			e.clusters["alpha"].Add(remoteSecretFor(t, "istio-system", "r", "beta-id", e.clusters["beta"].URL()))
+			require.NoError(t, a.Config.SetActiveNamespace(client.NamespaceAll))
+			sel := a.Config.FleetSelection()
+
+			a.gotoResource("flow web @istio", "", true, true)
+
+			assertFlowRefused(t, a, flashes, "flow needs a service")
+			assert.Equal(t, sel, a.Config.FleetSelection())
+			assert.Empty(t, e.flashes.matching("Istio mesh"))
+			assert.Empty(t, a.takeMeshNote([]string{"alpha", "beta"}))
+		})
+	}
+}
+
+// A member that is made the primary keeps the namespace that is active: a
+// service named alone is of that one, not of the one saved for the member.
+func TestFlowCommandKeepsTheNamespaceOfAPromotedMember(t *testing.T) {
+	for _, saved := range []string{client.DefaultNamespace, client.NamespaceAll} {
+		t.Run(saved, func(t *testing.T) {
+			e := newFleetAppOf(t, true, noKubeconfigNamespace, "alpha", "beta")
+			e.dial(t)
+			runApp(t, e)
+			a := e.app
+			require.NoError(t, a.Config.SetActiveNamespace("shop"))
+			saveNamespaceOf(t, a, "beta", saved)
+
+			a.gotoResource("flow web @^beta", "", true, true)
+
+			assert.Equal(t, "beta", a.Config.ActiveContextName())
+			assert.Equal(t, "shop", a.Config.ActiveNamespace())
+			f, ok := a.Content.Top().(*Flow)
+			require.True(t, ok, "%T", a.Content.Top())
+			assert.Equal(t, shopWeb, f.svc)
+			f.Stop()
+		})
+	}
+}
+
 // noKubeconfigNamespace has the contexts of the kubeconfig name no namespace:
 // each is then in the one saved for it.
 func noKubeconfigNamespace(cfg *api.Config) {

@@ -189,21 +189,21 @@ func (c *Command) flowCmd(p *cmd.Interpreter, pushCmd bool) error {
 	}
 	// The clusters the command names are the ones the view is of, as for any
 	// other command: it is not shown of those that happen to be selected. A
-	// flow that is refused changes nothing, so the selection is checked before
-	// it is applied, with the namespace read off the primary it switches to.
-	ctx, hasCtx := p.HasContext()
-	if hasCtx {
-		sel, err := c.app.selectionFor(ctx)
-		if err != nil {
+	// flow that is refused changes nothing, so the selection is planned and
+	// checked, then applied as planned.
+	var pl *contextPlan
+	if ctx, ok := p.HasContext(); ok {
+		var err error
+		if pl, err = c.app.planContextArg(ctx); err != nil {
 			return err
 		}
-		if !sel.IsFleet() {
+		if !pl.sel.IsFleet() {
 			return errFlowNeedsFleet
 		}
 		// A service that is named alone is of the namespace that is active
 		// once the clusters are selected.
 		if ns == "" {
-			if ns, err = c.app.Config.K9s.ContextNamespace(sel.Primary); err != nil {
+			if ns, err = c.app.namespaceAfter(pl); err != nil {
 				return err
 			}
 		}
@@ -213,10 +213,10 @@ func (c *Command) flowCmd(p *cmd.Interpreter, pushCmd bool) error {
 	if client.IsAllNamespace(ns) || ns == "" {
 		return errFlowNeedsService
 	}
-	// The selection is told of the clusters alone: what follows the command is
-	// a service here, and would be taken for the namespace to go to.
-	if hasCtx {
-		if err := c.app.useContextArg(cmd.NewInterpreter(p.Cmd() + " @" + ctx)); err != nil {
+	// The selection is told of the command alone: what follows it is a service
+	// here, and would be taken for the namespace to go to.
+	if pl != nil {
+		if err := c.app.applyContextPlan(pl, cmd.NewInterpreter(p.Cmd())); err != nil {
 			return err
 		}
 	}
