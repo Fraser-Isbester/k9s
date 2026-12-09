@@ -242,6 +242,25 @@ func TestMeshFlowClusterWithoutAFactoryReadsNothing(t *testing.T) {
 	})
 }
 
+// A lane keeps its sampler for as long as the binding of its cluster's metrics
+// holds: removing it, or binding another source, is a new binding, while
+// binding the same source again is not.
+func TestMeshFlowClusterMetricsBindingFollowsTheConfig(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	conn := mc.member.Factory.Client()
+	prom := &client.MetricsSpec{Name: "prom", Kind: client.PrometheusKind, URL: "http://prom.invalid"}
+	bindMetrics(conn, prom)
+	bound := mc.MetricsBinding()
+	require.True(t, mc.Target(reviews).HasProm)
+
+	bindMetrics(conn, &client.MetricsSpec{Name: "prom", Kind: client.PrometheusKind, URL: "http://prom.invalid"})
+	assert.Same(t, bound, mc.MetricsBinding(), "the same source bound again is the same binding")
+
+	bindMetrics(conn, nil)
+	assert.NotSame(t, bound, mc.MetricsBinding(), "the binding was removed")
+	assert.False(t, mc.Target(reviews).HasProm)
+}
+
 // A member that is not ready is not asked who it is: that is the one thing the
 // sampling of the others must never wait on.
 func TestMeshFlowClusterNotReadyDoesNotUseTheNetworkForItsIdentity(t *testing.T) {

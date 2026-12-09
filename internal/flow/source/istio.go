@@ -121,6 +121,10 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 // Sample implements Source. The four readings are one batch, so that the
 // status of the source is settled once for all of them.
 func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
+	// The cluster may have lost its Prometheus since this tier was chosen.
+	if !t.HasProm || i.Q == nil {
+		return noData(&t, flow.BasisRequests, "", noSource)
+	}
 	spec := i.Spec.Normalized()
 	sel := i.sel(&t)
 	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: tellsClustersApart(&t)}

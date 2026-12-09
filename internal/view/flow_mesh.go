@@ -291,6 +291,20 @@ func (c *meshFlowCluster) Target(svc flow.ServiceRef) source.Target {
 	return t
 }
 
+// MetricsBinding implements model.FlowCluster. A binding is set anew only when
+// it changes, see bindMetrics.
+func (c *meshFlowCluster) MetricsBinding() any {
+	if c.member.Factory == nil {
+		return (*client.MetricsSpec)(nil)
+	}
+	cl := c.member.Factory.Client()
+	if cl == nil {
+		return (*client.MetricsSpec)(nil)
+	}
+
+	return cl.Config().MetricsSpec()
+}
+
 // notConnected reads nothing, and says so.
 type notConnected struct{}
 
