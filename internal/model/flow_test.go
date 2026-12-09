@@ -664,11 +664,15 @@ func TestFlowAnswerOfAnUnboundSourceIsDropped(t *testing.T) {
 	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
 
 	mode.Store(blocked)
+	// Released on any way out: a sample left blocked would hold the model's
+	// shutdown, and the test with it.
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 	// Ticked until the lane asks: the lane may not have armed its timer yet
 	// when the first tick goes by, and would then never be asked.
 	e.tickUntilClosed(entered, 2)
 	a.rebind()
-	close(release)
+	unblock()
 	e.tickUntil(a, 2, func(*source.Target) bool { return a.samplers.Load() > 1 })
 	s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LanePending })
 
