@@ -195,6 +195,29 @@ func TestDescribeStepsThroughTheClustersOfAGroup(t *testing.T) {
 	assert.Equal(t, pathOf(cB, "default/api"), lv.model.GetPath())
 }
 
+func TestASlowSelectorIsNotReadTwiceAtOnce(t *testing.T) {
+	g := groupTarget{Path: "default/api", Members: []member{{Cluster: cA, Path: pathOf(cA, "default/api")}}}
+	started, release := make(chan struct{}), make(chan struct{})
+	sels := clusterSelectors(g, func(member) (labels.Selector, error) {
+		close(started)
+		<-release
+
+		return labels.Everything(), nil
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := sels[cA]()
+		done <- err
+	}()
+	<-started
+	_, err := sels[cA]()
+	require.ErrorIs(t, err, errNoSelector, "the read that is running is not joined by another")
+
+	close(release)
+	require.NoError(t, <-done)
+}
+
 func TestSteppingShowsNothingOfTheClusterLeft(t *testing.T) {
 	e := newRouteEnv(t).grouped()
 	b := groupRowOf(t, e, NewDeploy(client.DpGVR), groupIDOf("default/api"))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
@@ -52,7 +53,14 @@ type selectorOf func(m member) (labels.Selector, error)
 func clusterSelectors(g groupTarget, f selectorOf) internal.ClusterSelectors {
 	sels := make(internal.ClusterSelectors, len(g.Members))
 	for _, m := range g.Members {
+		// One read of a cluster at a time: a listing that gave up on a slow
+		// one does not start another behind it.
+		var busy atomic.Bool
 		sels[m.Cluster] = func() (labels.Selector, error) {
+			if !busy.CompareAndSwap(false, true) {
+				return nil, fmt.Errorf("%w: still being read", errNoSelector)
+			}
+			defer busy.Store(false)
 			sel, err := f(m)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", errNoSelector, err)
