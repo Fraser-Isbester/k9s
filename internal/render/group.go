@@ -14,6 +14,7 @@ var (
 	_ model1.GroupSpecer = StatefulSet{}
 	_ model1.GroupSpecer = DaemonSet{}
 	_ model1.GroupSpecer = Service{}
+	_ model1.GroupSpecer = Namespace{}
 )
 
 const (
@@ -52,6 +53,14 @@ func (DaemonSet) GroupSpec() model1.GroupSpec {
 			colAvailable: model1.AggSum,
 		},
 		Breakdown: colReady,
+	}
+}
+
+// GroupSpec implements model1.GroupSpecer. A namespace is one, whichever the
+// clusters that have it.
+func (Namespace) GroupSpec() model1.GroupSpec {
+	return model1.GroupSpec{
+		Aggs: map[string]model1.AggFunc{colStatus: model1.AggSame},
 	}
 }
 

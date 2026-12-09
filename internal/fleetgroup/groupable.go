@@ -19,9 +19,9 @@ var Ungrouped = []string{
 	"pods", "nodes", "events", "replicasets", "jobs",
 	"endpoints", "endpointslices", "leases",
 	"persistentvolumes", "certificatesigningrequests",
-	// Navigation: picking one of these, which a group row can't yet do, leads
-	// to the cluster's own namespace or custom resources.
-	"namespaces", "customresourcedefinitions",
+	// Navigation: picking one of these leads to the cluster's own custom
+	// resources.
+	"customresourcedefinitions",
 	// Made up by k9s.
 	"portforwards", "helm", "helm-history", "gpu", "drift", "traffic", "mesh",
 }

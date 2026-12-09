@@ -174,7 +174,7 @@ func (v *DriftExtender) bindKeys(aa *ui.KeyActions) {
 	if !v.App().isFleet() {
 		return
 	}
-	aa.Add(ui.KeyShiftD, ui.NewKeyAction("Drift", v.driftCmd, true))
+	aa.Add(ui.KeyShiftD, ui.NewKeyActionWithOpts("Drift", v.driftCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupPass}))
 }
 
 func (v *DriftExtender) driftCmd(evt *tcell.EventKey) *tcell.EventKey {

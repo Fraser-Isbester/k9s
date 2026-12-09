@@ -131,7 +131,7 @@ func hotKeyCmd(r Runner, command string, clearStack bool) ui.ActionHandler {
 // row, doesn't run.
 func refuse(r Runner, what string, err error) ui.ActionHandler {
 	return func(*tcell.EventKey) *tcell.EventKey {
-		r.App().Flash().Err(fmt.Errorf("%s refused: %w", what, err))
+		r.App().Flash().Err(fmt.Errorf("%s refused: %w", what, withAction(err, what)))
 		return nil
 	}
 }
@@ -226,7 +226,7 @@ func pluginAction(r Runner, p *config.Plugin) ui.ActionHandler {
 		}
 		// No input is asked for a plugin that can't run.
 		if _, err := r.EnvFn()(); err != nil {
-			r.App().Flash().Err(fmt.Errorf("plugin refused: %w", err))
+			r.App().Flash().Err(fmt.Errorf("plugin refused: %w", withAction(err, "plugin")))
 			return nil
 		}
 
@@ -254,7 +254,7 @@ func executePlugin(r Runner, p *config.Plugin, inputValues dialog.PluginInputVal
 	// Get base environment and add input values with INPUT_ prefix
 	env, err := r.EnvFn()()
 	if err != nil {
-		r.App().Flash().Err(fmt.Errorf("plugin refused: %w", err))
+		r.App().Flash().Err(fmt.Errorf("plugin refused: %w", withAction(err, "plugin")))
 		return
 	}
 	for name, value := range inputValues {

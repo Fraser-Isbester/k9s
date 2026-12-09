@@ -36,17 +36,26 @@ func NewLogsExtender(v ResourceViewer, f LogOptionsFunc) ResourceViewer {
 
 // BindKeys injects new menu actions.
 func (l *LogsExtender) bindKeys(aa *ui.KeyActions) {
+	// What can be tailed on every cluster is tailed on all that have a row of.
+	groups := ui.GroupRefuse
+	if l.fleetLogs() {
+		groups = ui.GroupFleet
+	}
 	aa.Bulk(ui.KeyMap{
-		ui.KeyL: ui.NewKeyAction("Logs", l.logsCmd(false), true),
-		ui.KeyP: ui.NewKeyAction("Logs Previous", l.logsCmd(true), true),
+		ui.KeyL: ui.NewKeyActionWithOpts("Logs", l.logsCmd(false), ui.ActionOpts{Visible: true, Groups: groups}),
+		ui.KeyP: ui.NewKeyActionWithOpts("Logs Previous", l.logsCmd(true), ui.ActionOpts{Visible: true, Groups: groups}),
 	})
 	if l.fleetLogs() {
-		aa.Add(ui.KeyShiftM, ui.NewKeyAction("Logs Fleet", l.fleetLogsCmd, true))
+		aa.Add(ui.KeyShiftM, ui.NewKeyActionWithOpts("Logs Fleet", l.fleetLogsCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFleet}))
 	}
 }
 
 func (l *LogsExtender) logsCmd(prev bool) func(evt *tcell.EventKey) *tcell.EventKey {
-	return func(*tcell.EventKey) *tcell.EventKey {
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		if id := l.GetTable().GetSelectedItem(); client.IsGroupFQN(id) {
+			// A row of every cluster is tailed on every cluster.
+			return l.tailFleet(prev)(evt)
+		}
 		if pp := l.GetTable().GetSelectedItems(); len(pp) > 1 && allResources(pp) {
 			l.showMultiLogs(pp, prev)
 			return nil

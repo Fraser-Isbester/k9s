@@ -565,6 +565,18 @@ In a fleet:
 
 Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2 +1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
+A deployment, stateful set, daemon set, service or namespace that lives on several clusters is one row, with a `CLUSTERS` column that tells which and how each fares. `Shift-G` toggles it for the session, and `:fleet mode on|off` keeps the choice in the config. A row of several clusters reads across them as one big cluster:
+
+| On a row of several clusters | Result                                                                                                  |
+|------------------------------|---------------------------------------------------------------------------------------------------------|
+| `enter`                      | The pods of every cluster that has it, each by what its own object selects. A cluster that can't be read is shown failing. On a namespace: uses it for the whole fleet |
+| `z` (deployments)            | The replica sets of every cluster                                                                       |
+| `l`, `p`, `Shift-M`          | Logs of the workload on every cluster (workloads, not services)                                         |
+| `d`, `y`                     | The first cluster that has it, titled `Describe(shop/api @alpha · 1/3)`. `]` and `[` step to the next and previous cluster |
+| `f`, `Shift-J`               | The first cluster that has a port-forward, or an owner                                                  |
+
+What changes a cluster (delete, edit, scale, restart, set image, port-forward, shell...) is refused on such a row with `<Action> acts on one cluster: Shift-G shows a row per cluster`, and nothing reaches any cluster. With a row per cluster, every action goes to the cluster of its row.
+
 ### Istio multi-cluster
 
 - `:ctx istio` / `:pods @istio` make the fleet out of the current primary plus every cluster its Istio holds a remote secret for (`istio/multiCluster=true` in the Istio root namespace) that has a context in your kubeconfig, matched by API server URL. The primary stays primary. The summary names the peers without a context.

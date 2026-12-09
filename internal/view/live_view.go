@@ -43,6 +43,10 @@ type LiveView struct {
 	fullScreen                bool
 	managedField              bool
 	autoRefresh               bool
+	// members is where the view of the object of a group is, if it is one: the
+	// model of it is made again for the cluster it steps to.
+	members *memberCursor
+	modelOf func(path string) model.ResourceViewer
 }
 
 // NewLiveView returns a live viewer.
@@ -163,6 +167,9 @@ func (v *LiveView) bindKeys() {
 	}
 	if v.title == yamlAction {
 		v.actions.Add(ui.KeyM, ui.NewKeyAction("Toggle ManagedFields", v.toggleManagedCmd, true))
+	}
+	if v.members != nil && v.members.Len() > 1 {
+		v.stepKeys()
 	}
 	if _, ok := v.model.(model.EncDecResourceViewer); ok {
 		v.actions.Add(ui.KeyX, ui.NewKeyAction("Toggle Decode", v.toggleEncodedDecodedCmd, true))
@@ -403,7 +410,7 @@ func (v *LiveView) updateTitle() {
 	}
 	var fmat string
 	if v.model != nil {
-		fmat = fmt.Sprintf(liveViewTitleFmt, v.title, v.app.displayPath(v.model.GetPath()))
+		fmat = fmt.Sprintf(liveViewTitleFmt, v.title, v.pathTag())
 	}
 
 	var (
@@ -420,4 +427,49 @@ func (v *LiveView) updateTitle() {
 	}
 	fmat += fmt.Sprintf(ui.SearchFmt, buff)
 	v.SetTitle(ui.SkinTitle(fmat, &styles))
+}
+
+// pathTag names what the view is of. For the object of a group, it tells the
+// cluster too, and which of the clusters that have it that is.
+func (v *LiveView) pathTag() string {
+	if v.members == nil {
+		return v.app.displayPath(v.model.GetPath())
+	}
+	cluster, plain := clusterOf(v.model.GetPath())
+
+	return fmt.Sprintf("%s @%s · %s", plain, v.app.clusterLabel(cluster), v.members.Tag())
+}
+
+// stepThrough makes the view one of the object of a group: it is of the cluster
+// the cursor is on, and steps to the others. mk makes the model of the view,
+// given the path of the object on a cluster.
+func (v *LiveView) stepThrough(c *memberCursor, mk func(path string) model.ResourceViewer) {
+	v.members, v.modelOf = c, mk
+}
+
+// stepCmd steps the view to the object of the next cluster, or the previous.
+func (v *LiveView) stepCmd(d int) ui.ActionHandler {
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		if v.app.InCmdMode() {
+			return evt
+		}
+		m := v.members.Step(d)
+		if v.cancel != nil {
+			v.cancel()
+			v.cancel = nil
+		}
+		v.model.RemoveListener(v)
+		v.model = v.modelOf(m.Path)
+		v.model.AddListener(v)
+		if v.managedField {
+			v.model.SetOptions(v.defaultCtx(), map[string]bool{model.ManagedFieldsOpts: true})
+		}
+		v.updateTitle()
+		v.Start()
+		if text := v.cmdBuff.GetText(); text != "" {
+			v.model.Filter(text)
+		}
+
+		return nil
+	}
 }

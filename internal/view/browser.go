@@ -543,6 +543,13 @@ func (b *Browser) nsWarpCmd(*tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 
+	if client.IsGroupFQN(path) {
+		// The namespace is the fleet's, whichever cluster has the object.
+		ns, _ := client.Namespaced(path)
+		b.App().gotoResource(b.GVR().String()+" "+ns, "", true, true)
+
+		return nil
+	}
 	f, plain, err := b.app.factoryFor(path)
 	if err != nil {
 		b.app.Flash().Err(err)
@@ -567,7 +574,11 @@ func (b *Browser) viewCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return evt
 	}
 
-	if b.app.refuseGroupRow(path) {
+	if client.IsGroupFQN(path) {
+		if g, ok := b.app.groupOf(b.GetModel(), path); ok {
+			yamlGroup(b.app, b.GVR(), g)
+		}
+
 		return nil
 	}
 	v := NewLiveView(b.app, yamlAction, model.NewYAML(b.GVR(), path))
@@ -627,7 +638,9 @@ func (b *Browser) enterCmd(evt *tcell.EventKey) *tcell.EventKey {
 		return nil
 	}
 	// Before anything of a resource, for none is meant for a row of every cluster.
-	if b.app.refuseGroupRow(path) {
+	if client.IsGroupFQN(path) {
+		b.enterGroup(path)
+
 		return nil
 	}
 
@@ -647,6 +660,22 @@ func (b *Browser) enterCmd(evt *tcell.EventKey) *tcell.EventKey {
 	f(b.app, b.GetModel(), b.GVR(), path)
 
 	return nil
+}
+
+// enterGroup does what the view makes of Enter on a row that stands for an
+// object on several clusters: it drills down to what that object has on all of
+// them, or else describes it.
+func (b *Browser) enterGroup(path string) {
+	g, ok := b.app.groupOf(b.GetModel(), path)
+	if !ok {
+		return
+	}
+	if b.groupEnterFn != nil {
+		b.groupEnterFn(b.app, g)
+
+		return
+	}
+	describeGroup(b.app, b.GVR(), g)
 }
 
 func (b *Browser) refreshCmd(*tcell.EventKey) *tcell.EventKey {
@@ -873,9 +902,9 @@ func (b *Browser) refreshActions() {
 		return
 	}
 	aa := ui.NewKeyActionsFromMap(ui.KeyMap{
-		ui.KeyC:        ui.NewKeyActionWithOpts("Copy", b.cpCmd, ui.ActionOpts{OnGroups: true}),
-		tcell.KeyEnter: ui.NewKeyAction("View", b.enterCmd, false),
-		tcell.KeyCtrlR: ui.NewKeyActionWithOpts("Refresh", b.refreshCmd, ui.ActionOpts{OnGroups: true}),
+		ui.KeyC:        ui.NewKeyActionWithOpts("Copy", b.cpCmd, ui.ActionOpts{Groups: ui.GroupPass}),
+		tcell.KeyEnter: ui.NewKeyActionWithOpts("View", b.enterCmd, ui.ActionOpts{Groups: ui.GroupFleet}),
+		tcell.KeyCtrlR: ui.NewKeyActionWithOpts("Refresh", b.refreshCmd, ui.ActionOpts{Groups: ui.GroupPass}),
 	})
 
 	if b.app.ConOK() {
@@ -900,8 +929,8 @@ func (b *Browser) refreshActions() {
 		}
 	}
 	if !dao.IsK9sMeta(b.meta) {
-		aa.Add(ui.KeyY, ui.NewKeyAction(yamlAction, b.viewCmd, true))
-		aa.Add(ui.KeyD, ui.NewKeyAction("Describe", b.describeCmd, true))
+		aa.Add(ui.KeyY, ui.NewKeyActionWithOpts(yamlAction, b.viewCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFirst}))
+		aa.Add(ui.KeyD, ui.NewKeyActionWithOpts("Describe", b.describeCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFirst}))
 	}
 	b.groupActions(aa)
 	for _, f := range b.bindKeysFn {
@@ -933,7 +962,7 @@ func (b *Browser) namespaceActions(aa *ui.KeyActions) {
 		return
 	}
 	onGroups := func(d string, f ui.ActionHandler, visible bool) ui.KeyAction {
-		return ui.NewKeyActionWithOpts(d, f, ui.ActionOpts{Visible: visible, OnGroups: true})
+		return ui.NewKeyActionWithOpts(d, f, ui.ActionOpts{Visible: visible, Groups: ui.GroupPass})
 	}
 	aa.Add(ui.KeyN, onGroups("Copy Namespace", b.cpNsCmd, false))
 	if b.meta.Namespaced {

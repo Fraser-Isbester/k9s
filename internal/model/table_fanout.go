@@ -193,6 +193,18 @@ func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	if len(ss) < 2 {
 		return nil
 	}
+	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok && clusterPin(ctx) == "" {
+		// The clusters of a group, in fleet order. One that is not there is not
+		// listed, but is no reason to list another.
+		out := make([]*fleet.Session, 0, len(sels))
+		for _, s := range ss {
+			if _, ok := sels[string(s.Name())]; ok {
+				out = append(out, s)
+			}
+		}
+
+		return out
+	}
 	if pin := clusterPin(ctx); pin != "" {
 		for _, s := range ss {
 			if string(s.Name()) == pin {
@@ -548,6 +560,19 @@ func (t *Table) feedEpoch(ctx context.Context, vs *config.ViewSetting, ns string
 	if sel := t.GetLabelSelector(); sel != nil {
 		e += "|" + sel.String()
 	}
+	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok {
+		names := make([]string, 0, len(sels))
+		for c := range sels {
+			names = append(names, c)
+		}
+		slices.Sort(names)
+		for _, c := range names {
+			e += "|" + c + "="
+			if l := sels[c].Labels; l != nil {
+				e += l.String()
+			}
+		}
+	}
 
 	return e
 }
@@ -584,6 +609,19 @@ func (t *Table) fetchCluster(
 	}
 	if _, err := s.Meta().MetaFor(t.gvr); err != nil {
 		return fetched{skipped: true, err: errNoResource}
+	}
+
+	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok {
+		cs, ok := sels[string(s.Name())]
+		switch {
+		case !ok:
+			return fetched{skipped: true, err: errNoResource}
+		case cs.Err != nil:
+			// What the object of the cluster selects is not known: the cluster
+			// is shown failing, and nothing is listed in its place.
+			return fetched{err: cs.Err}
+		}
+		ctx = context.WithValue(ctx, internal.KeyClusterSelector, cs.Labels)
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)

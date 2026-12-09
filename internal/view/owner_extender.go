@@ -36,7 +36,7 @@ func NewOwnerExtender(r ResourceViewer) ResourceViewer {
 }
 
 func (v *OwnerExtender) bindKeys(aa *ui.KeyActions) {
-	aa.Add(ui.KeyShiftJ, ui.NewKeyAction("Jump Owner", v.ownerCmd, true))
+	aa.Add(ui.KeyShiftJ, ui.NewKeyActionWithOpts("Jump Owner", v.ownerCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFirst}))
 }
 
 func (v *OwnerExtender) ownerCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -44,8 +44,15 @@ func (v *OwnerExtender) ownerCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	if v.App().refuseGroupRow(path) {
-		return nil
+	if client.IsGroupFQN(path) {
+		// What owns the object is read from the first cluster that has it.
+		g, ok := v.App().groupOf(v.GetTable().GetModel(), path)
+		if !ok {
+			return nil
+		}
+		if have := g.have(); len(have) > 0 {
+			path = have[0].Path
+		}
 	}
 
 	if err := v.findOwnerFor(path); err != nil {

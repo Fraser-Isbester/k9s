@@ -43,6 +43,7 @@ func NewService(gvr *client.GVR) ResourceViewer {
 	}
 	s.AddBindKeysFn(s.bindKeys)
 	s.GetTable().SetEnterFn(s.showPods)
+	s.GetTable().SetGroupEnterFn(s.showGroupPods)
 
 	return &s
 }
@@ -84,6 +85,33 @@ func showServicePods(a *App, gvr *client.GVR, path string) {
 	}
 
 	showPods(a, path, labels.SelectorFromSet(svc.Spec.Selector), "")
+}
+
+// showGroupPods shows the pods a service selects, on every cluster that has it.
+func (s *Service) showGroupPods(a *App, g groupTarget) {
+	showGroupPods(a, g, func(m member) (labels.Selector, error) {
+		svc, err := serviceOn(a, s.GVR(), m.Path)
+		if err != nil {
+			return nil, err
+		}
+		if svc.Spec.Type == v1.ServiceTypeExternalName || svc.Spec.Selector == nil {
+			return labels.Nothing(), nil
+		}
+
+		return labels.SelectorFromSet(svc.Spec.Selector), nil
+	})
+}
+
+// serviceOn reads the service a cluster qualified path names.
+func serviceOn(a *App, gvr *client.GVR, path string) (*v1.Service, error) {
+	f, plain, err := a.factoryFor(path)
+	if err != nil {
+		return nil, err
+	}
+	var res dao.Service
+	res.Init(f, gvr)
+
+	return res.GetInstance(plain)
 }
 
 func (*Service) checkSvc(svc *v1.Service) error {

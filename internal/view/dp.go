@@ -10,6 +10,7 @@ import (
 	"github.com/derailed/tcell/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 const scaleDialogKey = "scale"
@@ -38,13 +39,14 @@ func NewDeploy(gvr *client.GVR) ResourceViewer {
 	d.ResourceViewer = NewDriftExtender(d.ResourceViewer)
 	d.AddBindKeysFn(d.bindKeys)
 	d.GetTable().SetEnterFn(d.showPods)
+	d.GetTable().SetGroupEnterFn(d.showGroupPods)
 
 	return &d
 }
 
 func (d *Deploy) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
-		ui.KeyZ: ui.NewKeyAction("ReplicaSets", d.replicaSetsCmd, true),
+		ui.KeyZ: ui.NewKeyActionWithOpts("ReplicaSets", d.replicaSetsCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFleet}),
 	})
 }
 
@@ -61,6 +63,13 @@ func (d *Deploy) replicaSetsCmd(evt *tcell.EventKey) *tcell.EventKey {
 	dName := d.GetTable().GetSelectedItem()
 	if dName == "" {
 		return evt
+	}
+	if client.IsGroupFQN(dName) {
+		if g, ok := d.App().groupOf(d.GetTable().GetModel(), dName); ok {
+			showGroupReplicasets(d.App(), g, d.selectorOf)
+		}
+
+		return nil
 	}
 	dp, err := d.getInstance(dName)
 	if err != nil {
@@ -79,6 +88,21 @@ func (d *Deploy) showPods(app *App, _ ui.Tabular, _ *client.GVR, fqn string) {
 	}
 
 	showPodsFromSelector(app, fqn, dp.Spec.Selector)
+}
+
+// showGroupPods shows the pods of the deployment on every cluster that has it.
+func (d *Deploy) showGroupPods(app *App, g groupTarget) {
+	showGroupPods(app, g, d.selectorOf)
+}
+
+// selectorOf returns what the deployment of a cluster selects.
+func (d *Deploy) selectorOf(m member) (labels.Selector, error) {
+	dp, err := d.getInstance(m.Path)
+	if err != nil {
+		return nil, err
+	}
+
+	return workloadSelector(dp.Spec.Selector)
 }
 
 func (d *Deploy) getInstance(fqn string) (*appsv1.Deployment, error) {

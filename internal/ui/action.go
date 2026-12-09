@@ -27,11 +27,16 @@ type (
 		Plugin    bool
 		HotKey    bool
 		Dangerous bool
-		// OnGroups tells the action is fine with a row that stands for the
-		// object on several clusters: it does not act on rows, or it reads the
-		// object on all of them and writes nothing.
-		OnGroups bool
+		// Groups tells how the action treats a row that stands for the object
+		// on several clusters. An action that says nothing is refused such a
+		// row: it acts on one cluster.
+		Groups GroupMode
 	}
+
+	// GroupMode is how an action treats a row that stands for an object on
+	// several clusters. Only the actions that read say anything but GroupRefuse:
+	// what changes a cluster never reaches a row of every cluster.
+	GroupMode int
 
 	// KeyAction represents a keyboard action.
 	KeyAction struct {
@@ -48,6 +53,18 @@ type (
 		actions KeyMap
 		mx      sync.RWMutex
 	}
+)
+
+const (
+	// GroupRefuse refuses the row: the action acts on one cluster.
+	GroupRefuse GroupMode = iota
+	// GroupPass leaves the row to the action, which does not act on rows.
+	GroupPass
+	// GroupFleet reads the object on every cluster that has it.
+	GroupFleet
+	// GroupFirst reads the object of the first cluster that has it, and lets the
+	// user step to the others.
+	GroupFirst
 )
 
 // NewKeyAction returns a new keyboard action.

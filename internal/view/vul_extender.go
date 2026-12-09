@@ -29,7 +29,7 @@ func (v *VulnerabilityExtender) bindKeys(aa *ui.KeyActions) {
 	if v.App().Config.K9s.ImageScans.Enable {
 		aa.Bulk(ui.KeyMap{
 			ui.KeyV:      ui.NewKeyAction("Show Vulnerabilities", v.showVulCmd, true),
-			ui.KeyShiftV: ui.NewKeyActionWithOpts("Sort Vulnerabilities", v.GetTable().SortColCmd("VS", true), ui.ActionOpts{OnGroups: true}),
+			ui.KeyShiftV: ui.NewKeyActionWithOpts("Sort Vulnerabilities", v.GetTable().SortColCmd("VS", true), ui.ActionOpts{Groups: ui.GroupPass}),
 		})
 	}
 }

@@ -104,7 +104,7 @@ func (t *Table) listMemoized(ctx context.Context, a dao.Accessor, src *listSourc
 	}
 	ns := t.listNamespace()
 	fields, _ := ctx.Value(internal.KeyFields).(string)
-	key := fmt.Sprintf("%s\x00%s\x00%s\x00%t", ns, t.GetLabelSelector(), fields, withObj)
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%t", ns, t.listSelector(ctx), fields, withObj)
 	gen, ok := g.fresh(ns)
 
 	src.mx.Lock()

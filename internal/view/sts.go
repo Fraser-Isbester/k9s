@@ -8,6 +8,7 @@ import (
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/ui"
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // StatefulSet represents a statefulset viewer.
@@ -33,6 +34,7 @@ func NewStatefulSet(gvr *client.GVR) ResourceViewer {
 	)
 	s.ResourceViewer = NewDriftExtender(s.ResourceViewer)
 	s.GetTable().SetEnterFn(s.showPods)
+	s.GetTable().SetGroupEnterFn(func(app *App, g groupTarget) { showGroupPods(app, g, s.selectorOf) })
 
 	return &s
 }
@@ -54,6 +56,16 @@ func (s *StatefulSet) showPods(app *App, _ ui.Tabular, _ *client.GVR, path strin
 	}
 
 	showPodsFromSelector(app, path, i.Spec.Selector)
+}
+
+// selectorOf returns what the stateful set of a cluster selects.
+func (s *StatefulSet) selectorOf(m member) (labels.Selector, error) {
+	i, err := s.getInstance(m.Path)
+	if err != nil {
+		return nil, err
+	}
+
+	return workloadSelector(i.Spec.Selector)
 }
 
 func (s *StatefulSet) getInstance(path string) (*appsv1.StatefulSet, error) {

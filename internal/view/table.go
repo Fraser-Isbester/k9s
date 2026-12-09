@@ -26,11 +26,14 @@ import (
 type Table struct {
 	*ui.Table
 
-	app        *App
-	enterFn    EnterFunc
-	envFn      EnvFunc
-	bindKeysFn []BindKeysFunc
-	command    *cmd.Interpreter
+	app     *App
+	enterFn EnterFunc
+	// groupEnterFn is what Enter does on a row that stands for an object on
+	// several clusters. Without one, it describes the object.
+	groupEnterFn GroupEnterFunc
+	envFn        EnvFunc
+	bindKeysFn   []BindKeysFunc
+	command      *cmd.Interpreter
 
 	pinMx sync.RWMutex
 	// pin is the cluster the table is pinned to, blank if it is not.
@@ -328,6 +331,12 @@ func (t *Table) Stop() {
 // SetEnterFn specifies the default enter behavior.
 func (t *Table) SetEnterFn(f EnterFunc) {
 	t.enterFn = f
+}
+
+// SetGroupEnterFn specifies what Enter does on a row of an object on several
+// clusters.
+func (t *Table) SetGroupEnterFn(f GroupEnterFunc) {
+	t.groupEnterFn = f
 }
 
 // SetExtraActionsFn specifies custom keyboard behavior.

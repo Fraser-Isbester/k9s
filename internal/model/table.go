@@ -407,11 +407,21 @@ func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, err
 	}
 	a.Init(factory, t.gvr)
 
-	t.mx.RLock()
-	ctx = context.WithValue(ctx, internal.KeyLabels, t.labelSelector)
-	t.mx.RUnlock()
+	ctx = context.WithValue(ctx, internal.KeyLabels, t.listSelector(ctx))
 
 	return a.List(ctx, t.listNamespace())
+}
+
+// listSelector returns the labels a listing selects by. What the user filtered
+// by has the last word, else the one a cluster of a group has of its own, see
+// internal.ClusterSelector.
+func (t *Table) listSelector(ctx context.Context) labels.Selector {
+	sel := t.GetLabelSelector()
+	if cs, ok := ctx.Value(internal.KeyClusterSelector).(labels.Selector); ok && cs != nil && (sel == nil || sel.Empty()) {
+		return cs
+	}
+
+	return sel
 }
 
 func (t *Table) reconcile(ctx context.Context) error {

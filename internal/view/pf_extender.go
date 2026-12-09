@@ -39,7 +39,7 @@ func NewPortForwardExtender(r ResourceViewer) ResourceViewer {
 
 func (p *PortForwardExtender) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
-		ui.KeyF:      ui.NewKeyAction("Show PortForward", p.showPFCmd, true),
+		ui.KeyF:      ui.NewKeyActionWithOpts("Show PortForward", p.showPFCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFirst}),
 		ui.KeyShiftF: ui.NewKeyAction("Port-Forward", p.portFwdCmd, true),
 	})
 }
@@ -71,10 +71,38 @@ func (p *PortForwardExtender) portFwdCmd(evt *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
+// forwardedMember returns the first cluster of a group that forwards a port of
+// the object, by the path of the object on it.
+func (p *PortForwardExtender) forwardedMember(g groupTarget) (string, bool) {
+	for _, m := range g.have() {
+		r, err := p.App().ref(m.Path)
+		if err != nil {
+			continue
+		}
+		pod, err := p.fetchPodName(&r)
+		if err == nil && r.Factory.Forwarders().IsPodForwarded(pod) {
+			return m.Path, true
+		}
+	}
+
+	return "", false
+}
+
 func (p *PortForwardExtender) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
 	path := p.GetTable().GetSelectedItem()
 	if path == "" {
 		return evt
+	}
+	if client.IsGroupFQN(path) {
+		g, ok := p.App().groupOf(p.GetTable().GetModel(), path)
+		if !ok {
+			return nil
+		}
+		if path, ok = p.forwardedMember(g); !ok {
+			p.App().Flash().Errf("no port-forward defined")
+
+			return nil
+		}
 	}
 	r, err := p.App().ref(path)
 	if err != nil {
@@ -94,7 +122,7 @@ func (p *PortForwardExtender) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
 	}
 
 	pf := NewPortForward(client.PfGVR)
-	pf.SetContextFn(pinned(r.Cluster, p.portForwardContext))
+	pf.SetContextFn(pinned(r.Cluster, p.portForwardContext(r.Path)))
 	if err := p.App().inject(pf, false); err != nil {
 		p.App().Flash().Err(err)
 	}
@@ -116,12 +144,15 @@ func (p *PortForwardExtender) fetchPodName(r *rowRef) (string, error) {
 	return ctrl.Pod(r.Path)
 }
 
-func (p *PortForwardExtender) portForwardContext(ctx context.Context) context.Context {
-	if bc := p.App().BenchFile; bc != "" {
-		ctx = context.WithValue(ctx, internal.KeyBenchCfg, p.App().BenchFile)
-	}
+// portForwardContext lists the forwards of the object at a plain path.
+func (p *PortForwardExtender) portForwardContext(path string) ContextFunc {
+	return func(ctx context.Context) context.Context {
+		if bc := p.App().BenchFile; bc != "" {
+			ctx = context.WithValue(ctx, internal.KeyBenchCfg, p.App().BenchFile)
+		}
 
-	return context.WithValue(ctx, internal.KeyPath, client.PlainPath(p.GetTable().GetSelectedItem()))
+		return context.WithValue(ctx, internal.KeyPath, path)
+	}
 }
 
 // ----------------------------------------------------------------------------
