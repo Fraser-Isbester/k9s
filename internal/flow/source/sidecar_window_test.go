@@ -184,3 +184,24 @@ func TestSidecarSourceFitsItsColumn(t *testing.T) {
 	r.steady(pp[:40], 6)
 	assert.Equal(t, "sidecars ~40/1k", r.sample(&tg).Source)
 }
+
+// A restart is told by any one series going down: the errors counted since can
+// make the sum of the pod go up all the same, and would read as a rate.
+func TestSidecarCounterResetIsToldByOneSeries(t *testing.T) {
+	r := newRig()
+	tg := sidecarTarget(pods(1))
+	serve := func(ok, bad float64) {
+		r.f.serve("reviews-000", stats{ok: map[string]float64{"alpha-mesh": ok}, bad: map[string]float64{"alpha-mesh": bad}})
+	}
+	serve(100, 100)
+	r.sample(&tg)
+	r.clk.advance(10 * time.Second)
+	serve(110, 100)
+	require.Equal(t, flow.LaneLive, r.sample(&tg).State)
+
+	r.clk.advance(10 * time.Second)
+	serve(10, 200)
+	got := r.sample(&tg)
+
+	assert.Equal(t, flow.LanePending, got.State, "the sum went up, the 200s went down: the proxy started over")
+}

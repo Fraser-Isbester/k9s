@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"maps"
 	"math"
@@ -32,6 +33,9 @@ const (
 	// clusters of its requests, and the buckets of its latency.
 	maxSources = 256
 	maxBounds  = 128
+	// maxSeries bounds the series of one pod that are each watched for a
+	// restart. Past it only their sums are.
+	maxSeries = 16384
 	// maxTracked bounds the services whose last readings are kept, and
 	// trackedFor how long unused ones are.
 	maxTracked = 64
@@ -111,6 +115,10 @@ type counters struct {
 	at          time.Time
 	total, errs map[string]float64 // by source cluster
 	buckets     map[float64]float64
+	// series is every series that was summed, by what names it. It is only
+	// there to tell a restart: a sum can go up while one of its parts went
+	// down.
+	series map[uint64]float64
 }
 
 // rates is what a pod did between two scrapes, per second.
@@ -311,7 +319,7 @@ func (s *Sidecar) scrape(ctx context.Context, t *Target, spec *client.TrafficSpe
 // readCounters sums the requests and latency of the service out of the stats.
 func readCounters(r io.Reader, spec *client.TrafficSpec, t *Target) (*counters, error) {
 	m := spec.Metrics
-	c := &counters{total: map[string]float64{}, errs: map[string]float64{}, buckets: map[float64]float64{}}
+	c := &counters{total: map[string]float64{}, errs: map[string]float64{}, buckets: map[float64]float64{}, series: map[uint64]float64{}}
 	var overflow bool
 
 	err := parseText(r, func(n string) bool { return n == m.Requests || n == m.Duration }, func(name string, l map[string]string, v float64) {
@@ -320,6 +328,9 @@ func readCounters(r io.Reader, spec *client.TrafficSpec, t *Target) (*counters, 
 			l["destination_service_name"] == t.Service.Name &&
 			(t.Cluster.MeshID == "" || l["destination_cluster"] == t.Cluster.MeshID)) {
 			return
+		}
+		if k := seriesKey(name, l); len(c.series) < maxSeries || hasKey(c.series, k) {
+			c.series[k] += v
 		}
 		if name == m.Duration {
 			le, ok := parseBound(l["le"])
@@ -352,6 +363,31 @@ func readCounters(r io.Reader, spec *client.TrafficSpec, t *Target) (*counters, 
 	}
 
 	return c, nil
+}
+
+// seriesKey names a series by its metric and labels, whatever their order.
+func seriesKey(name string, l map[string]string) uint64 {
+	keys := make([]string, 0, len(l))
+	for k := range l {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := fnv.New64a()
+	_, _ = io.WriteString(h, name)
+	for _, k := range keys {
+		_, _ = h.Write([]byte{0})
+		_, _ = io.WriteString(h, k)
+		_, _ = h.Write([]byte{0})
+		_, _ = io.WriteString(h, l[k])
+	}
+
+	return h.Sum64()
+}
+
+func hasKey(m map[uint64]float64, k uint64) bool {
+	_, ok := m[k]
+
+	return ok
 }
 
 // measure keeps what the pods said and works out what they did since the last
@@ -509,6 +545,13 @@ func rateOf(prev, cur *counters) (*rates, bool) {
 	dt := cur.at.Sub(prev.at).Seconds()
 	if dt <= 0 {
 		return nil, false
+	}
+	// Each series first: requests answered one way can make up, in the sum,
+	// for those answered another that started over.
+	for k, before := range prev.series {
+		if after, ok := cur.series[k]; !ok || after < before {
+			return nil, false
+		}
 	}
 	r := &rates{at: cur.at, total: map[string]float64{}, errs: map[string]float64{}, buckets: map[float64]float64{}}
 

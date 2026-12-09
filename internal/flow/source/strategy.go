@@ -105,7 +105,7 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 	if c, ok := s.recall(k); ok {
 		switch {
 		case c.tier >= 0:
-			return s.Tiers[c.tier].Sample(ctx, t)
+			return s.sampleOf(ctx, &t, c.tier)
 		case !s.speaksNow(&t):
 			return noData(&t, flow.BasisNone, "", c.why)
 		}
@@ -150,10 +150,8 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 			// cost the preferred tier its place: the next sample asks it
 			// first again. A stand-in that fails too says nothing the
 			// preferred tier's own failure does not.
-			if j, found := s.standIn(ctx, &t, i); found {
-				if smp := s.Tiers[j].Sample(ctx, t); smp.State != flow.LaneFailed {
-					return smp
-				}
+			if smp, found := s.standIn(ctx, &t, i); found {
+				return smp
 			}
 			if c, had := s.prior(k); had && c.tier == i {
 				return tier.Sample(ctx, t)
@@ -164,7 +162,7 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 		if ok {
 			s.remember(k, choice{tier: i})
 
-			return tier.Sample(ctx, t)
+			return s.sampleOf(ctx, &t, i)
 		}
 		why = append(why, w)
 	}
@@ -195,18 +193,38 @@ func (s *Strategy) speaksNow(t *Target) bool {
 	return false
 }
 
-// standIn finds the first tier after the one that failed that measures the
-// same thing and can speak. A tier of another basis is never one: a cluster
-// whose source is down must not turn into a lane of another meaning.
-func (s *Strategy) standIn(ctx context.Context, t *Target, failed int) (int, bool) {
+// sampleOf reads the target with the tier chosen for it. When that tier fails
+// or has nothing to tell, a tier further down that measures the same speaks
+// in its place: the lane keeps its meaning, and says where its figures are
+// from. The choice stands, so the next sample asks the chosen tier first.
+func (s *Strategy) sampleOf(ctx context.Context, t *Target, i int) flow.Sample {
+	smp := s.Tiers[i].Sample(ctx, *t)
+	if smp.State != flow.LaneFailed && smp.State != flow.LaneNoData {
+		return smp
+	}
+	if alt, found := s.standIn(ctx, t, i); found {
+		return alt
+	}
+
+	return smp
+}
+
+// standIn is the sample of the first tier after the one that could not speak
+// that measures the same thing and has something to tell. A tier of another
+// basis is never one: a cluster whose source is down must not turn into a
+// lane of another meaning.
+func (s *Strategy) standIn(ctx context.Context, t *Target, failed int) (flow.Sample, bool) {
 	for j := failed + 1; j < len(s.Tiers); j++ {
 		if s.Tiers[j].Basis() != s.Tiers[failed].Basis() {
 			continue
 		}
-		if ok, _, err := s.Tiers[j].Probe(ctx, *t); err == nil && ok {
-			return j, true
+		if ok, _, err := s.Tiers[j].Probe(ctx, *t); err != nil || !ok {
+			continue
+		}
+		if smp := s.Tiers[j].Sample(ctx, *t); smp.State != flow.LaneFailed && smp.State != flow.LaneNoData {
+			return smp, true
 		}
 	}
 
-	return 0, false
+	return flow.Sample{}, false
 }

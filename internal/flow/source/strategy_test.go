@@ -293,3 +293,32 @@ func TestStrategyTellsThePreferredTiersFailureWhenTheStandInFailsToo(t *testing.
 	assert.Equal(t, flow.LaneFailed, got.State)
 	assert.Equal(t, "prometheus: connection refused", got.Reason)
 }
+
+func TestStrategyHasAStandInSpeakWhenTheChosenTierStopsAnswering(t *testing.T) {
+	first := &tier{basis: flow.BasisRequests, ok: true}
+	second := &tier{basis: flow.BasisRequests, ok: true}
+	s := &source.Strategy{Tiers: []source.Source{first, second}}
+	require.Equal(t, flow.LaneLive, s.Sample(context.Background(), target()).State)
+	require.Zero(t, second.samples)
+
+	for _, tc := range []struct {
+		name string
+		set  func()
+	}{
+		{"failed", func() { first.down, first.none = true, false }},
+		{"nothing to tell", func() { first.down, first.none = false, true }},
+	} {
+		tc.set()
+		before := second.samples
+
+		got := s.Sample(context.Background(), target())
+
+		assert.Equal(t, flow.LaneLive, got.State, tc.name)
+		assert.Equal(t, before+1, second.samples, tc.name)
+	}
+
+	first.down, first.none = false, false
+	asked := first.samples
+	s.Sample(context.Background(), target())
+	assert.Equal(t, asked+1, first.samples, "the chosen tier is still asked first")
+}
