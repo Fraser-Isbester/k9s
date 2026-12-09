@@ -242,3 +242,23 @@ func TestStrategyOverIstioNegativeProbe(t *testing.T) {
 	require.Equal(t, flow.LaneNoData, got.State)
 	assert.Contains(t, got.Reason, "istio_requests_total")
 }
+
+// A cluster whose Prometheus binding was removed has no source to read,
+// whatever tier spoke for it before: the lane has no data, and the source it
+// was bound to is not asked again.
+func TestStrategyOverIstioUnboundPrometheusIsNoData(t *testing.T) {
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tg := target()
+	q := meshed(&tg)
+	s := &source.Strategy{Tiers: []source.Source{newIstio(q)}, ProbeTTL: time.Minute, Now: func() time.Time { return now }}
+	require.Equal(t, flow.LaneLive, s.Sample(context.Background(), tg).State)
+
+	now = now.Add(time.Minute)
+	tg.HasProm = false
+	before := q.count()
+	got := s.Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.Equal(t, "no prometheus source", got.Reason)
+	assert.Equal(t, before, q.count(), "the source that was unbound is not queried")
+}

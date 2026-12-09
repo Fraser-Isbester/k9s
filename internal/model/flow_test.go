@@ -144,6 +144,7 @@ type fakeFlowCluster struct {
 	pods    []flow.PodInfo
 	synced  bool
 	gen     uint64
+	binding int
 	watches []func()
 	cancels atomic.Int64
 	subs    atomic.Int64
@@ -162,10 +163,11 @@ type fakeFlowCluster struct {
 	// onReady runs, unlocked, as the cluster is asked if it is ready.
 	onReady func()
 
-	samples atomic.Int64
-	refs    atomic.Int64
-	sample  func(ctx context.Context, t source.Target) flow.Sample
-	targets chan source.Target
+	samples  atomic.Int64
+	samplers atomic.Int64
+	refs     atomic.Int64
+	sample   func(ctx context.Context, t source.Target) flow.Sample
+	targets  chan source.Target
 }
 
 func newFakeCluster(name string, pods ...string) *fakeFlowCluster {
@@ -257,7 +259,18 @@ func (c *fakeFlowCluster) Target(svc flow.ServiceRef) source.Target {
 	return source.Target{Service: svc, HasProm: true, StaleAfter: c.staleAfter, Matchers: c.matchers}
 }
 
-func (c *fakeFlowCluster) Sampler(client.TrafficSpec) model.FlowSampler { return c }
+func (c *fakeFlowCluster) MetricsBinding() any {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	return c.binding
+}
+
+func (c *fakeFlowCluster) Sampler(client.TrafficSpec) model.FlowSampler {
+	c.samplers.Add(1)
+
+	return c
+}
 
 func (c *fakeFlowCluster) Sample(ctx context.Context, t source.Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	c.samples.Add(1)
@@ -293,6 +306,12 @@ func (c *fakeFlowCluster) setReady(err error) {
 func (c *fakeFlowCluster) bumpGeneration() {
 	c.mx.Lock()
 	c.gen++
+	c.mx.Unlock()
+}
+
+func (c *fakeFlowCluster) rebind() {
+	c.mx.Lock()
+	c.binding++
 	c.mx.Unlock()
 }
 
@@ -555,6 +574,23 @@ func TestFlowResubscribesWhenTheInformersAreReplaced(t *testing.T) {
 
 	assert.EqualValues(t, 2, a.subs.Load(), "the lane subscribes again")
 	assert.EqualValues(t, 1, a.cancels.Load(), "and drops the old subscription")
+}
+
+// A sampler reads the metrics source the cluster was bound to when it was
+// made: once the binding changes, the lane makes another.
+func TestFlowRebuildsTheSamplerWhenTheMetricsBindingChanges(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+	e.tickUntil(a, 2, func(*source.Target) bool { return a.samples.Load() > 2 })
+	require.EqualValues(t, 1, a.samplers.Load(), "the sampler is kept while the binding holds")
+
+	a.rebind()
+	e.tickUntil(a, 2, func(*source.Target) bool { return a.samplers.Load() > 1 })
+
+	assert.EqualValues(t, 2, a.samplers.Load(), "the lane reads through a sampler of the new binding")
+	assert.EqualValues(t, 1, a.subs.Load(), "the pods are still followed through the same subscription")
 }
 
 func TestFlowDownLaneIsNeverQueriedNorZero(t *testing.T) {

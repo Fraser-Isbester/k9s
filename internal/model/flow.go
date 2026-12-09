@@ -72,8 +72,11 @@ type FlowCluster interface {
 	MeshID(ctx context.Context) string
 	// Target says what to ask the cluster's metrics source.
 	Target(svc flow.ServiceRef) source.Target
+	// MetricsBinding is comparable, and changes when the cluster's metrics
+	// source is bound to another, or to none.
+	MetricsBinding() any
 	// Sampler returns what reads the service on the cluster, for as long as
-	// Generation does not change.
+	// neither Generation nor MetricsBinding changes.
 	Sampler(spec client.TrafficSpec) FlowSampler
 }
 
@@ -675,7 +678,7 @@ type flowLane struct {
 	mx         sync.Mutex
 	cl         FlowCluster
 	sampler    FlowSampler
-	samplerGen any
+	samplerGen samplerGen
 	pods       []flow.PodInfo
 	synced     bool
 	// epoch changes whenever the lane settles on a state of its own, such as
@@ -686,6 +689,11 @@ type flowLane struct {
 	have  bool
 	good  *flow.Sample
 	ring  *flow.Ring
+}
+
+// samplerGen tells what a sampler of a lane was made for.
+type samplerGen struct {
+	conn, metrics any
 }
 
 func newFlowLane(f *Flow, cl FlowCluster, ring *flow.Ring) *flowLane {
@@ -876,7 +884,7 @@ func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 	l.again.Store(false)
 
 	l.mx.Lock()
-	gen, epoch := cl.Generation(), l.epoch
+	gen, epoch := samplerGen{conn: cl.Generation(), metrics: cl.MetricsBinding()}, l.epoch
 	if l.sampler == nil || l.samplerGen != gen {
 		l.sampler, l.samplerGen = cl.Sampler(l.f.spec), gen
 	}
