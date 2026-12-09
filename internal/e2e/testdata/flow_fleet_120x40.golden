@@ -11,7 +11,7 @@
 │     2 pods  ■▪                                                                                                       │
 │   bravo     ██████████████░░░░░░░░░░░░░░░░░░░░░░  38%      92.0   0.0%   12ms  85ms                       ███        │
 │     2 pods  ▪▫                                                                                                       │
-│   charlie   no data · no prometheus source                                                                ···        │
+│   charlie   no data · no prometheus source; no sidecars                                                   ···        │
 │      1 pod  ·                                                                                                        │
 │                                                                                                                      │
 │ FLOWS  src → dst      weight       rps                                                                               │

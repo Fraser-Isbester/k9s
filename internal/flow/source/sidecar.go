@@ -1,0 +1,503 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Authors of K9s
+
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/flow"
+)
+
+const (
+	// maxSidecarPods is how many pods of a service are scraped. A service with
+	// more is read on a stable subset and scaled up, and says so.
+	maxSidecarPods = 40
+	// scrapeParallel is how many pods are scraped at once.
+	scrapeParallel = 8
+	// maxScrapeBody bounds what is read of the stats of one pod.
+	maxScrapeBody = 16 << 20
+	// maxSources and maxBounds bound what is kept of one pod: the source
+	// clusters of its requests, and the buckets of its latency.
+	maxSources = 256
+	maxBounds  = 128
+	// maxTracked bounds the services whose last readings are kept, and
+	// trackedFor how long unused ones are.
+	maxTracked = 64
+	trackedFor = 10 * time.Minute
+
+	sidecarSource = "sidecars"
+	measuring     = "measuring"
+	// noSidecars is why a service has nothing to read.
+	noSidecars = "no sidecars"
+	// sidecarPort is where the proxy serves its stats.
+	sidecarPort = 15090
+	statsPath   = "/stats/prometheus"
+)
+
+// SidecarPort and StatsPath are where a pod's sidecar serves its stats, for
+// the Scraper that reads them.
+const (
+	SidecarPort = sidecarPort
+	StatsPath   = statsPath
+)
+
+// Scraper reads the stats a pod's sidecar serves, in Prometheus text format.
+// It reaches that pod, in that namespace, of one cluster, and nothing else:
+// the path is the stats path and the verb is a GET.
+type Scraper interface {
+	Scrape(ctx context.Context, namespace, pod string) (io.ReadCloser, error)
+}
+
+type filterKey struct{}
+
+// ScrapeFilter is the regular expression of the families a scrape is about, if
+// the context of the Scrape carries one. A Scraper may pass it to the sidecar,
+// which serves less then; it must not rely on the sidecar to honor it.
+func ScrapeFilter(ctx context.Context) string {
+	f, _ := ctx.Value(filterKey{}).(string)
+
+	return f
+}
+
+var errTooManySeries = errors.New("too many series")
+
+// Sidecar reads the traffic of a service from the sidecars of its pods, which
+// serve the counters they keep on every request. It needs no configuration,
+// only the right to read the pods' stats: rates are made here, from two
+// readings of the counters.
+type Sidecar struct {
+	// Scraper reads one pod of the cluster. It may be nil: there is nothing to read.
+	Scraper Scraper
+	// Spec says which series to read, see client.TrafficSpec.
+	Spec client.TrafficSpec
+	// Now is the clock, time.Now if nil.
+	Now func() time.Time
+
+	mx   sync.Mutex
+	seen map[svcKey]*svcState
+}
+
+type svcKey struct {
+	cluster string
+	svc     flow.ServiceRef
+}
+
+// svcState is what is kept of the pods of one service between samples.
+type svcState struct {
+	pods map[string]*counters
+	used time.Time
+}
+
+// counters is what one scrape of a pod found of the service.
+type counters struct {
+	at          time.Time
+	total, errs map[string]float64 // by source cluster
+	buckets     map[float64]float64
+}
+
+// rates is what a pod did between two scrapes, per second.
+type rates struct {
+	at          time.Time
+	total, errs map[string]float64
+	buckets     map[float64]float64
+}
+
+// Basis implements Source.
+func (*Sidecar) Basis() flow.Basis { return flow.BasisRequests }
+
+func (s *Sidecar) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+
+	return time.Now()
+}
+
+// sidecarPods names the ready pods that run a sidecar, sorted.
+func sidecarPods(pods []flow.PodInfo) []string {
+	var out []string
+	for i := range pods {
+		if pods[i].Ready && pods[i].Sidecar {
+			out = append(out, pods[i].Name)
+		}
+	}
+	sort.Strings(out)
+
+	return out
+}
+
+// Probe implements Source. It is cheap: the pods are known, no pod is asked.
+// A service without ready sidecars is a definite no, which is how a mesh in
+// ambient mode reads.
+func (s *Sidecar) Probe(_ context.Context, t Target) (ok bool, why string, err error) { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
+	switch {
+	case s.Spec.Err != nil:
+		return false, "", s.Spec.Err
+	case s.Scraper == nil:
+		return false, noSidecars, nil
+	case !t.PodsKnown:
+		return false, "", &PendingError{Why: "pods not known yet"}
+	case len(sidecarPods(t.Pods)) == 0:
+		return false, noSidecars, nil
+	}
+
+	return true, "", nil
+}
+
+// scraped is the outcome of reading one pod.
+type scraped struct {
+	pod string
+	cur *counters
+	err error
+}
+
+// Sample implements Source. Every sample scrapes the pods again, and the rates
+// are the change of the counters since the sample before: the first one of a
+// service has none to tell, and is pending.
+func (s *Sidecar) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
+	switch {
+	case s.Scraper == nil:
+		return noData(&t, flow.BasisRequests, "", noSidecars)
+	case !t.PodsKnown:
+		return pending(&t, flow.BasisRequests, sidecarSource, "pods not known yet")
+	}
+	ready := sidecarPods(t.Pods)
+	if len(ready) == 0 {
+		return noData(&t, flow.BasisRequests, "", noSidecars)
+	}
+
+	// A stable subset: the same pods are read next time, so that there is a
+	// change of their counters to tell.
+	subset, capped := ready, false
+	if len(ready) > maxSidecarPods {
+		subset, capped = ready[:maxSidecarPods], true
+	}
+
+	spec := s.Spec.Normalized()
+	got := s.scrapeAll(ctx, &t, &spec, subset)
+	measured, answered, cause := s.measure(&t, subset, got)
+
+	if answered == 0 {
+		return flow.Sample{
+			Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneFailed, Source: sidecarSource,
+			Reason: sidecarSource + ": " + cause,
+		}
+	}
+	if len(measured) == 0 {
+		return flow.Sample{
+			Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LanePending, Source: sidecarSource,
+			Reason: measuring,
+		}
+	}
+
+	return assemble(&t, len(ready), capped, measured)
+}
+
+// scrapeAll reads the pods, a few at a time, within ctx.
+func (s *Sidecar) scrapeAll(ctx context.Context, t *Target, spec *client.TrafficSpec, pods []string) []scraped {
+	out := make([]scraped, len(pods))
+	ctx = context.WithValue(ctx, filterKey{}, filterOf(spec))
+	sem := make(chan struct{}, scrapeParallel)
+	var wg sync.WaitGroup
+	for i, pod := range pods {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			out[i] = scraped{pod: pod}
+			out[i].cur, out[i].err = s.scrape(ctx, t, spec, pod)
+		}()
+	}
+	wg.Wait()
+
+	return out
+}
+
+// filterOf is the regular expression that picks the families out of the stats
+// of a sidecar.
+func filterOf(spec *client.TrafficSpec) string {
+	m := spec.Metrics
+
+	return regexp.QuoteMeta(m.Requests) + "|" + regexp.QuoteMeta(m.Duration)
+}
+
+func (s *Sidecar) scrape(ctx context.Context, t *Target, spec *client.TrafficSpec, pod string) (*counters, error) {
+	rc, err := s.Scraper.Scrape(ctx, t.Service.Namespace, pod)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+
+	at := s.now()
+	lr := &io.LimitedReader{R: rc, N: maxScrapeBody + 1}
+	cur, err := readCounters(lr, spec, t)
+	if err != nil {
+		return nil, err
+	}
+	if lr.N <= 0 {
+		// Cut short: what is missing may be the series, and no rate of it is
+		// better than one of a part.
+		return nil, fmt.Errorf("stats over %d MiB: not read", maxScrapeBody>>20)
+	}
+	cur.at = at
+
+	return cur, nil
+}
+
+// readCounters sums the requests and latency of the service out of the stats.
+func readCounters(r io.Reader, spec *client.TrafficSpec, t *Target) (*counters, error) {
+	m := spec.Metrics
+	c := &counters{total: map[string]float64{}, errs: map[string]float64{}, buckets: map[float64]float64{}}
+	var overflow bool
+
+	err := parseText(r, func(n string) bool { return n == m.Requests || n == m.Duration }, func(name string, l map[string]string, v float64) {
+		if !(l["reporter"] == "destination" &&
+			l["destination_service_namespace"] == t.Service.Namespace &&
+			l["destination_service_name"] == t.Service.Name &&
+			(t.Cluster.MeshID == "" || l["destination_cluster"] == t.Cluster.MeshID)) {
+			return
+		}
+		if name == m.Duration {
+			le, ok := parseBound(l["le"])
+			if !ok {
+				return
+			}
+			if _, has := c.buckets[le]; !has && len(c.buckets) >= maxBounds {
+				overflow = true
+				return
+			}
+			c.buckets[le] += v
+
+			return
+		}
+		src := l["source_cluster"]
+		if _, has := c.total[src]; !has && len(c.total) >= maxSources {
+			overflow = true
+			return
+		}
+		c.total[src] += v
+		if code := l["response_code"]; len(code) == 3 && code[0] == '5' {
+			c.errs[src] += v
+		}
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case overflow:
+		return nil, errTooManySeries
+	}
+
+	return c, nil
+}
+
+// measure keeps what the pods said and works out what they did since the last
+// time. measured holds the pods that have a rate: a pod seen for the first time,
+// or whose counters went down (the proxy restarted) has none this round. answered
+// is how many pods answered at all, and cause why the others did not, the most
+// common one.
+func (s *Sidecar) measure(t *Target, subset []string, got []scraped) (measured map[string]*rates, answered int, cause string) {
+	spec := s.Spec.Normalized()
+	maxGap := 3 * spec.Window
+
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	now := s.now()
+	st := s.stateLocked(t, now)
+	// Pods that are not of the service any more are forgotten.
+	keep := make(map[string]bool, len(subset))
+	for _, p := range subset {
+		keep[p] = true
+	}
+	for p := range st.pods {
+		if !keep[p] {
+			delete(st.pods, p)
+		}
+	}
+
+	causes := map[string]int{}
+	measured = make(map[string]*rates, len(got))
+	for i := range got {
+		g := &got[i]
+		if g.err != nil {
+			causes[flow.Reason(g.err)]++
+
+			continue
+		}
+		answered++
+		prev := st.pods[g.pod]
+		st.pods[g.pod] = g.cur
+		if prev == nil || g.cur.at.Sub(prev.at) <= 0 || g.cur.at.Sub(prev.at) > maxGap {
+			continue
+		}
+		if r, ok := rateOf(prev, g.cur); ok {
+			measured[g.pod] = r
+		}
+	}
+
+	return measured, answered, commonest(causes)
+}
+
+// stateLocked is what is kept of the service, and drops what has not been
+// used for long, or in excess.
+func (s *Sidecar) stateLocked(t *Target, now time.Time) *svcState {
+	if s.seen == nil {
+		s.seen = make(map[svcKey]*svcState)
+	}
+	for k, v := range s.seen {
+		if now.Sub(v.used) > trackedFor {
+			delete(s.seen, k)
+		}
+	}
+
+	k := svcKey{t.Cluster.Name, t.Service}
+	st := s.seen[k]
+	if st == nil {
+		for len(s.seen) >= maxTracked {
+			var oldest svcKey
+			var at time.Time
+			for kk, v := range s.seen {
+				if at.IsZero() || v.used.Before(at) {
+					oldest, at = kk, v.used
+				}
+			}
+			delete(s.seen, oldest)
+		}
+		st = &svcState{pods: map[string]*counters{}}
+		s.seen[k] = st
+	}
+	st.used = now
+
+	return st
+}
+
+// commonest is the most common of the causes, the first in order if they tie.
+func commonest(causes map[string]int) string {
+	best, n := "", 0
+	for c, k := range causes {
+		if k > n || (k == n && c < best) {
+			best, n = c, k
+		}
+	}
+
+	return best
+}
+
+// rateOf is what a pod did per second between two scrapes of its counters. A
+// counter that went down is a proxy that restarted: it is not a rate, and
+// nothing of the pod is told this round.
+func rateOf(prev, cur *counters) (*rates, bool) {
+	dt := cur.at.Sub(prev.at).Seconds()
+	if dt <= 0 {
+		return nil, false
+	}
+	r := &rates{at: cur.at, total: map[string]float64{}, errs: map[string]float64{}, buckets: map[float64]float64{}}
+
+	delta := func(dst map[string]float64, before, after map[string]float64) bool {
+		for k, v := range after {
+			d := v - before[k]
+			if d < 0 {
+				return false
+			}
+			dst[k] = d / dt
+		}
+		// A series that is gone is a counter that went down to nothing.
+		for k := range before {
+			if _, ok := after[k]; !ok {
+				return false
+			}
+		}
+
+		return true
+	}
+	if !delta(r.total, prev.total, cur.total) || !delta(r.errs, prev.errs, cur.errs) {
+		return nil, false
+	}
+	for le, v := range cur.buckets {
+		d := v - prev.buckets[le]
+		if d < 0 {
+			return nil, false
+		}
+		r.buckets[le] = d / dt
+	}
+	for le := range prev.buckets {
+		if _, ok := cur.buckets[le]; !ok {
+			return nil, false
+		}
+	}
+
+	return r, true
+}
+
+// assemble sums the pods that were measured into the sample of the lane, and
+// scales it to the pods that were not, which are told by its source.
+func assemble(t *Target, ready int, capped bool, measured map[string]*rates) flow.Sample {
+	s := flow.Sample{
+		Cluster: t.Cluster,
+		Basis:   flow.BasisRequests,
+		State:   flow.LaneLive,
+		Source:  sidecarSource,
+		Inbound: map[string]float64{},
+		Errors:  map[string]float64{},
+		PerPod:  make(map[string]float64, len(measured)),
+	}
+	// The sample is as old as the oldest of the pods it is made of.
+	for _, r := range measured {
+		if s.At.IsZero() || r.at.Before(s.At) {
+			s.At = r.at
+		}
+	}
+	if n := len(measured); n < ready {
+		sep := " "
+		if capped {
+			sep = " ~"
+		}
+		s.Source = fmt.Sprintf("%s%s%d/%d", sidecarSource, sep, n, ready)
+	}
+	scale := float64(ready) / float64(len(measured))
+
+	hist := map[float64]float64{}
+	for pod, r := range measured {
+		var sum float64
+		for src, v := range r.total {
+			s.Inbound[src] += v * scale
+			sum += v
+		}
+		for src, v := range r.errs {
+			s.Errors[src] += v * scale
+		}
+		for le, v := range r.buckets {
+			hist[le] += v
+		}
+		s.PerPod[pod] = sum
+	}
+	if v, ok := quantile(0.5, hist); ok {
+		s.P50 = flow.Some(v)
+	}
+	if v, ok := quantile(0.99, hist); ok {
+		s.P99 = flow.Some(v)
+	}
+
+	return s
+}
+
+// parseBound reads the le label of a bucket.
+func parseBound(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) {
+		return 0, false
+	}
+
+	return f, true
+}

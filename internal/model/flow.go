@@ -922,6 +922,9 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 
 	t := cl.Target(l.f.svc)
 	t.Cluster = cl.Ref()
+	l.mx.Lock()
+	t.Pods, t.PodsKnown = slices.Clone(l.pods), l.synced
+	l.mx.Unlock()
 	with := l.f.idsFor(t.Cluster.Name)
 	l.asked.Store(&with)
 	if l.f.idsFor(t.Cluster.Name) != with {

@@ -693,8 +693,12 @@ Clipboard behavior can also be controlled via environment variables:
 
 ### Flow
 
-`:flow <ns>/<svc>` reads the traffic a service of the mesh serves from the Prometheus bound to each cluster (see
-[Metrics sources](#metrics-sources)), and shows it side by side:
+`:flow <ns>/<svc>` shows the traffic a service of an Istio mesh serves, cluster by cluster, side by side. It works with
+no configuration at all on a mesh of sidecars: it reads the stats the sidecars of the service's pods serve themselves,
+through the API server, with your own credentials. A Prometheus bound to a cluster (see
+[Metrics sources](#metrics-sources)) is read instead whenever it has the service, as it is cheaper and survives the
+churn of pods; a cluster whose Prometheus has no series for the service falls back to the sidecars. Which one a lane
+read is in its `SRC` column and in the status corner (`▶ alpha · sidecars`, `▶ alpha · prom`).
 
 - `up`/`down` or `j`/`k` move between clusters, `left`/`right` or `h`/`l` between pods.
 - `enter` on a pod shows it in the pods view, on a cluster shows the pods of the service there.
@@ -705,7 +709,7 @@ Clipboard behavior can also be controlled via environment variables:
 listed in the hints of the services of a fleet, and works, unlisted, in `:traffic`; with one context it says so.
 
 A cluster that cannot be read says so by name and why, and is never shown as zero, nor as another cluster's figures:
-`no data` (no Prometheus source, or the service is not there), `failed` (the query or the pods could not be read, with
+`no data` (no sidecars and no Prometheus source, or the service is not there), `failed` (the query or the pods could not be read, with
 the cause), `down`, `slow` or pending. A cluster whose source stops answering shows its last figures marked `stale` and
 without a share, for as long as the source allows (`staleAfter`); after that it says why it has no data. Shares are of
 the clusters that answered now, and the footer names the split: `share of 1/3 clusters · 1 stale · 1 no data`. A flow
@@ -742,7 +746,34 @@ k9s:
         pod: [pod, kubernetes_pod_name, pod_name]   # the first a series has wins
 ```
 
-What it assumes of your Prometheus:
+Reading the sidecars needs `get` on `pods/proxy` in the namespace of the service, on each cluster (k9s asks the API
+server for `GET /api/v1/namespaces/<ns>/pods/<pod>:15090/proxy/stats/prometheus`, the Envoy stats in Prometheus text
+format, of the ready pods of that service and of no other, and only through the connection of the cluster that has
+them). For instance:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: k9s-flow-sidecars}
+rules:
+  - apiGroups: [""]
+    resources: ["pods/proxy"]
+    verbs: ["get"]
+```
+
+Bind it with a `RoleBinding` in the namespaces you want to follow, or with a `ClusterRoleBinding` for all. A cluster
+where it is not allowed says `failed · sidecars: forbidden: needs get on pods/proxy`. It is a read, so a read-only
+context allows it too. Its limits:
+
+- Rates are made by k9s from two reads of the counters, so the first sample of a service says `measuring`, and the
+  figures are those of the last interval, not of `window`. A pod whose proxy restarted is left out for one sample.
+- Every sample reads every ready pod of the service (8 at a time). Past 40 pods it reads the first 40 by name, scales
+  the totals to all of them and says so in the source: `sidecars ~40/212`. Pods that did not answer are scaled for
+  the same way: `sidecars 37/40`. A pod's own figure is never scaled.
+- Only sidecars: in ambient mode there is nothing to read (`no sidecars`), and a Prometheus is needed.
+- Latency is the median and 99th percentile of the buckets of all the pods read, as Prometheus would interpolate them.
+
+What it assumes of your Prometheus, when you bind one:
 
 - The series are those of the Istio sidecars, read as `reporter="destination"`, so that a request is counted once.
 - Istio does not label the pod that served a request: it comes from your scrape configuration, as one of the pod

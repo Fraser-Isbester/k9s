@@ -131,8 +131,12 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 			// Not remembered: the next sample asks again. A source that is
 			// still answering is pending, one that failed has failed: neither
 			// is a service the mesh does not carry.
-			if errors.Is(err, client.ErrMetricsPending) {
-				return pending(&t, tier.Basis(), "")
+			var pe *PendingError
+			switch {
+			case errors.As(err, &pe):
+				return pending(&t, tier.Basis(), "", pe.Why)
+			case errors.Is(err, client.ErrMetricsPending):
+				return pending(&t, tier.Basis(), "", "")
 			}
 
 			if c, had := s.prior(k); had && c.tier == i {

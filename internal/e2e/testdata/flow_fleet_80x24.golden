@@ -8,7 +8,7 @@
 ┌──────────────────────── flow(shop/web)[3 · rps · ~age ] ────────────────────────┐
 │ ▶ alpha    ███████████████████░░░░░░░░░░░  62%    150.0  1.0%                │
 │   bravo    ███████████░░░░░░░░░░░░░░░░░░░  38%     92.0  0.0%                │
-│   charlie  no data · no prometheus source                                    │
+│   charlie  no data · no prometheus source; no sidecars                       │
 │ flows: al→al 80%  br→br 87%  br→al 20%  al→br 13%                            │
 │                                                                              │
 │                                                                              │
