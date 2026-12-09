@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -252,9 +253,12 @@ func (t *Table) colorClusters(field string) string {
 	for i, p := range parts {
 		core := strings.TrimSpace(p)
 		name, rest, _ := strings.Cut(core, "(")
-		// What a capped cell counts is not a cluster: echo +95.
-		if n := strings.LastIndex(name, " +"); n > 0 && rest == "" {
-			name, rest = name[:n], name[n:]
+		// What a capped cell counts is not a cluster: echo +95. A name that
+		// is one as it stands is left whole, whatever it ends with.
+		if _, whole := byName[name]; !whole && rest == "" {
+			if n := strings.LastIndex(name, " +"); n > 0 && isCount(name[n+2:]) {
+				name, rest = name[:n], name[n:]
+			}
 		}
 		c, ok := byName[name]
 		if !ok || core == "" {
@@ -268,6 +272,13 @@ func (t *Table) colorClusters(field string) string {
 	}
 
 	return strings.Join(parts, "|")
+}
+
+// isCount tells that s is a number, as the count of a capped cell is.
+func isCount(s string) bool {
+	_, err := strconv.ParseUint(s, 10, 32)
+
+	return err == nil
 }
 
 func (t *Table) clusterAliases() map[string]string {
