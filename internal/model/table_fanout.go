@@ -613,15 +613,16 @@ func (t *Table) fetchCluster(
 
 	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok {
 		cs, ok := sels[string(s.Name())]
-		switch {
-		case !ok:
+		if !ok {
 			return fetched{skipped: true, err: errNoResource}
-		case cs.Err != nil:
+		}
+		sel, err := cs.Resolve()
+		if err != nil {
 			// What the object of the cluster selects is not known: the cluster
 			// is shown failing, and nothing is listed in its place.
-			return fetched{err: cs.Err}
+			return fetched{err: err}
 		}
-		ctx = context.WithValue(ctx, internal.KeyClusterSelector, cs.Labels)
+		ctx = context.WithValue(ctx, internal.KeyClusterSelector, sel)
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)

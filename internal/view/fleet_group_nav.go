@@ -49,16 +49,21 @@ type selectorOf func(m member) (labels.Selector, error)
 func clusterSelectors(g groupTarget, f selectorOf) internal.ClusterSelectors {
 	sels := make(internal.ClusterSelectors, len(g.Members))
 	for _, m := range g.Members {
+		// A cluster that can't tell now is asked again each time it is listed.
+		ask := func() (labels.Selector, error) {
+			sel, err := f(m)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", errNoSelector, err)
+			}
+
+			return sel, nil
+		}
 		if !m.has() {
-			sels[m.Cluster] = internal.ClusterSelector{Err: fmt.Errorf("%w: cluster did not answer", errNoSelector)}
+			sels[m.Cluster] = internal.ClusterSelector{Err: fmt.Errorf("%w: cluster did not answer", errNoSelector), Retry: ask}
 			continue
 		}
-		sel, err := f(m)
-		if err != nil {
-			sels[m.Cluster] = internal.ClusterSelector{Err: fmt.Errorf("%w: %w", errNoSelector, err)}
-			continue
-		}
-		sels[m.Cluster] = internal.ClusterSelector{Labels: sel}
+		sel, err := ask()
+		sels[m.Cluster] = internal.ClusterSelector{Labels: sel, Err: err, Retry: ask}
 	}
 
 	return sels

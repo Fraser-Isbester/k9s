@@ -6,6 +6,7 @@ package model_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/derailed/k9s/internal"
@@ -86,6 +87,29 @@ func TestFleetGroupSelectors(t *testing.T) {
 		require.ErrorContains(t, status(t, ta, "west").Err, "object not read")
 		assert.Zero(t, e.cc["west"].RequestCount("/api/v1/pods")+e.cc["west"].RequestCount("/api/v1/namespaces/default/pods"),
 			"west was not asked with another's selector")
+	})
+
+	t.Run("a cluster that could not tell is asked again, and listed once it can", func(t *testing.T) {
+		e, ta := newEnv(t)
+		var can atomic.Bool
+		ctx := selecting(e.ctx(), internal.ClusterSelectors{
+			"east": sel("app", "web"),
+			"west": {Err: errors.New("object not read"), Retry: func() (labels.Selector, error) {
+				if !can.Load() {
+					return nil, errors.New("object not read")
+				}
+
+				return labels.SelectorFromSet(labels.Set{"app": "db"}), nil
+			}},
+		})
+
+		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 1 }, "east's row")
+		assert.Equal(t, model.ClusterFailed, status(t, ta, "west").State)
+
+		can.Store(true)
+		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 2 }, "west's row too")
+		assert.ElementsMatch(t, []string{client.ClusterFQN("east", "default/web"), client.ClusterFQN("west", "default/db")}, ids(ta.Peek()))
+		assert.Equal(t, model.ClusterOK, status(t, ta, "west").State)
 	})
 
 	t.Run("a pin narrows it to one", func(t *testing.T) {

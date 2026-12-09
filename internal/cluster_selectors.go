@@ -24,6 +24,19 @@ type ClusterSelector struct {
 	// is not known. It is shown as the cluster failing, never as it having
 	// nothing, nor listed with another cluster's selector.
 	Err error
+	// Retry asks again what the object of the cluster selects, when Err is set:
+	// a cluster that could not tell when the view was opened is asked on every
+	// listing, and listed once it can.
+	Retry func() (labels.Selector, error)
+}
+
+// Resolve returns what the cluster is listed with now.
+func (s ClusterSelector) Resolve() (labels.Selector, error) {
+	if s.Err != nil && s.Retry != nil {
+		return s.Retry()
+	}
+
+	return s.Labels, s.Err
 }
 
 // ClusterSelectors is the selector each cluster of a group is listed with, by

@@ -52,13 +52,17 @@ func (l *LogsExtender) bindKeys(aa *ui.KeyActions) {
 
 func (l *LogsExtender) logsCmd(prev bool) func(evt *tcell.EventKey) *tcell.EventKey {
 	return func(evt *tcell.EventKey) *tcell.EventKey {
+		// Several marked rows are tailed together, one that stands for several
+		// clusters on each of them.
+		if marked := l.GetTable().GetSelectedItems(); len(marked) > 1 {
+			if pp := l.memberPaths(marked); len(pp) > 0 && allResources(pp) {
+				l.showMultiLogs(pp, prev)
+				return nil
+			}
+		}
 		if id := l.GetTable().GetSelectedItem(); client.IsGroupFQN(id) {
 			// A row of every cluster is tailed on every cluster.
 			return l.tailFleet(prev)(evt)
-		}
-		if pp := l.GetTable().GetSelectedItems(); len(pp) > 1 && allResources(pp) {
-			l.showMultiLogs(pp, prev)
-			return nil
 		}
 		path := l.GetTable().GetSelectedItem()
 		if path == "" {
@@ -125,6 +129,24 @@ func (l *LogsExtender) logSource(path string, prev bool) (model.LogSource, rowRe
 	}
 
 	return model.LogSource{Factory: ref.Factory, Opts: opts}, ref, nil
+}
+
+// memberPaths returns the paths of rows with those that stand for several
+// clusters replaced by the path of the object on each cluster that has it.
+func (l *LogsExtender) memberPaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if !client.IsGroupFQN(p) {
+			out = append(out, p)
+			continue
+		}
+		g, _ := groupTargetOf(l.GetTable().GetModel(), p)
+		for _, m := range g.have() {
+			out = append(out, m.Path)
+		}
+	}
+
+	return out
 }
 
 func allResources(paths []string) bool {

@@ -193,6 +193,40 @@ func TestDescribeStepsThroughTheClustersOfAGroup(t *testing.T) {
 	assert.Equal(t, pathOf(cB, "default/api"), lv.model.GetPath())
 }
 
+func TestSteppingShowsNothingOfTheClusterLeft(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := groupRowOf(t, e, NewDeploy(client.DpGVR), groupIDOf("default/api"))
+	d, _ := b.Actions().Get(ui.KeyD)
+	d.Action(tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModNone))
+	lv, ok := e.app.Content.Top().(*LiveView)
+	require.True(t, ok, "%T", e.app.Content.Top())
+	defer lv.Stop()
+
+	left := memberListener{v: lv, step: lv.step}
+	lv.text.SetText("LEFTOVER")
+	lv.keyboard(tcell.NewEventKey(tcell.KeyRune, ']', tcell.ModNone))
+	assert.NotContains(t, lv.text.GetText(true), "LEFTOVER", "what was shown is of the cluster left")
+
+	// The model of the cluster left answers late.
+	left.changed([]string{"OF-THE-CLUSTER-LEFT"}, nil)
+	left.failed(errors.New("OF-THE-CLUSTER-LEFT"))
+	assert.NotContains(t, lv.text.GetText(true), "OF-THE-CLUSTER-LEFT")
+
+	memberListener{v: lv, step: lv.step}.changed([]string{"OF-THIS-CLUSTER"}, nil)
+	assert.Contains(t, lv.text.GetText(true), "OF-THIS-CLUSTER")
+}
+
+func TestLogsOfMarkedRowsTailEveryClusterOfAGroupRow(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	id := groupIDOf("default/api")
+	b := groupRowOf(t, e, NewDeploy(client.DpGVR), id)
+	le := &LogsExtender{ResourceViewer: b}
+
+	got := le.memberPaths([]string{id, pathOf(cA, "default/other")})
+	assert.Equal(t, []string{pathOf(cA, "default/api"), pathOf(cB, "default/api"), pathOf(cA, "default/other")}, got)
+	assert.True(t, allResources(got))
+}
+
 func TestYAMLOfAGroupStepsToo(t *testing.T) {
 	e := newRouteEnv(t).grouped()
 	b := groupRowOf(t, e, NewDeploy(client.DpGVR), groupIDOf("default/api"))
