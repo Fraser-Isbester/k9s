@@ -8,14 +8,14 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // SidecarStats is the stats of the sidecar of one pod of a service, in the
 // Prometheus text format, as Envoy serves them on port 15090. Its counters grow
-// at every scrape by what the pod serves in a second, at the rates it is given:
-// whatever the time between two scrapes, the change of the counters is the
-// same, so that what is read of it is exact.
+// with the time since the first scrape, at the rates it is given.
 type SidecarStats struct {
 	// Namespace and Service are the destination of the requests, MeshID the
 	// cluster they are served by.
@@ -26,6 +26,9 @@ type SidecarStats struct {
 	// Scrapes counts the requests served, Refused those that were not a GET of
 	// the stats.
 	Scrapes, Refused atomic.Int64
+
+	mx    sync.Mutex
+	start time.Time
 }
 
 // ServeHTTP serves the stats, and nothing else.
@@ -36,7 +39,13 @@ func (s *SidecarStats) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	secs := float64(s.Scrapes.Add(1))
+	s.Scrapes.Add(1)
+	s.mx.Lock()
+	if s.start.IsZero() {
+		s.start = time.Now()
+	}
+	secs := time.Since(s.start).Seconds()
+	s.mx.Unlock()
 	rates, errs := s.Rates, s.Errors
 	ns, svc, mesh := s.Namespace, s.Service, s.MeshID
 
@@ -62,13 +71,13 @@ func (s *SidecarStats) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			series("istio_requests_total", src, `,response_code="503"`, bad)
 		}
 	}
-	// Half of what was served took 10 ms or less, the rest up to 100 ms.
+	// Six in ten of what was served took 10 ms or less, the rest up to 100 ms.
 	b.WriteString("# TYPE istio_request_duration_milliseconds histogram\n")
 	if total > 0 {
 		for _, le := range []struct {
 			le   string
 			frac float64
-		}{{"10", 0.5}, {"100", 1}, {"+Inf", 1}} {
+		}{{"10", 0.6}, {"100", 1}, {"+Inf", 1}} {
 			series("istio_request_duration_milliseconds_bucket", "alpha", fmt.Sprintf(",response_code=\"200\",le=%q", le.le), total*le.frac)
 		}
 	}

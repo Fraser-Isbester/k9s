@@ -765,10 +765,12 @@ Bind it with a `RoleBinding` in the namespaces you want to follow, or with a `Cl
 where it is not allowed says `failed · sidecars: forbidden: needs get on pods/proxy`. It is a read, so a read-only
 context allows it too. Its limits:
 
-- Rates are made by k9s from two reads of the counters, so the first sample of a service says `measuring`, and the
-  figures are those of the last interval, not of `window`. A pod whose proxy restarted is left out for one sample.
-- Every sample reads every ready pod of the service (8 at a time). Past 40 pods it reads the first 40 by name, scales
-  the totals to all of them and says so in the source: `sidecars ~40/212`. Pods that did not answer are scaled for
+- Rates are made by k9s from reads of the counters over `window`, so the first sample of a service says `measuring`,
+  and the figure of the second is that of the one interval there is. A pod whose proxy restarted starts over from its
+  restart. When every pod fails in a round, the last figures stay as `stale` for as long as Prometheus ones would, and
+  then the lane `failed`s with the cause.
+- Every sample reads every ready pod of the service (8 at a time, per cluster). Past 40 pods it reads the first 40 by name, scales
+  the totals to all of them and says so in the source: `sidecars ~40/212` (`~40/1k` for a thousand pods). Pods that did not answer are scaled for
   the same way: `sidecars 37/40`. A pod's own figure is never scaled.
 - Only sidecars: in ambient mode there is nothing to read (`no sidecars`), and a Prometheus is needed.
 - Latency is the median and 99th percentile of the buckets of all the pods read, as Prometheus would interpolate them.

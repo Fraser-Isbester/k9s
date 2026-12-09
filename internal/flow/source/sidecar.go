@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"regexp"
 	"sort"
@@ -34,6 +35,8 @@ const (
 	// maxTracked bounds the services whose last readings are kept, and
 	// trackedFor how long unused ones are.
 	maxTracked = 64
+	// maxHistory bounds the scrapes kept of a pod.
+	maxHistory = 32
 	trackedFor = 10 * time.Minute
 
 	sidecarSource = "sidecars"
@@ -95,8 +98,12 @@ type svcKey struct {
 
 // svcState is what is kept of the pods of one service between samples.
 type svcState struct {
-	pods map[string]*counters
+	// pods holds the scrapes of each pod within the window, the oldest first.
+	pods map[string][]*counters
 	used time.Time
+	// good is the last live sample, which is served as stale for a while when
+	// a round of scrapes fails.
+	good *flow.Sample
 }
 
 // counters is what one scrape of a pod found of the service.
@@ -189,10 +196,7 @@ func (s *Sidecar) Sample(ctx context.Context, t Target) flow.Sample { //nolint:g
 	measured, answered, cause := s.measure(&t, subset, got)
 
 	if answered == 0 {
-		return flow.Sample{
-			Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneFailed, Source: sidecarSource,
-			Reason: sidecarSource + ": " + cause,
-		}
+		return s.unanswered(&t, &spec, cause)
 	}
 	if len(measured) == 0 {
 		return flow.Sample{
@@ -201,7 +205,49 @@ func (s *Sidecar) Sample(ctx context.Context, t Target) flow.Sample { //nolint:g
 		}
 	}
 
-	return assemble(&t, len(ready), capped, measured)
+	smp := assemble(&t, len(ready), capped, measured)
+	s.keep(&t, &smp)
+
+	return smp
+}
+
+// keep remembers the last live sample of the service.
+func (s *Sidecar) keep(t *Target, smp *flow.Sample) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	g := *smp
+	g.Inbound, g.Errors, g.PerPod = maps.Clone(smp.Inbound), maps.Clone(smp.Errors), maps.Clone(smp.PerPod)
+	s.stateLocked(t, s.now()).good = &g
+}
+
+// unanswered is the sample of a round in which no pod could be read: the last
+// live one, as stale, while it is younger than what the lane keeps a reading
+// for, else a failure that says why.
+func (s *Sidecar) unanswered(t *Target, spec *client.TrafficSpec, cause string) flow.Sample {
+	reason := sidecarSource + ": " + cause
+
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	now := s.now()
+	st := s.stateLocked(t, now)
+	// The bound the model keeps its last good sample for, when the target does
+	// not say, so that the two never disagree.
+	bound := t.StaleAfter
+	if bound <= 0 {
+		bound = 4 * spec.Interval
+	}
+	if g := st.good; g != nil && now.Sub(g.At) < bound {
+		out := *g
+		out.Inbound, out.Errors, out.PerPod = maps.Clone(g.Inbound), maps.Clone(g.Errors), maps.Clone(g.PerPod)
+		out.Cluster, out.State, out.Reason, out.Source = t.Cluster, flow.LaneStale, reason, sidecarSource+" stale"
+
+		return out
+	}
+	st.good = nil
+
+	return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneFailed, Source: sidecarSource, Reason: reason}
 }
 
 // scrapeAll reads the pods, a few at a time, within ctx.
@@ -336,17 +382,57 @@ func (s *Sidecar) measure(t *Target, subset []string, got []scraped) (measured m
 			continue
 		}
 		answered++
-		prev := st.pods[g.pod]
-		st.pods[g.pod] = g.cur
-		if prev == nil || g.cur.at.Sub(prev.at) <= 0 || g.cur.at.Sub(prev.at) > maxGap {
+		h := push(st.pods[g.pod], g.cur, spec.Window, maxGap)
+		st.pods[g.pod] = h
+		if len(h) < 2 {
 			continue
 		}
-		if r, ok := rateOf(prev, g.cur); ok {
+		if r, ok := rateOf(h[0], g.cur); ok {
 			measured[g.pod] = r
 		}
 	}
 
 	return measured, answered, commonest(causes)
+}
+
+// push adds a scrape to the history of a pod, and drops what is older than the
+// window. A history that the new scrape does not follow, because a counter went
+// down (the proxy restarted) or the last scrape is too old to tell anything of
+// now, is dropped: what follows is all that is known.
+func push(h []*counters, cur *counters, window, maxGap time.Duration) []*counters {
+	if n := len(h); n > 0 {
+		last := h[n-1]
+		dt := cur.at.Sub(last.at)
+		switch {
+		case dt <= 0:
+			// Not newer than what is kept: the history stands.
+			return h
+		case dt > maxGap:
+			h = nil
+		default:
+			if _, ok := rateOf(last, cur); !ok {
+				h = nil
+			}
+		}
+	}
+	h = append(h, cur)
+
+	// The oldest scrape of the window is the first that is within it, or the
+	// one before the newest if there is no other.
+	cutoff := cur.at.Add(-window)
+	i := 0
+	for i < len(h) && h[i].at.Before(cutoff) {
+		i++
+	}
+	if i == len(h)-1 && i > 0 {
+		i--
+	}
+	h = h[i:]
+	if len(h) > maxHistory {
+		h = h[len(h)-maxHistory:]
+	}
+
+	return h
 }
 
 // stateLocked is what is kept of the service, and drops what has not been
@@ -374,7 +460,7 @@ func (s *Sidecar) stateLocked(t *Target, now time.Time) *svcState {
 			}
 			delete(s.seen, oldest)
 		}
-		st = &svcState{pods: map[string]*counters{}}
+		st = &svcState{pods: map[string][]*counters{}}
 		s.seen[k] = st
 	}
 	st.used = now
@@ -463,7 +549,7 @@ func assemble(t *Target, ready int, capped bool, measured map[string]*rates) flo
 		if capped {
 			sep = " ~"
 		}
-		s.Source = fmt.Sprintf("%s%s%d/%d", sidecarSource, sep, n, ready)
+		s.Source = fmt.Sprintf("%s%s%d/%s", sidecarSource, sep, n, compact(ready))
 	}
 	scale := float64(ready) / float64(len(measured))
 
@@ -490,6 +576,19 @@ func assemble(t *Target, ready int, capped bool, measured map[string]*rates) flo
 	}
 
 	return s
+}
+
+// compact writes a count in three characters at most, so that the source of a
+// lane fits its column: 212, 4k, 12k, and 99k for anything over.
+func compact(n int) string {
+	switch {
+	case n < 1000:
+		return strconv.Itoa(n)
+	case n < 99000:
+		return strconv.Itoa(n/1000) + "k"
+	}
+
+	return "99k"
 }
 
 // parseBound reads the le label of a bucket.

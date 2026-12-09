@@ -7,9 +7,9 @@
 
 ┌────────────────────────────── flow(shop/web)[3 clusters · rps · ~age window · every ~age ] ───────────────────────────────┐
 │   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │
-│ ▶ alpha     ████████████████████████░░░░░░░░░░░░  ~%      ~n      ~n %   10ms  98ms                       ███        │
+│ ▶ alpha     ████████████████████████░░░░░░░░░░░░  ~%      ~n      ~n %    8ms  98ms                       ███        │
 │     2 pods  ■■                                                                                                       │
-│   bravo     ████████████░░░░░░░░░░░░░░░░░░░░░░░░  ~%       ~n     ~n %   11ms  98ms                       ███        │
+│   bravo     ████████████░░░░░░░░░░░░░░░░░░░░░░░░  ~%       ~n     ~n %    8ms  98ms                       ███        │
 │     2 pods  ▪▫                                                                                                       │
 │   charlie   failed · sidecars: forbidden: needs get on pods/proxy                                         ···        │
 │      1 pod  ·                                                                                                        │
