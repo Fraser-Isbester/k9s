@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/fakecluster"
@@ -33,6 +34,14 @@ func groupRowOf(t *testing.T, e *routeEnv, v ResourceViewer, id string) *Browser
 	require.NoError(t, v.Init(e.ctx()))
 	b := browserOf(t, v)
 	loadRows(t, b, 1)
+	// Both clusters, not the first to answer: what is done to the row is done
+	// to all it has.
+	require.Eventually(t, func() bool {
+		b.Refresh()
+		g, _ := groupTargetOf(b.GetModel(), id)
+
+		return len(g.have()) == 2
+	}, 10*time.Second, 20*time.Millisecond, "the row of both clusters")
 	b.refreshActions()
 	selectPath(t, b, id)
 
@@ -195,6 +204,7 @@ func TestSteppingShowsNothingOfTheClusterLeft(t *testing.T) {
 	require.True(t, ok, "%T", e.app.Content.Top())
 	defer lv.Stop()
 
+	require.Equal(t, 2, lv.members.Len())
 	left := memberListener{v: lv, step: lv.step}
 	lv.text.SetText("LEFTOVER")
 	lv.keyboard(tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
