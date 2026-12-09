@@ -254,10 +254,10 @@ func TestMeshFlowClusterMetricsBindingFollowsTheConfig(t *testing.T) {
 	require.True(t, mc.Target(reviews).HasProm)
 
 	bindMetrics(conn, &client.MetricsSpec{Name: "prom", Kind: client.PrometheusKind, URL: "http://prom.invalid"})
-	assert.Equal(t, bound, mc.MetricsBinding(), "the same source bound again")
+	assert.Same(t, bound, mc.MetricsBinding(), "the same source bound again is the same binding")
 
 	bindMetrics(conn, nil)
-	assert.NotEqual(t, bound, mc.MetricsBinding(), "the binding was removed")
+	assert.NotSame(t, bound, mc.MetricsBinding(), "the binding was removed")
 	assert.False(t, mc.Target(reviews).HasProm)
 }
 

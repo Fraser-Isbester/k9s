@@ -620,6 +620,49 @@ func TestFlowNewMetricsBindingDropsTheOldReadings(t *testing.T) {
 	assert.False(t, l.RPS.Known(), "the old source's reading is not shown")
 }
 
+// A sample asked of the old binding's source and answered after the binding
+// changed is not kept: the lane asks the new source instead.
+func TestFlowAnswerOfAnUnboundSourceIsDropped(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	const (
+		live = iota
+		blocked
+		pending
+	)
+	var mode atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		switch mode.Load() {
+		case blocked:
+			mode.Store(pending)
+			close(entered)
+			<-release
+			return liveSample(&t, 9)
+		case pending:
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LanePending, Reason: "warming up"}
+		default:
+			return liveSample(&t, 7)
+		}
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+
+	mode.Store(blocked)
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	<-entered
+	a.rebind()
+	close(release)
+	e.tickUntil(a, 2, func(*source.Target) bool { return a.samplers.Load() > 1 })
+	s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LanePending })
+
+	l := lane(&s, "alpha")
+	assert.False(t, l.RPS.Known(), "nothing of the old source is shown")
+	assert.NotContains(t, l.History, flow.Some(9), "the old source's late answer is not in the history")
+	assert.EqualValues(t, 2, a.samplers.Load(), "the new source was asked")
+}
+
 func TestFlowDownLaneIsNeverQueriedNorZero(t *testing.T) {
 	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
 	b.setReady(errors.New("cluster failed"))

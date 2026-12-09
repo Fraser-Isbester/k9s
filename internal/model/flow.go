@@ -899,8 +899,13 @@ func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 	l.samplers.Add(1)
 	go func() {
 		defer l.samplers.Done()
-		l.sample(ctx, cl, sampler, epoch)
+		kept := l.sample(ctx, cl, sampler, gen.metrics, epoch)
 		l.inflight.Store(false)
+		// Told only now, so that whoever acts on what was kept can have the
+		// lane sample again: a poll while this one was in flight is dropped.
+		if kept {
+			l.f.signal()
+		}
 		if l.again.Load() {
 			nudge(l.redo)
 		}
@@ -911,7 +916,7 @@ func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 // found. It goes with the mesh IDs known now and waits for none: an ID that is
 // not known, or not known to be unique, does not tell the clusters of a shared
 // source apart, and the source then refuses to.
-func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSampler, epoch uint64) {
+func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSampler, binding any, epoch uint64) bool {
 	ctx, cancel := context.WithTimeout(parent, l.f.spec.Timeout)
 	defer cancel()
 
@@ -928,20 +933,27 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 	s := sampler.Sample(ctx, t)
 	if parent.Err() != nil {
 		// The model was stopped: what was read is not for anyone.
-		return
+		return false
 	}
-	l.apply(cl, &s, epoch, t.StaleAfter)
+	if cl.MetricsBinding() != binding {
+		// The source was unbound as it answered: ask the one bound now.
+		l.again.Store(true)
+		return false
+	}
+
+	return l.apply(cl, &s, epoch, t.StaleAfter)
 }
 
 // apply keeps a sample, unless the lane settled on something else since it
 // was asked for. One that is still being answered does not replace the last
 // good sample: that keeps showing, as stale, for as long as the source would
-// serve it. Whatever is not a good sample leaves a gap in the history.
-func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfter time.Duration) {
+// serve it. Whatever is not a good sample leaves a gap in the history. It says
+// whether it kept the sample; the caller tells of it.
+func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfter time.Duration) bool {
 	l.mx.Lock()
 	if epoch != l.epoch {
 		l.mx.Unlock()
-		return
+		return false
 	}
 	s.Cluster = l.refLocked(cl)
 	now := l.f.clk.Now()
@@ -975,7 +987,7 @@ func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfte
 	l.ring.Push(point)
 	l.mx.Unlock()
 
-	l.f.signal()
+	return true
 }
 
 // pendingLocked is what a lane shows while the source is still answering: its
