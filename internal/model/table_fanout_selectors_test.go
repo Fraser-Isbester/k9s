@@ -121,3 +121,35 @@ func TestFleetGroupSelectors(t *testing.T) {
 		assert.Equal(t, []string{client.ClusterFQN("west", "default/db")}, ids(ta.Peek()))
 	})
 }
+
+// A fleet that shrank to one cluster lists it alone: the selector of the
+// group's object there still narrows it, and a cluster of no member is refused.
+func TestGroupSelectorsOfAFleetOfOne(t *testing.T) {
+	newEnv := func(t *testing.T) (*fanEnv, *model.Table) {
+		t.Helper()
+
+		e := newFanEnv(t, "east")
+		e.cc["east"].Add(podOf("web", "web"), podOf("db", "db"))
+
+		ta := e.table(client.PodGVR)
+
+		return e, ta
+	}
+
+	t.Run("the one left is still narrowed", func(t *testing.T) {
+		e, ta := newEnv(t)
+		ctx := selecting(e.ctx(), internal.ClusterSelectors{"east": sel("app", "web"), "west": sel("app", "web")})
+
+		require.False(t, ta.FansOut(ctx))
+		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 1 }, "only what the object selects")
+		assert.Equal(t, []string{"default/web"}, ids(ta.Peek()))
+	})
+
+	t.Run("a cluster of no member is not listed whole", func(t *testing.T) {
+		e, ta := newEnv(t)
+		ctx := selecting(e.ctx(), internal.ClusterSelectors{"west": sel("app", "web")})
+
+		require.Error(t, ta.Refresh(ctx))
+		assert.Zero(t, ta.RowCount())
+	})
+}
