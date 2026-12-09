@@ -148,7 +148,7 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 			// place: the lane keeps its meaning, and says where its figures
 			// are from. The choice holds for the TTL, then this one is probed
 			// again.
-			if j, ok := s.standIn(ctx, &t, i); ok {
+			if j, found := s.standIn(ctx, &t, i); found {
 				s.remember(k, choice{tier: j})
 
 				return s.Tiers[j].Sample(ctx, t)
