@@ -252,11 +252,15 @@ func (t *Table) colorClusters(field string) string {
 	for i, p := range parts {
 		core := strings.TrimSpace(p)
 		name, rest, _ := strings.Cut(core, "(")
+		// What a capped cell counts is not a cluster: echo +95.
+		if n := strings.LastIndex(name, " +"); n > 0 && rest == "" {
+			name, rest = name[:n], name[n:]
+		}
 		c, ok := byName[name]
 		if !ok || core == "" {
 			continue
 		}
-		if rest != "" {
+		if rest != "" && !strings.HasPrefix(rest, " +") {
 			rest = "(" + rest
 		}
 		lead, tail, _ := strings.Cut(p, core)

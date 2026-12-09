@@ -353,16 +353,21 @@ func (t *TableData) Labelize(labels []string) *TableData {
 	if !ok {
 		return t
 	}
-	cols := []int{0, 1}
+	// The columns that name an object, and the cluster column wherever it is.
+	cc := t.header.ClusterColIndex()
+	var cols []int
+	for i := range t.header {
+		if i != cc {
+			cols = append(cols, i)
+		}
+	}
+	cols = cols[:min(2, len(cols))]
 	if client.IsNamespaced(t.namespace) {
 		cols = cols[1:]
 	}
-	if t.header.IsClusterHeader() {
-		// The leading cluster column shifts the others, and is always kept.
-		for i := range cols {
-			cols[i]++
-		}
-		cols = append([]int{0}, cols...)
+	if cc >= 0 {
+		cols = append(cols, cc)
+		slices.Sort(cols)
 	}
 	data := TableData{
 		namespace: t.namespace,
@@ -415,12 +420,24 @@ func (t *TableData) sortCol(vs *config.ViewSetting) (SortColumn, error) {
 		if _, ok := t.header.IndexOf("NAME", false); ok {
 			psc.Name = "NAME"
 		} else {
-			psc.Name = t.header[0].Name
+			psc.Name = t.header[firstNonCluster(t.header)].Name
 		}
 	}
 	psc.ASC = true
 
 	return psc, nil
+}
+
+// firstNonCluster returns the index of the first column of a header that is not
+// the cluster column, which is a detail of a row: the first column if it has
+// no other.
+func firstNonCluster(h Header) int {
+	cc := h.ClusterColIndex()
+	if cc == 0 && len(h) > 1 {
+		return 1
+	}
+
+	return 0
 }
 
 // Clear clears out the entire table.

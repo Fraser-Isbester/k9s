@@ -122,10 +122,12 @@ func TestFleetMergeSameNameInTwoClusters(t *testing.T) {
 	td := ta.Peek()
 	h := td.Header()
 	require.NotEmpty(t, h)
-	assert.Equal(t, model1.ClusterColName, h[0].Name)
+	assert.Equal(t, "NAMESPACE", h[0].Name)
+	assert.Equal(t, "NAME", h[1].Name)
 	assert.True(t, h.IsClusterHeader())
-	assert.Equal(t, "NAMESPACE", h[1].Name)
+	assert.Equal(t, model1.ClusterColName, h[len(h)-2].Name, "before the age")
 	assert.Equal(t, "AGE", h[len(h)-1].Name)
+	cc := h.ClusterColIndex()
 
 	assert.ElementsMatch(t, []string{
 		client.ClusterFQN("east", "default/web"),
@@ -134,8 +136,8 @@ func TestFleetMergeSameNameInTwoClusters(t *testing.T) {
 	}, ids(td))
 	td.RowsRange(func(_ int, re model1.RowEvent) bool {
 		assert.Len(t, re.Row.Fields, len(h))
-		assert.Equal(t, re.Row.Cluster, re.Row.Fields[0])
-		assert.Equal(t, client.ClusterFQN(re.Row.Cluster, "default/"+re.Row.Fields[2]), re.Row.ID)
+		assert.Equal(t, re.Row.Cluster, re.Row.Fields[cc])
+		assert.Equal(t, client.ClusterFQN(re.Row.Cluster, "default/"+re.Row.Fields[1]), re.Row.ID)
 		return true
 	})
 
@@ -362,7 +364,7 @@ func TestFleetGenericColumnsDiffer(t *testing.T) {
 	require.NoError(t, ta.Refresh(e.ctx()))
 
 	td := ta.Peek()
-	assert.Equal(t, []string{"CLUSTER", "NAMESPACE", "NAME", "SIZE", "COLOR", "AGE"}, td.ColumnNames(true))
+	assert.Equal(t, []string{"NAMESPACE", "NAME", "SIZE", "COLOR", "CLUSTER", "AGE"}, td.ColumnNames(true))
 	require.Equal(t, 2, td.RowCount())
 	size, _ := td.Header().IndexOf("SIZE", true)
 	color, _ := td.Header().IndexOf("COLOR", true)
@@ -370,11 +372,11 @@ func TestFleetGenericColumnsDiffer(t *testing.T) {
 	require.True(t, ok)
 	assert.Len(t, re.Row.Fields, 6)
 	assert.Empty(t, re.Row.Fields[color])
-	assert.Equal(t, "w1", re.Row.Fields[2])
+	assert.Equal(t, "w1", re.Row.Fields[1])
 	re, ok = td.FindRow(client.ClusterFQN("west", "default/w2"))
 	require.True(t, ok)
 	assert.Empty(t, re.Row.Fields[size])
-	assert.Equal(t, "west", re.Row.Fields[0])
+	assert.Equal(t, "west", re.Row.Fields[4])
 }
 
 type statusListener struct {
@@ -442,13 +444,14 @@ func TestFleetCustomViews(t *testing.T) {
 
 		td := ta.Peek()
 		h := td.Header()
-		assert.Equal(t, model1.ClusterColName, h[0].Name)
-		assert.False(t, h[0].Wide)
-		assert.Equal(t, "NAMESPACE", h[1].Name)
-		assert.Equal(t, "NAME", h[2].Name)
+		cc := h.ClusterColIndex()
+		require.Positive(t, cc)
+		assert.False(t, h[cc].Wide)
+		assert.Equal(t, "NAMESPACE", h[0].Name)
+		assert.Equal(t, "NAME", h[1].Name)
 		td.RowsRange(func(_ int, re model1.RowEvent) bool {
-			assert.Equal(t, re.Row.Cluster, re.Row.Fields[0])
-			assert.Equal(t, "web", re.Row.Fields[2])
+			assert.Equal(t, re.Row.Cluster, re.Row.Fields[cc])
+			assert.Equal(t, "web", re.Row.Fields[1])
 			return true
 		})
 	})

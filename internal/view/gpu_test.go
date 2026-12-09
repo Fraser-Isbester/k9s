@@ -103,20 +103,20 @@ func TestGPUView(t *testing.T) {
 	rows := fieldsOf(b)
 	require.Len(t, rows, 6)
 	hdr := b.GetModel().Peek().Header()
-	assert.Equal(t, model1.ClusterColName, hdr[0].Name)
+	assert.Equal(t, model1.ClusterColName, hdr[len(hdr)-2].Name, "before the age")
 
 	busy := rows[pathOf("alpha", "a1|0|ml/train")]
 	require.NotNil(t, busy)
-	assert.Equal(t, []string{"alpha", "a1", "0", "A100", "96%", "39.1/40Gi", "98%", "70°C", "300W", "ml", "train", "", busy[12]}, busy)
+	assert.Equal(t, []string{"a1", "0", "A100", "96%", "39.1/40Gi", "98%", "70°C", "300W", "ml", "train", "", "alpha", busy[12]}, busy)
 
 	idle := rows[pathOf("beta", "b1|0|vision/infer")]
 	require.NotNil(t, idle)
-	assert.Equal(t, "infer", idle[10])
-	assert.Equal(t, "idle", idle[11], "allocated, and under the threshold for the whole window")
+	assert.Equal(t, "infer", idle[9])
+	assert.Equal(t, "idle", idle[10], "allocated, and under the threshold for the whole window")
 
 	made := rows[pathOf("gamma", "g1|#0|batch/job")]
 	require.NotNil(t, made, "%v", rowIDs(b))
-	assert.Equal(t, []string{"gamma", "g1", "-", "", "", "", "", "", "", "batch", "job", "n/a", "n/a"}, made)
+	assert.Equal(t, []string{"g1", "-", "", "", "", "", "", "", "batch", "job", "n/a", "gamma", "n/a"}, made)
 
 	t.Run("title", func(t *testing.T) {
 		assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · no GPU metrics: gamma", g.countText(6))
@@ -171,10 +171,10 @@ func TestGPUViewToggles(t *testing.T) {
 	rows := fieldsOf(b)
 	a1 := rows[pathOf("alpha", "a1")]
 	require.NotNil(t, a1, "%v", rowIDs(b))
-	assert.Equal(t, []string{"alpha", "a1", "1/2", "A100", "48%", "39.1/80.1Gi", "49%", "70°C", "350W", "ml", "train", "0 idle", a1[12]}, a1)
+	assert.Equal(t, []string{"a1", "1/2", "A100", "48%", "39.1/80.1Gi", "49%", "70°C", "350W", "ml", "train", "0 idle", "alpha", a1[12]}, a1)
 	assert.Contains(t, g.countText(3), "3 nodes")
 	g1 := rows[pathOf("gamma", "g1")]
-	assert.Empty(t, g1[4], "a node without numbers shows none")
+	assert.Empty(t, g1[3], "a node without numbers shows none")
 }
 
 func TestGPUEnterShowsTheHolderOnItsCluster(t *testing.T) {
@@ -271,14 +271,14 @@ func TestGPUViewMultiClusterSourceWithoutMatchers(t *testing.T) {
 
 	assert.Contains(t, g.countText(6), "!beta")
 	rows := fieldsOf(b)
-	assert.Empty(t, rows[pathOf("beta", "b1|#0|vision/infer")][4])
+	assert.Empty(t, rows[pathOf("beta", "b1|#0|vision/infer")][3])
 }
 
 func TestGPURowsAreNotCachedAcrossRefreshes(t *testing.T) {
 	e := gpuFleet(t)
 	_, b := gpuView(t, e, 6)
 	id := pathOf("alpha", "a1|0|ml/train")
-	before := fieldsOf(b)[id][4]
+	before := fieldsOf(b)[id][3]
 
 	// What the exporter says changes: the next listing says so too.
 	for _, s := range e.app.Fleet().Sessions() {
@@ -296,7 +296,7 @@ func TestGPURowsAreNotCachedAcrossRefreshes(t *testing.T) {
 	eventually(t, "new numbers", func() bool {
 		loadRows(t, b, 1)
 		f := fieldsOf(b)[id]
-		return len(f) > 4 && f[4] == "11%"
+		return len(f) > 3 && f[3] == "11%"
 	})
 	assert.Equal(t, "96%", before)
 }
