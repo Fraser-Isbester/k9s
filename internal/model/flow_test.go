@@ -593,6 +593,33 @@ func TestFlowRebuildsTheSamplerWhenTheMetricsBindingChanges(t *testing.T) {
 	assert.EqualValues(t, 1, a.subs.Load(), "the pods are still followed through the same subscription")
 }
 
+// What the old binding's source said is not what the new one says: while the
+// new source has yet to answer, the lane shows nothing of the old.
+func TestFlowNewMetricsBindingDropsTheOldReadings(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	var pending atomic.Bool
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if pending.Load() {
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LanePending, Reason: "warming up"}
+		}
+
+		return liveSample(&t, 7)
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
+
+	pending.Store(true)
+	a.rebind()
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State != flow.LaneLive })
+
+	l := lane(&s, "alpha")
+	assert.Equal(t, flow.LanePending, l.State, "the new source has not answered yet")
+	assert.False(t, l.RPS.Known(), "the old source's reading is not shown")
+}
+
 func TestFlowDownLaneIsNeverQueriedNorZero(t *testing.T) {
 	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
 	b.setReady(errors.New("cluster failed"))

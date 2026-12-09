@@ -886,6 +886,11 @@ func (l *flowLane) poll(ctx context.Context, cl FlowCluster) {
 	l.mx.Lock()
 	gen, epoch := samplerGen{conn: cl.Generation(), metrics: cl.MetricsBinding()}, l.epoch
 	if l.sampler == nil || l.samplerGen != gen {
+		// The last good reading came from the old binding's source, not one
+		// the new sampler reads: it must not show as this lane's stale answer.
+		if l.sampler != nil && l.samplerGen.metrics != gen.metrics {
+			l.good = nil
+		}
 		l.sampler, l.samplerGen = cl.Sampler(l.f.spec), gen
 	}
 	sampler := l.sampler
