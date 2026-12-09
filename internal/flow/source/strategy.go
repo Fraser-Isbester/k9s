@@ -103,11 +103,14 @@ func (s *Strategy) remember(k choiceKey, c choice) {
 func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	k := choiceKey{t.Cluster.Name, t.Service}
 	if c, ok := s.recall(k); ok {
-		if c.tier < 0 {
+		switch {
+		case c.tier >= 0:
+			return s.Tiers[c.tier].Sample(ctx, t)
+		case !s.speaksNow(&t):
 			return noData(&t, flow.BasisNone, "", c.why)
 		}
-
-		return s.Tiers[c.tier].Sample(ctx, t)
+		// A tier that could not speak when it was probed can now: the no that
+		// was remembered is of a service that has changed since.
 	}
 
 	// The preferred tier, if it spoke before, is asked for its readings right
@@ -119,7 +122,9 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 		if smp.State == flow.LaneLive {
 			s.remember(k, c)
 		}
-		if smp.State != flow.LaneNoData {
+		// With nothing to tell, or having failed with nothing left to show,
+		// it is probed again with the others: one of them may speak.
+		if smp.State != flow.LaneNoData && smp.State != flow.LaneFailed {
 			return smp
 		}
 	}
@@ -139,6 +144,15 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 				return pending(&t, tier.Basis(), "", "")
 			}
 
+			// A tier further down that measures the same thing speaks in its
+			// place: the lane keeps its meaning, and says where its figures
+			// are from. The choice holds for the TTL, then this one is probed
+			// again.
+			if j, ok := s.standIn(ctx, &t, i); ok {
+				s.remember(k, choice{tier: j})
+
+				return s.Tiers[j].Sample(ctx, t)
+			}
 			if c, had := s.prior(k); had && c.tier == i {
 				return tier.Sample(ctx, t)
 			}
@@ -160,4 +174,37 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 	s.remember(k, choice{tier: -1, why: reason})
 
 	return noData(&t, flow.BasisNone, "", reason)
+}
+
+// speaker is a tier that can tell, at no cost, whether it could speak for a
+// target as it is now.
+type speaker interface {
+	CanSpeakNow(t *Target) bool
+}
+
+// speaksNow tells that a tier which knows at no cost says it could speak.
+func (s *Strategy) speaksNow(t *Target) bool {
+	for _, tier := range s.Tiers {
+		if sp, ok := tier.(speaker); ok && sp.CanSpeakNow(t) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// standIn finds the first tier after the one that failed that measures the
+// same thing and can speak. A tier of another basis is never one: a cluster
+// whose source is down must not turn into a lane of another meaning.
+func (s *Strategy) standIn(ctx context.Context, t *Target, failed int) (int, bool) {
+	for j := failed + 1; j < len(s.Tiers); j++ {
+		if s.Tiers[j].Basis() != s.Tiers[failed].Basis() {
+			continue
+		}
+		if ok, _, err := s.Tiers[j].Probe(ctx, *t); err == nil && ok {
+			return j, true
+		}
+	}
+
+	return 0, false
 }

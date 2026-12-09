@@ -51,7 +51,9 @@ func parseText(r io.Reader, want func(name string) bool, emit func(name string, 
 			return errMalformed
 		}
 		v, err := strconv.ParseFloat(fields[0], 64)
-		if err != nil {
+		// A counter is a number: one that is not would make every figure
+		// worked out of it one neither.
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 			return errMalformed
 		}
 		emit(name, labels, v)
@@ -163,12 +165,14 @@ func quantile(q float64, buckets map[float64]float64) (float64, bool) {
 	}
 
 	total := bb[len(bb)-1].Count
-	if total <= 0 {
+	if !(total > 0) || math.IsInf(total, 0) {
 		return 0, false
 	}
 	rank := q * total
 	i := sort.Search(len(bb), func(i int) bool { return bb[i].Count >= rank })
 	switch {
+	case i >= len(bb):
+		return 0, false
 	case i == len(bb)-1:
 		// In the last bucket, which has no upper bound: the best that is known
 		// is the highest bound that is.

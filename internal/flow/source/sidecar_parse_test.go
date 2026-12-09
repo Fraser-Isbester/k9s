@@ -148,3 +148,30 @@ func TestQuantile(t *testing.T) {
 		})
 	}
 }
+
+func TestThinKeepsTheEndsOfAHistory(t *testing.T) {
+	h := make([]int, 0, 33)
+	for i := range 33 {
+		h = append(h, i)
+	}
+
+	got := thin(h)
+
+	assert.Len(t, got, 17)
+	assert.Equal(t, 0, got[0], "the scrape the window is measured from")
+	assert.Equal(t, 32, got[len(got)-1])
+}
+
+func TestQuantileOfWhatIsNoNumber(t *testing.T) {
+	_, ok := quantile(0.5, map[float64]float64{1: math.NaN(), math.Inf(1): math.NaN()})
+	assert.False(t, ok)
+	_, ok = quantile(0.5, map[float64]float64{1: 1, math.Inf(1): math.Inf(1)})
+	assert.False(t, ok)
+}
+
+func TestParseRefusesAValueThatIsNoNumber(t *testing.T) {
+	for _, v := range []string{"NaN", "+Inf", "-Inf"} {
+		err := parseText(strings.NewReader("istio_requests_total{a=\"b\"} "+v+"\n"), func(string) bool { return true }, func(string, map[string]string, float64) {})
+		require.ErrorIs(t, err, errMalformed, v)
+	}
+}

@@ -162,6 +162,13 @@ func (s *Sidecar) Probe(_ context.Context, t Target) (ok bool, why string, err e
 	return true, "", nil
 }
 
+// CanSpeakNow tells, at no cost, that the tier could speak for the target as
+// it is now. What it says of a service changes with its pods: a no that was
+// remembered does not hold once a sidecar is ready, see Strategy.
+func (s *Sidecar) CanSpeakNow(t *Target) bool {
+	return s.Spec.Err == nil && s.Scraper != nil && t.PodsKnown && len(sidecarPods(t.Pods)) > 0
+}
+
 // scraped is the outcome of reading one pod.
 type scraped struct {
 	pod string
@@ -429,10 +436,25 @@ func push(h []*counters, cur *counters, window, maxGap time.Duration) []*counter
 	}
 	h = h[i:]
 	if len(h) > maxHistory {
-		h = h[len(h)-maxHistory:]
+		h = thin(h)
 	}
 
 	return h
+}
+
+// thin halves a history that is full: it keeps the oldest scrape, which is
+// what the window is measured from, the newest, and every other one between.
+// The window keeps its length, at half the detail, which only a reset needs.
+func thin[T any](h []T) []T {
+	out := h[:0:0]
+	last := len(h) - 1
+	for i := range h {
+		if i == 0 || i == last || i%2 == 0 {
+			out = append(out, h[i])
+		}
+	}
+
+	return out
 }
 
 // stateLocked is what is kept of the service, and drops what has not been

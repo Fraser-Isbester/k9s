@@ -714,7 +714,7 @@ func TestStrategyPrefersPrometheusThatSpeaks(t *testing.T) {
 	assert.Empty(t, r.f.called(), "no sidecar is read when Prometheus has the service")
 }
 
-func TestStrategyDoesNotReadSidecarsWhenPrometheusFails(t *testing.T) {
+func TestStrategyReadsSidecarsWhenPrometheusFails(t *testing.T) {
 	r := newRig()
 	pp := pods(1)
 	tg := sidecarTarget(pp)
@@ -724,8 +724,36 @@ func TestStrategyDoesNotReadSidecarsWhenPrometheusFails(t *testing.T) {
 
 	got := s.Sample(context.Background(), tg)
 
-	assert.Equal(t, flow.LaneFailed, got.State)
-	assert.Empty(t, r.f.called(), "a Prometheus that is down is not a reason to change what a lane means")
+	assert.NotEqual(t, flow.LaneFailed, got.State, "the sidecars measure the same, and answer")
+	assert.NotEmpty(t, r.f.called())
+	assert.Equal(t, flow.BasisRequests, got.Basis)
+}
+
+func TestStrategyFailsWhenPrometheusFailsAndThereAreNoSidecars(t *testing.T) {
+	r := newRig()
+	tg := sidecarTarget([]flow.PodInfo{{Name: "a", Ready: true}})
+	tg.HasProm = true
+	q := newQuerier().on(prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback), reply{err: errors.New("connection refused")})
+	s := tiers(q, r.sc)
+
+	got := s.Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneFailed, got.State, "a Prometheus that is down is not a service with no data")
+	assert.Empty(t, r.f.called())
+}
+
+func TestStrategyForgetsANoOnceASidecarIsReady(t *testing.T) {
+	r := newRig()
+	tg := sidecarTarget([]flow.PodInfo{{Name: "a", Ready: true}})
+	s := tiers(newQuerier(), r.sc)
+
+	require.Equal(t, flow.LaneNoData, s.Sample(context.Background(), tg).State)
+
+	tg = sidecarTarget(pods(1))
+	got := s.Sample(context.Background(), tg)
+
+	assert.NotEqual(t, flow.LaneNoData, got.State, "the no was of a service without sidecars")
+	assert.NotEmpty(t, r.f.called())
 }
 
 func TestStrategyNoSidecarsAndNoPrometheusSaysBoth(t *testing.T) {
