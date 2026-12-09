@@ -146,12 +146,14 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 
 			// A tier further down that measures the same thing speaks in its
 			// place: the lane keeps its meaning, and says where its figures
-			// are from. The choice holds for the TTL, then this one is probed
-			// again.
+			// are from. It is not remembered, so one failed read does not
+			// cost the preferred tier its place: the next sample asks it
+			// first again. A stand-in that fails too says nothing the
+			// preferred tier's own failure does not.
 			if j, found := s.standIn(ctx, &t, i); found {
-				s.remember(k, choice{tier: j})
-
-				return s.Tiers[j].Sample(ctx, t)
+				if smp := s.Tiers[j].Sample(ctx, t); smp.State != flow.LaneFailed {
+					return smp
+				}
 			}
 			if c, had := s.prior(k); had && c.tier == i {
 				return tier.Sample(ctx, t)

@@ -27,6 +27,8 @@ type tier struct {
 	samples int
 	// none is set for a tier that has nothing to sample.
 	none bool
+	// down is set for a tier whose sample fails.
+	down bool
 }
 
 func (t *tier) Basis() flow.Basis { return t.basis }
@@ -39,6 +41,9 @@ func (t *tier) Probe(context.Context, source.Target) (ok bool, why string, err e
 
 func (t *tier) Sample(_ context.Context, tg source.Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	t.samples++
+	if t.down {
+		return flow.Sample{Cluster: tg.Cluster, Basis: t.basis, State: flow.LaneFailed, Source: "tier", Reason: "tier down"}
+	}
 	if t.none {
 		return flow.Sample{Cluster: tg.Cluster, Basis: t.basis, State: flow.LaneNoData, Source: "tier"}
 	}
@@ -261,4 +266,30 @@ func TestStrategyOverIstioUnboundPrometheusIsNoData(t *testing.T) {
 	assert.Equal(t, flow.LaneNoData, got.State)
 	assert.Equal(t, "no prometheus source", got.Reason)
 	assert.Equal(t, before, q.count(), "the source that was unbound is not queried")
+}
+
+func TestStrategyAsksThePreferredTierFirstAgainAfterAStandIn(t *testing.T) {
+	first := &tier{basis: flow.BasisRequests, err: errors.New("timeout")}
+	second := &tier{basis: flow.BasisRequests, ok: true}
+	s := &source.Strategy{Tiers: []source.Source{first, second}}
+
+	s.Sample(context.Background(), target())
+	require.Equal(t, 1, second.samples, "the stand-in spoke")
+
+	first.err, first.ok = nil, true
+	s.Sample(context.Background(), target())
+
+	assert.Equal(t, 1, first.samples, "one failed read does not cost the preferred tier its place")
+	assert.Equal(t, 1, second.samples)
+}
+
+func TestStrategyTellsThePreferredTiersFailureWhenTheStandInFailsToo(t *testing.T) {
+	first := &tier{basis: flow.BasisRequests, err: errors.New("connection refused")}
+	second := &tier{basis: flow.BasisRequests, ok: true, down: true}
+	s := &source.Strategy{Tiers: []source.Source{first, second}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneFailed, got.State)
+	assert.Equal(t, "prometheus: connection refused", got.Reason)
 }
