@@ -34,13 +34,15 @@ const (
 const maxNamedClusters = 5
 
 // ClusterColIndex returns the index of the column that tells the cluster of a
-// row (CLUSTER), or how many clusters have it (CLUSTERS), wherever it is. It
-// returns -1 if the header has none.
+// row (CLUSTER), wherever it is, or else of the one that tells how many
+// clusters have it (CLUSTERS). CLUSTER comes first: a resource may have a
+// CLUSTERS column of its own beside it. It returns -1 if the header has none.
 func (h Header) ClusterColIndex() int {
-	for i := range h {
-		if h[i].Name == ClusterColName || h[i].Name == ClustersColName {
-			return i
-		}
+	if i, ok := h.IndexOf(ClusterColName, true); ok {
+		return i
+	}
+	if i, ok := h.IndexOf(ClustersColName, true); ok {
+		return i
 	}
 
 	return -1
@@ -64,13 +66,14 @@ func ClusterCount(n int, unknown bool) string {
 }
 
 // CapNames joins the entries of a cell that lists clusters. It lists the first
-// few and counts the others, as in a|b|c|d|e +95.
+// few and counts the others in an entry of its own, as in a|b|c|d|e|+95: the
+// count is never part of a name, whatever a cluster is called.
 func CapNames(ss []string) string {
 	if len(ss) <= maxNamedClusters {
 		return strings.Join(ss, "|")
 	}
 
-	return strings.Join(ss[:maxNamedClusters], "|") + " +" + strconv.Itoa(len(ss)-maxNamedClusters)
+	return strings.Join(ss[:maxNamedClusters], "|") + "|+" + strconv.Itoa(len(ss)-maxNamedClusters)
 }
 
 // idLess orders row IDs naturally. For cluster qualified IDs, the cluster is

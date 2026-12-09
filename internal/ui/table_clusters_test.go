@@ -52,13 +52,13 @@ func TestTableCappedClusterListIsColored(t *testing.T) {
 			model1.HeaderColumn{Name: "BY", Attrs: model1.Attrs{Clusters: true}},
 		},
 		model1.NewRowEventsWithEvts(
-			model1.RowEvent{Row: model1.Row{ID: "a", Fields: model1.Fields{"ctx-a|ctx-b +95", "ctx-a(1/1)|ctx-b(1/1) +95"}}},
+			model1.RowEvent{Row: model1.Row{ID: "a", Fields: model1.Fields{"ctx-a|ctx-b|+95", "ctx-a(1/1)|ctx-b(1/1)|+95"}}},
 		),
 	)
 	v.UpdateUI(v.Update(data, false), data)
 
-	assert.Equal(t, "[#ff0000::]ctx-a[-::-]|[#00ff00::]ctx-b[-::-] +95", strings.TrimSpace(v.GetCell(1, 0).Text))
-	assert.Equal(t, "[#ff0000::]ctx-a[-::-](1/1)|[#00ff00::]ctx-b[-::-](1/1) +95", strings.TrimSpace(v.GetCell(1, 1).Text))
+	assert.Equal(t, "[#ff0000::]ctx-a[-::-]|[#00ff00::]ctx-b[-::-]|+95", strings.TrimSpace(v.GetCell(1, 0).Text))
+	assert.Equal(t, "[#ff0000::]ctx-a[-::-](1/1)|[#00ff00::]ctx-b[-::-](1/1)|+95", strings.TrimSpace(v.GetCell(1, 1).Text))
 }
 
 func TestTableClusterNamedLikeACappedCellKeepsItsColor(t *testing.T) {

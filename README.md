@@ -18,7 +18,7 @@ k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @
 ```
 
 - The cluster is a detail of a row, not its first column. A `CLUSTER` column sits just before `AGE` (last if there is no `AGE`), so `NAME` starts the row; a custom `CLUSTER` column in `views.yaml` goes where you put it. Rows sort by name, then cluster.
-- In the grouped view (`shift-g`), one row stands for an object on every cluster that has it. `CLUSTERS` is a narrow, right-aligned count of those clusters, just before `AGE`; it ends in `?` when a cluster could not be read and may have the object. `ctrl-w` adds `CLUSTER-NAMES` and `BY-CLUSTER` (what a column such as `READY` says on each cluster), each capped at 5 entries then `+N`, as in `alpha|bravo|charlie|delta|echo +95`.
+- In the grouped view (`shift-g`), one row stands for an object on every cluster that has it. `CLUSTERS` is a narrow, right-aligned count of those clusters, just before `AGE`; it ends in `?` when a cluster could not be read and may have the object. `ctrl-w` adds `CLUSTER-NAMES` and `BY-CLUSTER` (what a column such as `READY` says on each cluster), each capped at 5 entries then `+N`, as in `alpha|bravo|charlie|delta|echo|+95`.
 - A set of clusters is a [fleet](#fleets): named in the config, given on the command line, or picked from the Contexts view.
 - The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
 - A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
@@ -565,7 +565,7 @@ In a fleet:
 | Health of one member                     | `:pulse @<name>`| `enter` on a gauge lists that member alone          |
 | Back to one cluster                      | `:ctx <name>`   |                                                     |
 
-Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2 +1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
+Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2|+1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
 ### Istio multi-cluster
 

@@ -704,8 +704,8 @@ func TestClusterNamesAreCapped(t *testing.T) {
 	require.Len(t, out.Upserts, 1)
 	f := out.Upserts[0].Fields
 	assert.Equal(t, "100", f[0])
-	assert.Equal(t, "c000|c001|c002|c003|c004 +95", f[1])
-	assert.Equal(t, "c000(1/1)|c001(1/1)|c002(1/1)|c003(1/1)|c004(1/1) +95", f[2])
+	assert.Equal(t, "c000|c001|c002|c003|c004|+95", f[1])
+	assert.Equal(t, "c000(1/1)|c001(1/1)|c002(1/1)|c003(1/1)|c004(1/1)|+95", f[2])
 }
 
 // What counts is the clusters that have the object.

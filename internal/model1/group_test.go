@@ -121,6 +121,8 @@ func TestClusterColIndex(t *testing.T) {
 	assert.Equal(t, -1, model1.Header{{Name: "NAME"}}.ClusterColIndex())
 	assert.Equal(t, 2, model1.Header{{Name: "NAME"}, {Name: "A"}, {Name: model1.ClusterColName}, {Name: "AGE"}}.ClusterColIndex())
 	assert.Equal(t, 1, model1.Header{{Name: "NAME"}, {Name: model1.ClustersColName}}.ClusterColIndex())
+	// A resource with a CLUSTERS column of its own, in a table of a row per cluster.
+	assert.Equal(t, 2, model1.Header{{Name: "NAME"}, {Name: model1.ClustersColName}, {Name: model1.ClusterColName}}.ClusterColIndex())
 	assert.True(t, model1.Header{{Name: "NAME"}, {Name: model1.ClusterColName}}.IsClusterHeader())
 	assert.False(t, model1.Header{{Name: "NAME"}}.IsClusterHeader())
 }
@@ -134,7 +136,7 @@ func TestClusterCount(t *testing.T) {
 func TestCapNames(t *testing.T) {
 	assert.Equal(t, "a|b", model1.CapNames([]string{"a", "b"}))
 	assert.Equal(t, "a|b|c|d|e", model1.CapNames([]string{"a", "b", "c", "d", "e"}))
-	assert.Equal(t, "a|b|c|d|e +1", model1.CapNames([]string{"a", "b", "c", "d", "e", "f"}))
+	assert.Equal(t, "a|b|c|d|e|+1", model1.CapNames([]string{"a", "b", "c", "d", "e", "f"}))
 	assert.Empty(t, model1.CapNames(nil))
 }
 
