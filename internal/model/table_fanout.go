@@ -566,12 +566,9 @@ func (t *Table) feedEpoch(ctx context.Context, vs *config.ViewSetting, ns string
 			names = append(names, c)
 		}
 		slices.Sort(names)
-		for _, c := range names {
-			e += "|" + c + "="
-			if l := sels[c].Labels; l != nil {
-				e += l.String()
-			}
-		}
+		// What each selects is asked at every listing: only which are listed
+		// tells one feed from another.
+		e += "|" + strings.Join(names, ",")
 	}
 
 	return e
@@ -611,25 +608,31 @@ func (t *Table) fetchCluster(
 		return fetched{skipped: true, err: errNoResource}
 	}
 
+	var selector internal.ClusterSelector
 	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok {
-		cs, ok := sels[string(s.Name())]
-		if !ok {
+		if selector, ok = sels[string(s.Name())]; !ok {
 			return fetched{skipped: true, err: errNoResource}
 		}
-		sel, err := cs.Resolve()
-		if err != nil {
-			// What the object of the cluster selects is not known: the cluster
-			// is shown failing, and nothing is listed in its place.
-			return fetched{err: err}
-		}
-		ctx = context.WithValue(ctx, internal.KeyClusterSelector, sel)
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	done := make(chan fetched, 1)
 	go func() {
-		done <- t.listCluster(cctx, s, factory, cr, includeObj, vs, ns)
+		lctx := cctx
+		if selector != nil {
+			// Asked here, where the deadline of the listing bounds it.
+			sel, err := selector()
+			if err != nil {
+				// What the object of the cluster selects is not known: the
+				// cluster is shown failing, and nothing is listed in its place.
+				done <- fetched{err: err}
+
+				return
+			}
+			lctx = context.WithValue(cctx, internal.KeyClusterSelector, sel)
+		}
+		done <- t.listCluster(lctx, s, factory, cr, includeObj, vs, ns)
 	}()
 	select {
 	case r := <-done:

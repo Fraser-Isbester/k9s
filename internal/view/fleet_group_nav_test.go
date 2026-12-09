@@ -105,13 +105,13 @@ func TestGroupChildrenAreListedByTheSelectorOfEachCluster(t *testing.T) {
 
 	t.Run("each its own", func(t *testing.T) {
 		v := NewPod(client.PodGVR)
-		require.True(t, groupChildrenView(e.app, g, v, func(m member) (labels.Selector, error) {
+		groupChildrenView(g, v, func(m member) (labels.Selector, error) {
 			if m.Cluster == cA {
 				return labels.SelectorFromSet(map[string]string{"cluster": cA}), nil
 			}
 
 			return labels.SelectorFromSet(map[string]string{"app": "api"}), nil
-		}))
+		})
 		require.NoError(t, v.Init(e.ctx()))
 		pods := browserOf(t, v)
 		loadRows(t, pods, 2)
@@ -121,13 +121,13 @@ func TestGroupChildrenAreListedByTheSelectorOfEachCluster(t *testing.T) {
 
 	t.Run("one selects nothing", func(t *testing.T) {
 		v := NewPod(client.PodGVR)
-		require.True(t, groupChildrenView(e.app, g, v, func(m member) (labels.Selector, error) {
+		groupChildrenView(g, v, func(m member) (labels.Selector, error) {
 			if m.Cluster == cA {
 				return labels.SelectorFromSet(map[string]string{"cluster": "nowhere"}), nil
 			}
 
 			return labels.Everything(), nil
-		}))
+		})
 		require.NoError(t, v.Init(e.ctx()))
 		pods := browserOf(t, v)
 		loadRows(t, pods, 1)
@@ -137,13 +137,13 @@ func TestGroupChildrenAreListedByTheSelectorOfEachCluster(t *testing.T) {
 
 	t.Run("one is not read", func(t *testing.T) {
 		v := NewPod(client.PodGVR)
-		require.True(t, groupChildrenView(e.app, g, v, func(m member) (labels.Selector, error) {
+		groupChildrenView(g, v, func(m member) (labels.Selector, error) {
 			if m.Cluster == cB {
 				return nil, errors.New("boom")
 			}
 
 			return labels.Everything(), nil
-		}))
+		})
 		require.NoError(t, v.Init(e.ctx()))
 		pods := browserOf(t, v)
 		loadRows(t, pods, 1)
@@ -156,13 +156,6 @@ func TestGroupChildrenAreListedByTheSelectorOfEachCluster(t *testing.T) {
 		assert.Equal(t, model.ClusterFailed, sts[1].State, "shown failing, as a cluster that does not answer is")
 		require.Error(t, sts[1].Err)
 		assert.Contains(t, sts[1].Err.Error(), "boom")
-	})
-
-	t.Run("none selects", func(t *testing.T) {
-		v := NewPod(client.PodGVR)
-		assert.False(t, groupChildrenView(e.app, g, v, func(member) (labels.Selector, error) {
-			return labels.Nothing(), nil
-		}))
 	})
 }
 
@@ -182,13 +175,13 @@ func TestDescribeStepsThroughTheClustersOfAGroup(t *testing.T) {
 	assert.Contains(t, lv.GetTitle(), "Describe")
 	assert.Contains(t, lv.GetTitle(), "default/api @"+cA+" · 1/2")
 
-	key := func(r rune) { lv.keyboard(tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone)) }
-	key(']')
+	key := func(k tcell.Key) { lv.keyboard(tcell.NewEventKey(k, 0, tcell.ModNone)) }
+	key(tcell.KeyTab)
 	assert.Equal(t, pathOf(cB, "default/api"), lv.model.GetPath())
 	assert.Contains(t, lv.GetTitle(), "default/api @"+cB+" · 2/2")
-	key(']')
+	key(tcell.KeyTab)
 	assert.Contains(t, lv.GetTitle(), "@"+cA+" · 1/2", "it goes around")
-	key('[')
+	key(tcell.KeyBacktab)
 	assert.Contains(t, lv.GetTitle(), "@"+cB+" · 2/2")
 	assert.Equal(t, pathOf(cB, "default/api"), lv.model.GetPath())
 }
@@ -204,7 +197,7 @@ func TestSteppingShowsNothingOfTheClusterLeft(t *testing.T) {
 
 	left := memberListener{v: lv, step: lv.step}
 	lv.text.SetText("LEFTOVER")
-	lv.keyboard(tcell.NewEventKey(tcell.KeyRune, ']', tcell.ModNone))
+	lv.keyboard(tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
 	assert.NotContains(t, lv.text.GetText(true), "LEFTOVER", "what was shown is of the cluster left")
 
 	// The model of the cluster left answers late.
@@ -241,7 +234,7 @@ func TestYAMLOfAGroupStepsToo(t *testing.T) {
 	defer lv.Stop()
 	assert.Contains(t, lv.GetTitle(), "YAML")
 	assert.Contains(t, lv.GetTitle(), "@"+cA+" · 1/2")
-	_, bound := lv.actions.Get(ui.KeyRightBracket)
+	_, bound := lv.actions.Get(tcell.KeyTab)
 	assert.True(t, bound)
 }
 

@@ -132,7 +132,7 @@ func (l *LogsExtender) logSource(path string, prev bool) (model.LogSource, rowRe
 }
 
 // memberPaths returns the paths of rows with those that stand for several
-// clusters replaced by the path of the object on each cluster that has it.
+// clusters replaced by the path of the object on each cluster that may have it.
 func (l *LogsExtender) memberPaths(paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
@@ -140,8 +140,10 @@ func (l *LogsExtender) memberPaths(paths []string) []string {
 			out = append(out, p)
 			continue
 		}
+		// Every cluster that may have it: one that can't be read says so in
+		// the log, and is in its tally.
 		g, _ := groupTargetOf(l.GetTable().GetModel(), p)
-		for _, m := range g.have() {
+		for _, m := range g.Members {
 			out = append(out, m.Path)
 		}
 	}

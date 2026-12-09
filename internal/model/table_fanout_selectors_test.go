@@ -30,7 +30,7 @@ func selecting(ctx context.Context, sels internal.ClusterSelectors) context.Cont
 }
 
 func sel(kv ...string) internal.ClusterSelector {
-	return internal.ClusterSelector{Labels: labels.SelectorFromSet(labels.Set{kv[0]: kv[1]})}
+	return func() (labels.Selector, error) { return labels.SelectorFromSet(labels.Set{kv[0]: kv[1]}), nil }
 }
 
 // A table is narrowed to the clusters of a group, each listed by the selector of
@@ -75,7 +75,7 @@ func TestFleetGroupSelectors(t *testing.T) {
 		e, ta := newEnv(t)
 		ctx := selecting(e.ctx(), internal.ClusterSelectors{
 			"east": sel("app", "web"),
-			"west": {Err: errors.New("object not read")},
+			"west": func() (labels.Selector, error) { return nil, errors.New("object not read") },
 		})
 
 		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 1 }, "east's row")
@@ -94,13 +94,13 @@ func TestFleetGroupSelectors(t *testing.T) {
 		var can atomic.Bool
 		ctx := selecting(e.ctx(), internal.ClusterSelectors{
 			"east": sel("app", "web"),
-			"west": {Err: errors.New("object not read"), Retry: func() (labels.Selector, error) {
+			"west": func() (labels.Selector, error) {
 				if !can.Load() {
 					return nil, errors.New("object not read")
 				}
 
 				return labels.SelectorFromSet(labels.Set{"app": "db"}), nil
-			}},
+			},
 		})
 
 		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 1 }, "east's row")

@@ -13,6 +13,7 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/ui"
+	"github.com/derailed/tcell/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -43,14 +44,15 @@ func (a *App) groupOf(tm any, id string) (groupTarget, bool) {
 // children on that cluster.
 type selectorOf func(m member) (labels.Selector, error)
 
-// clusterSelectors asks each member of a group for the selector of its own
-// object. A member that can't tell is listed failing, with the reason: what
-// another cluster's object selects is never used in its place.
+// clusterSelectors tells how each member of a group is listed: by the selector
+// of its own object, asked when the member is listed and not before, so that
+// opening the view waits on no cluster. A member that can't tell is listed
+// failing, with the reason: what another cluster's object selects is never
+// used in its place.
 func clusterSelectors(g groupTarget, f selectorOf) internal.ClusterSelectors {
 	sels := make(internal.ClusterSelectors, len(g.Members))
 	for _, m := range g.Members {
-		// A cluster that can't tell now is asked again each time it is listed.
-		ask := func() (labels.Selector, error) {
+		sels[m.Cluster] = func() (labels.Selector, error) {
 			sel, err := f(m)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", errNoSelector, err)
@@ -58,12 +60,6 @@ func clusterSelectors(g groupTarget, f selectorOf) internal.ClusterSelectors {
 
 			return sel, nil
 		}
-		if !m.has() {
-			sels[m.Cluster] = internal.ClusterSelector{Err: fmt.Errorf("%w: cluster did not answer", errNoSelector), Retry: ask}
-			continue
-		}
-		sel, err := ask()
-		sels[m.Cluster] = internal.ClusterSelector{Labels: sel, Err: err, Retry: ask}
 	}
 
 	return sels
@@ -81,39 +77,17 @@ func groupChildrenCtx(path string, sels internal.ClusterSelectors) ContextFunc {
 	}
 }
 
-// noneSelects tells that no cluster has an object that selects anything.
-func noneSelects(sels internal.ClusterSelectors) bool {
-	for _, cs := range sels {
-		if cs.Err != nil || cs.Labels != labels.Nothing() {
-			return false
-		}
-	}
-
-	return len(sels) > 0
-}
-
 // groupChildrenView makes v a view of what hangs from the object of a group, on
-// every cluster that has it. It tells the user if no cluster selects anything,
-// and returns false.
-func groupChildrenView(app *App, g groupTarget, v ResourceViewer, f selectorOf) bool {
-	sels := clusterSelectors(g, f)
-	if noneSelects(sels) {
-		app.Flash().Warnf("No matching resources. %s does not select any", strings.TrimPrefix(g.Path, client.ClusterScope+"/"))
-
-		return false
-	}
-	v.SetContextFn(groupChildrenCtx(g.Path, sels))
+// every cluster that has it.
+func groupChildrenView(g groupTarget, v ResourceViewer, f selectorOf) {
+	v.SetContextFn(groupChildrenCtx(g.Path, clusterSelectors(g, f)))
 	ownNamespaceOf(v, g.Path)
-
-	return true
 }
 
 // showGroupChildren shows what hangs from the object of a group, on every
 // cluster that has it.
 func showGroupChildren(app *App, g groupTarget, v ResourceViewer, f selectorOf) {
-	if !groupChildrenView(app, g, v, f) {
-		return
-	}
+	groupChildrenView(g, v, f)
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)
 	}
@@ -139,7 +113,7 @@ func workloadSelector(sel *metav1.LabelSelector) (labels.Selector, error) {
 // Reading one cluster at a time...
 
 // showMembers opens a view of the object of a group on the first cluster that
-// has it, which steps to the other clusters with [ and ]. mk makes the model of
+// has it, which steps to the other clusters with tab and backtab. mk makes the model of
 // the view of the object, given its cluster qualified path.
 func showMembers(app *App, title string, g groupTarget, mk func(path string) model.ResourceViewer) {
 	have := g.have()
@@ -173,7 +147,7 @@ func yamlGroup(app *App, gvr *client.GVR, g groupTarget) {
 // cluster to the next.
 func (v *LiveView) stepKeys() {
 	v.actions.Bulk(ui.KeyMap{
-		ui.KeyLeftBracket:  ui.NewKeyAction("Prev Cluster", v.stepCmd(-1), true),
-		ui.KeyRightBracket: ui.NewKeyAction("Next Cluster", v.stepCmd(1), true),
+		tcell.KeyBacktab: ui.NewKeyAction("Prev Cluster", v.stepCmd(-1), true),
+		tcell.KeyTab:     ui.NewKeyAction("Next Cluster", v.stepCmd(1), true),
 	})
 }

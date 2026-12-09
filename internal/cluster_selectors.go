@@ -16,28 +16,14 @@ const KeyClusterSelectors ContextKey = "clusterSelectors"
 // table has picked it from the ClusterSelectors.
 const KeyClusterSelector ContextKey = "clusterSelector"
 
-// ClusterSelector is what a cluster of a group is listed with.
-type ClusterSelector struct {
-	// Labels selects what hangs from the object of the cluster.
-	Labels labels.Selector
-	// Err tells why the cluster can't be listed: what the object of it selects
-	// is not known. It is shown as the cluster failing, never as it having
-	// nothing, nor listed with another cluster's selector.
-	Err error
-	// Retry asks again what the object of the cluster selects, when Err is set:
-	// a cluster that could not tell when the view was opened is asked on every
-	// listing, and listed once it can.
-	Retry func() (labels.Selector, error)
-}
-
-// Resolve returns what the cluster is listed with now.
-func (s ClusterSelector) Resolve() (labels.Selector, error) {
-	if s.Err != nil && s.Retry != nil {
-		return s.Retry()
-	}
-
-	return s.Labels, s.Err
-}
+// ClusterSelector tells what a cluster of a group is listed with: the labels
+// that select what hangs from the object the cluster has. It is asked each time
+// the cluster is listed, by the listing and within its deadline, so that a
+// cluster that is slow to tell holds up no other, and one that could not tell
+// is listed once it can. An error is why the cluster can't be listed: it is
+// shown as the cluster failing, never as it having nothing, nor is it listed
+// with another cluster's selector.
+type ClusterSelector func() (labels.Selector, error)
 
 // ClusterSelectors is the selector each cluster of a group is listed with, by
 // cluster name. A cluster that is not in it is not listed.

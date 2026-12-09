@@ -572,7 +572,7 @@ A deployment, stateful set, daemon set, service or namespace that lives on sever
 | `enter`                      | The pods of every cluster that has it, each by what its own object selects. A cluster that can't be read is shown failing. On a namespace: uses it for the whole fleet |
 | `z` (deployments)            | The replica sets of every cluster                                                                       |
 | `l`, `p`, `Shift-M`          | Logs of the workload on every cluster (workloads, not services)                                         |
-| `d`, `y`                     | The first cluster that has it, titled `Describe(shop/api @alpha · 1/3)`. `]` and `[` step to the next and previous cluster |
+| `d`, `y`                     | The first cluster that has it, titled `Describe(shop/api @alpha · 1/3)`. `tab` and `shift-tab` step to the next and previous cluster |
 | `f`, `Shift-J`               | The first cluster that has a port-forward, or an owner                                                  |
 
 What changes a cluster (delete, edit, scale, restart, set image, port-forward, shell...) is refused on such a row with `<Action> acts on one cluster: Shift-G shows a row per cluster`, and nothing reaches any cluster. With a row per cluster, every action goes to the cluster of its row.
