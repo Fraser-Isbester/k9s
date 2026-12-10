@@ -840,9 +840,16 @@ func (l *flowLane) dropWatch() {
 func (l *flowLane) setMembers(pods []flow.PodInfo, synced bool) {
 	l.mx.Lock()
 	changed := !slices.Equal(l.pods, pods) || l.synced != synced
+	becameKnown := synced && !l.synced
 	l.pods, l.synced = slices.Clone(pods), synced
 	l.mx.Unlock()
 
+	if becameKnown {
+		// A source that reads the pods could not say anything before it knew
+		// them: it is asked again now, not at the next tick.
+		l.again.Store(true)
+		nudge(l.redo)
+	}
 	if changed {
 		l.f.signal()
 	}
@@ -922,6 +929,9 @@ func (l *flowLane) sample(parent context.Context, cl FlowCluster, sampler FlowSa
 
 	t := cl.Target(l.f.svc)
 	t.Cluster = cl.Ref()
+	l.mx.Lock()
+	t.Pods, t.PodsKnown = slices.Clone(l.pods), l.synced
+	l.mx.Unlock()
 	with := l.f.idsFor(t.Cluster.Name)
 	l.asked.Store(&with)
 	if l.f.idsFor(t.Cluster.Name) != with {
