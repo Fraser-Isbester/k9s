@@ -15,8 +15,10 @@ import (
 	"github.com/derailed/k9s/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 func podOf(name, app string) *unstructured.Unstructured {
@@ -88,6 +90,20 @@ func TestFleetGroupSelectors(t *testing.T) {
 		require.ErrorContains(t, status(t, ta, "west").Err, "object not read")
 		assert.Zero(t, e.cc["west"].RequestCount("/api/v1/pods")+e.cc["west"].RequestCount("/api/v1/namespaces/default/pods"),
 			"west was not asked with another's selector")
+	})
+
+	t.Run("a cluster whose object may not be read is denied", func(t *testing.T) {
+		e, ta := newEnv(t)
+		ctx := selecting(e.ctx(), internal.ClusterSelectors{
+			"east": sel("app", "web"),
+			"west": func() (labels.Selector, error) {
+				return nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", errors.New("no"))
+			},
+		})
+
+		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 1 }, "east's row")
+
+		assert.Equal(t, model.ClusterDenied, status(t, ta, "west").State)
 	})
 
 	t.Run("a cluster that could not tell is asked again, and listed once it can", func(t *testing.T) {

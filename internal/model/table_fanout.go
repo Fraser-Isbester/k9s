@@ -622,7 +622,9 @@ func (t *Table) fetchCluster(
 			if err != nil {
 				// What the object of the cluster selects is not known: the
 				// cluster is shown failing, and nothing is listed in its place.
-				done <- fetched{err: err}
+				// One the user may not read is denied, like its listing would be:
+				// what was listed of it before is not kept.
+				done <- fetched{err: err, denied: isDenied(err)}
 
 				return
 			}
