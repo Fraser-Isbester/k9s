@@ -143,6 +143,33 @@ func TestTableViewFilter(t *testing.T) {
 	assert.Equal(t, 5, v.GetRowCount())
 }
 
+// A filter is in force as the prompt closes, before the buffer tells of it:
+// the cursor moved right after is not sent back to the first row when it does.
+func TestTableViewFilterIsInForceAsThePromptCloses(t *testing.T) {
+	v := NewTable(client.NewGVR("test"))
+	require.NoError(t, v.Init(makeContext(t)))
+	v.SetModel(&mockTableModel{})
+	v.Refresh()
+	all := v.GetRowCount()
+
+	// Typed in the prompt: the buffer has it, and tells the table later.
+	v.CmdBuff().SetActive(true)
+	for _, r := range "r[12]" {
+		v.CmdBuff().Add(r)
+	}
+	require.Equal(t, all, v.GetRowCount(), "not told yet")
+
+	v.CmdBuff().SetActive(false)
+	require.Equal(t, 3, v.GetRowCount(), "two rows and the header, at once")
+	v.SelectRow(2, 0, true)
+
+	// What the buffer tells late, of the text on the way and of the last.
+	v.Table.Filter("r[1")
+	v.Table.Filter("r[12]")
+
+	assert.Equal(t, 2, v.GetSelectedRowIndex())
+}
+
 func TestTableViewSort(t *testing.T) {
 	v := NewTable(client.NewGVR("test"))
 	require.NoError(t, v.Init(makeContext(t)))

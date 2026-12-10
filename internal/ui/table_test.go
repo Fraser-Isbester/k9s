@@ -187,3 +187,27 @@ func TestTableFilterToldAgainKeepsTheCursor(t *testing.T) {
 	v.Filter("")
 	assert.Equal(t, 1, v.GetSelectedRowIndex(), "another filter starts at the top")
 }
+
+// A filter cleared with a refresh, then typed again, is a new one: the rows
+// shown in between were of no filter.
+func TestTableFilterTypedAgainAfterAClearStartsAtTheTop(t *testing.T) {
+	v := ui.NewTable(client.NewGVR("fred"))
+	v.Init(makeContext())
+	v.SetModel(new(mockModel))
+	data := makeTableData()
+	v.UpdateUI(v.Update(data, false), data)
+
+	v.CmdBuff().SetActive(true)
+	require.True(t, v.FilterInput('e'))
+	v.CmdBuff().SetActive(false)
+
+	v.CmdBuff().ClearText(false)
+	data = makeTableData()
+	v.UpdateUI(v.Update(data, false), data)
+	v.SelectRow(2, 0, true)
+
+	v.CmdBuff().SetText("e", "", true)
+	v.Filter("e")
+
+	assert.Equal(t, 1, v.GetSelectedRowIndex())
+}
