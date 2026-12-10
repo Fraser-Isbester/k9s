@@ -685,6 +685,9 @@ func (t *Table) Decorate(data *model1.TableData, hasMetrics bool) {
 // Update table content.
 func (t *Table) Update(data *model1.TableData, hasMetrics bool) *model1.TableData {
 	t.Decorate(data, hasMetrics)
+	// The rows about to be shown are narrowed by what the buffer holds now: a
+	// filter cleared and typed again is then one that changed.
+	t.shownFilter, t.filterShown = t.cmdBuff.GetText(), true
 
 	return t.filtered(data)
 }
