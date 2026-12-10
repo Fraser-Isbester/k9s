@@ -146,7 +146,7 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	switch {
 	case errors.Is(err, client.ErrMetricsPending):
 		// Not an answer yet: the caller may still hold a good one.
-		return pending(&t, flow.BasisRequests, src)
+		return pending(&t, flow.BasisRequests, src, "")
 	case err != nil:
 		return failed(&t, flow.BasisRequests, src, err)
 	case len(aa) != len(qq):

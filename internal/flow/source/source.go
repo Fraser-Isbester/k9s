@@ -35,6 +35,12 @@ type Target struct {
 	MeshIDUnique bool
 	// HasProm is true if the cluster's metrics source can run queries.
 	HasProm bool
+	// Pods are the pods of the service on the cluster, as its caches know them.
+	// They are only meaningful if PodsKnown.
+	Pods []flow.PodInfo
+	// PodsKnown is false while the caches that tell the pods are not synced:
+	// no pods then is not a service without pods.
+	PodsKnown bool
 	// StaleAfter is how long the source serves its last good answer when it
 	// fails or is slow. Past it, nothing it said holds.
 	StaleAfter time.Duration
@@ -77,8 +83,19 @@ func failed(t *Target, b flow.Basis, source string, err error) flow.Sample {
 	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LaneFailed, Reason: reasonOf(err), Source: source}
 }
 
+// PendingError is what a probe returns when it can not tell yet, and why: the
+// lane is pending with Why, and nothing else is tried.
+type PendingError struct{ Why string }
+
+// Error implements error.
+func (e *PendingError) Error() string { return e.Why }
+
 // pending is the sample of a source that has not answered yet: whoever holds a
 // good one may keep showing it.
-func pending(t *Target, b flow.Basis, source string) flow.Sample {
-	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LanePending, Reason: slow, Source: source}
+func pending(t *Target, b flow.Basis, source, why string) flow.Sample {
+	if why == "" {
+		why = slow
+	}
+
+	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LanePending, Reason: why, Source: source}
 }

@@ -67,7 +67,7 @@ var mxGV = schema.GroupVersion{Group: "metrics.k8s.io", Version: "v1beta1"}
 // metrics-server would.
 func (c *Cluster) EnableMetricsServer() {
 	verbs := metav1.Verbs{"get", "list"}
-	c.AddResource(metav1.APIResource{Name: "pods", Kind: "PodMetrics", Namespaced: true, Verbs: verbs}, mxGV)
+	c.AddResource(metav1.APIResource{Name: resPods, Kind: "PodMetrics", Namespaced: true, Verbs: verbs}, mxGV)
 	c.AddResource(metav1.APIResource{Name: "nodes", Kind: "NodeMetrics", Verbs: verbs}, mxGV)
 }
 

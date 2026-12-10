@@ -109,7 +109,26 @@ func (h *Harness) normalize(screen string) string {
 		screen = strings.ReplaceAll(screen, d, "/tmp/~")
 	}
 
-	return Normalize(screen)
+	screen = Normalize(screen)
+	if len(h.extra) == 0 {
+		return screen
+	}
+	lines := strings.Split(screen, "\n")
+	for i, l := range lines {
+		for _, m := range h.extra {
+			l = padMask(m, l)
+		}
+		lines[i] = strings.TrimRight(l, " ")
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// Mask makes goldens of this harness replace what matches re by with, keeping
+// the columns that follow in place, as the masks of Normalize do. It is for the
+// figures of a screen that are measured by the clock and so never the same twice.
+func (h *Harness) Mask(re, with string) {
+	h.extra = append(h.extra, mask{regexp.MustCompile(re), with})
 }
 
 // Golden compares the normalised screen with testdata/<name>.golden. It keeps

@@ -79,6 +79,7 @@ type Harness struct {
 	Dir string
 
 	t       testing.TB
+	extra   []mask
 	sock    string
 	cols    int
 	rows    int
