@@ -73,14 +73,18 @@ func TestGroupedTableFoldsTheClusters(t *testing.T) {
 		return i
 	}
 	assert.Equal(t, "CLUSTERS", hdr[idx("CLUSTERS")].Name)
-	assert.True(t, hdr[idx("CLUSTERS")].Clusters)
+	assert.False(t, hdr[idx("CLUSTERS")].Wide, "the count is shown")
+	assert.True(t, hdr[idx("CLUSTER-NAMES")].Wide)
+	assert.True(t, hdr[idx("BY-CLUSTER")].Wide)
 	assert.Equal(t, "AGE", hdr[len(hdr)-1].Name, "the clusters are behind what names the object")
+	assert.Less(t, idx("NAME"), idx("CLUSTERS"))
 	_, ok := hdr.IndexOf("CLUSTER", true)
 	assert.False(t, ok)
 
 	web, ok := ta.FindRow(groupID("web"))
 	require.True(t, ok)
-	assert.Equal(t, "east|west|north", web.Row.Fields[idx("CLUSTERS")])
+	assert.Equal(t, "3", web.Row.Fields[idx("CLUSTERS")])
+	assert.Equal(t, "east|west|north", web.Row.Fields[idx("CLUSTER-NAMES")])
 	assert.Equal(t, "east(2/2)|west(1/2)|north(0/2)", web.Row.Fields[idx("BY-CLUSTER")])
 	assert.Equal(t, "3/6", web.Row.Fields[idx("READY")])
 	assert.Equal(t, "3", web.Row.Fields[idx("AVAILABLE")])
@@ -88,7 +92,8 @@ func TestGroupedTableFoldsTheClusters(t *testing.T) {
 
 	db, ok := ta.FindRow(groupID("db"))
 	require.True(t, ok)
-	assert.Equal(t, "east", db.Row.Fields[idx("CLUSTERS")])
+	assert.Equal(t, "1", db.Row.Fields[idx("CLUSTERS")])
+	assert.Equal(t, "east", db.Row.Fields[idx("CLUSTER-NAMES")])
 
 	mm, ok := ta.GroupMembers(groupID("db"))
 	require.True(t, ok)
@@ -124,7 +129,8 @@ func TestGroupedTableIsToggledByTheKey(t *testing.T) {
 
 	waitRows(e.ctx(), t, ta, 2)
 	assert.False(t, ta.Grouped())
-	assert.Equal(t, "CLUSTER", ta.Header()[0].Name)
+	assert.Equal(t, "NAMESPACE", ta.Header()[0].Name)
+	assert.Positive(t, ta.Header().ClusterColIndex())
 }
 
 func TestGroupedTableNeedsSeveralClusters(t *testing.T) {

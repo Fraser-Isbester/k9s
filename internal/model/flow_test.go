@@ -457,6 +457,21 @@ func (e *flowEnv) tickUntil(c *fakeFlowCluster, n int, ok func(*source.Target) b
 	return source.Target{}
 }
 
+// tickUntilClosed ticks until c is closed.
+func (e *flowEnv) tickUntilClosed(c <-chan struct{}, n int) {
+	e.t.Helper()
+
+	for range 50 {
+		select {
+		case <-c:
+			return
+		case <-time.After(200 * time.Millisecond):
+			e.tick(n)
+		}
+	}
+	require.FailNow(e.t, "never asked")
+}
+
 // targetWithin returns the first target a cluster is sampled with within d that
 // satisfies ok.
 func targetWithin(c *fakeFlowCluster, d time.Duration, ok func(*source.Target) bool) (source.Target, bool) {
@@ -649,11 +664,15 @@ func TestFlowAnswerOfAnUnboundSourceIsDropped(t *testing.T) {
 	e.settleUntil(func(s *flow.Snapshot) bool { l := lane(s, "alpha"); return l != nil && l.State == flow.LaneLive })
 
 	mode.Store(blocked)
-	e.clk.blockUntil(t, 2)
-	e.clk.advance(5 * time.Second)
-	<-entered
+	// Released on any way out: a sample left blocked would hold the model's
+	// shutdown, and the test with it.
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	// Ticked until the lane asks: the lane may not have armed its timer yet
+	// when the first tick goes by, and would then never be asked.
+	e.tickUntilClosed(entered, 2)
 	a.rebind()
-	close(release)
+	unblock()
 	e.tickUntil(a, 2, func(*source.Target) bool { return a.samplers.Load() > 1 })
 	s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LanePending })
 

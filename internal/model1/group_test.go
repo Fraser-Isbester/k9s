@@ -92,6 +92,54 @@ func TestWithClusterCol(t *testing.T) {
 	assert.Equal(t, 2, pos, "never behind AGE")
 }
 
+func TestClusterColPos(t *testing.T) {
+	uu := map[string]struct {
+		hdr  model1.Header
+		want int
+		e    int
+	}{
+		"before-age":       {model1.Header{{Name: "NAME"}, {Name: "A"}, {Name: "AGE"}}, -1, 2},
+		"last-without-age": {model1.Header{{Name: "NAME"}, {Name: "A"}}, -1, 2},
+		"age-not-last":     {model1.Header{{Name: "NAME"}, {Name: "AGE"}, {Name: "B"}}, -1, 1},
+		"view-first":       {model1.Header{{Name: "NAME"}, {Name: "A"}, {Name: "AGE"}}, 0, 0},
+		"view-middle":      {model1.Header{{Name: "NAME"}, {Name: "A"}, {Name: "AGE"}}, 1, 1},
+		"view-past-end":    {model1.Header{{Name: "NAME"}, {Name: "A"}}, 9, 2},
+		"empty":            {nil, -1, 0},
+	}
+	for k, u := range uu {
+		t.Run(k, func(t *testing.T) {
+			hh := []model1.Header{u.hdr}
+			un, dst := model1.UnionHeaders(hh)
+			hdr, pos := model1.WithClusterCol(un, dst, hh, u.want, model1.HeaderColumn{Name: model1.ClusterColName})
+			assert.Equal(t, u.e, pos)
+			assert.Equal(t, model1.ClusterColName, hdr[pos].Name)
+		})
+	}
+}
+
+func TestClusterColIndex(t *testing.T) {
+	assert.Equal(t, -1, model1.Header{{Name: "NAME"}}.ClusterColIndex())
+	assert.Equal(t, 2, model1.Header{{Name: "NAME"}, {Name: "A"}, {Name: model1.ClusterColName}, {Name: "AGE"}}.ClusterColIndex())
+	assert.Equal(t, 1, model1.Header{{Name: "NAME"}, {Name: model1.ClustersColName}}.ClusterColIndex())
+	// A resource with a CLUSTERS column of its own, in a table of a row per cluster.
+	assert.Equal(t, 2, model1.Header{{Name: "NAME"}, {Name: model1.ClustersColName}, {Name: model1.ClusterColName}}.ClusterColIndex())
+	assert.True(t, model1.Header{{Name: "NAME"}, {Name: model1.ClusterColName}}.IsClusterHeader())
+	assert.False(t, model1.Header{{Name: "NAME"}}.IsClusterHeader())
+}
+
+func TestClusterCount(t *testing.T) {
+	assert.Equal(t, "3", model1.ClusterCount(3, false))
+	assert.Equal(t, "3?", model1.ClusterCount(3, true))
+	assert.Equal(t, "0?", model1.ClusterCount(0, true))
+}
+
+func TestCapNames(t *testing.T) {
+	assert.Equal(t, "a|b", model1.CapNames([]string{"a", "b"}))
+	assert.Equal(t, "a|b|c|d|e", model1.CapNames([]string{"a", "b", "c", "d", "e"}))
+	assert.Equal(t, "a|b|c|d|e|+1", model1.CapNames([]string{"a", "b", "c", "d", "e", "f"}))
+	assert.Empty(t, model1.CapNames(nil))
+}
+
 func TestUnknownIsNotAbsent(t *testing.T) {
 	present := []bool{true, false, true}
 

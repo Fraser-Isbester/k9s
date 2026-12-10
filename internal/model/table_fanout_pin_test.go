@@ -46,11 +46,12 @@ func TestFleetPinnedToOneCluster(t *testing.T) {
 	}, "only west is listed")
 
 	td := ta.Peek()
-	assert.Equal(t, model1.ClusterColName, td.Header()[0].Name)
+	cc := td.Header().ClusterColIndex()
+	require.GreaterOrEqual(t, cc, 1, "the cluster is not what a row starts with")
 	assert.Equal(t, []string{client.ClusterFQN("west", "default/web")}, ids(td))
 	td.RowsRange(func(_ int, re model1.RowEvent) bool {
 		assert.Equal(t, "west", re.Row.Cluster)
-		assert.Equal(t, "west", re.Row.Fields[0])
+		assert.Equal(t, "west", re.Row.Fields[cc])
 		return true
 	})
 	assert.Equal(t, []string{"west"}, clusterNames(ta))

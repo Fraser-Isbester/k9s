@@ -77,13 +77,28 @@ func TestGroupedDeploymentsLook(t *testing.T) {
 	}
 }
 
+// The clusters of a grouped row are a count; wide mode names them.
+func TestGroupedDeploymentsNameTheClustersWhenWide(t *testing.T) {
+	h := groupedDeploys(t, 200, 50)
+
+	s := h.Screen()
+	assert.NotContains(t, s, "CLUSTER-NAMES")
+	assert.NotContains(t, s, "alpha|bravo")
+
+	h.Press("Ctrl-W")
+	s = h.WaitFor("CLUSTER-NAMES")
+	assert.Contains(t, s, "BY-CLUSTER")
+	assert.Contains(t, s, "alpha|bravo|charlie")
+	assert.Contains(t, s, "alpha(3/3)|bravo(2/3)|charlie(2/2)")
+}
+
 // Shift-G brings back a row per cluster, and again a row per object.
 func TestShiftGTogglesTheRows(t *testing.T) {
 	h := groupedDeploys(t, 200, 50)
 
 	h.Press("Shift-G")
 	s := h.WaitUntil("a row per cluster", func(s string) bool {
-		return strings.Contains(s, "CLUSTER ") && strings.Count(s, "│ alpha") >= 2
+		return strings.Contains(s, "CLUSTER ") && strings.Count(s, " alpha ") >= 3
 	})
 	assert.NotContains(t, s, "CLUSTERS")
 	h.WaitFor("Rows are shown per cluster")
@@ -101,7 +116,7 @@ func TestFleetModeOffRestoresTheRows(t *testing.T) {
 	h.Type(":fleet mode off\n")
 	h.WaitFor("Rows are shown per cluster")
 	h.WaitUntil("a row per cluster", func(s string) bool {
-		return strings.Contains(s, "CLUSTER ") && strings.Count(s, "│ alpha") >= 2
+		return strings.Contains(s, "CLUSTER ") && strings.Count(s, " alpha ") >= 3
 	})
 	cfg, err := os.ReadFile(filepath.Join(h.Dir, "config", "config.yaml"))
 	require.NoError(t, err)

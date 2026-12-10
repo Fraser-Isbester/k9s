@@ -16,7 +16,6 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fakecluster"
-	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/tcell/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,7 +83,8 @@ func TestHelmListsEveryCluster(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{pathOf(cA, "default/rel-alpha"), pathOf(cB, "default/rel-beta")}, rowIDs(b))
 	hdr := b.GetModel().Peek().Header()
-	assert.Equal(t, model1.ClusterColName, hdr[0].Name)
+	assert.Positive(t, hdr.ClusterColIndex(), "the cluster is not what a row starts with")
+	assert.True(t, hdr.IsClusterHeader())
 	b.UpdateTitle()
 	assert.NotContains(t, b.GetTitle(), "@", "it is not about one cluster")
 }

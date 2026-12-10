@@ -128,17 +128,14 @@ type GPU struct {
 }
 
 // Header returns a header row. The cluster column is for entries of a fleet,
-// which the rows rendered before it tell.
+// which the rows rendered before it tell. It goes before the age.
 func (g *GPU) Header(string) model1.Header {
-	h := make(model1.Header, 0, 13)
-	if g.fleet.Load() {
-		h = append(h, model1.HeaderColumn{Name: model1.ClusterColName})
-	}
+	h := make(model1.Header, 0, 14)
 	// A reading that is not known is blank in the cell and shown as n/a. It
 	// sorts after the readings that are known, whichever way they are sorted.
 	right := model1.Attrs{Align: tview.AlignRight, Decorator: naIfBlank, NALast: true}
 
-	return append(h,
+	h = append(h,
 		model1.HeaderColumn{Name: colNode},
 		model1.HeaderColumn{Name: colGPU, Attrs: right},
 		model1.HeaderColumn{Name: colModel},
@@ -150,8 +147,12 @@ func (g *GPU) Header(string) model1.Header {
 		model1.HeaderColumn{Name: colNamespace},
 		model1.HeaderColumn{Name: colPod},
 		model1.HeaderColumn{Name: colIdle},
-		model1.HeaderColumn{Name: colAge, Attrs: model1.Attrs{Time: true, Align: tview.AlignRight}},
 	)
+	if g.fleet.Load() {
+		h = append(h, model1.HeaderColumn{Name: model1.ClusterColName})
+	}
+
+	return append(h, model1.HeaderColumn{Name: colAge, Attrs: model1.Attrs{Time: true, Align: tview.AlignRight}})
 }
 
 // Render renders a GPU to screen.
@@ -167,7 +168,6 @@ func (g *GPU) Render(o any, _ string, r *model1.Row) error {
 	r.Fields = make(model1.Fields, 0, 13)
 	if e.Fleet {
 		r.Cluster = e.Name
-		r.Fields = append(r.Fields, e.Cluster)
 	}
 	node := e.Node
 	if e.NodeUnmatched {
@@ -178,7 +178,8 @@ func (g *GPU) Render(o any, _ string, r *model1.Row) error {
 		r.Fields = append(r.Fields, node, fmt.Sprintf("%d/%d", e.Allocated, e.Devices), e.Model,
 			gpuPercent(e.Have&client.GPUUtil != 0, e.Util), gpuMem(e), gpuMemPercent(e),
 			gpuTemp(e), gpuPower(e), count(e.Namespaces, "ns", e.Namespace), count(e.Pods, "pods", e.Pod),
-			groupIdle(e), gpuAge(e))
+			groupIdle(e))
+		g.finish(r, e)
 
 		return nil
 	}
@@ -198,9 +199,19 @@ func (g *GPU) Render(o any, _ string, r *model1.Row) error {
 	}
 	r.Fields = append(r.Fields, node, idx, e.Model,
 		gpuPercent(e.Have&client.GPUUtil != 0, e.Util), gpuMem(e), gpuMemPercent(e),
-		gpuTemp(e), gpuPower(e), e.Namespace, pod, idle, gpuAge(e))
+		gpuTemp(e), gpuPower(e), e.Namespace, pod, idle)
+	g.finish(r, e)
 
 	return nil
+}
+
+// finish adds to the fields of a row what ends it: the cluster, if the entry is
+// of a fleet, and the age.
+func (*GPU) finish(r *model1.Row, e *GPUEntry) {
+	if e.Fleet {
+		r.Fields = append(r.Fields, e.Cluster)
+	}
+	r.Fields = append(r.Fields, gpuAge(e))
 }
 
 // ColorerFunc colors a GPU row with the default thresholds.
