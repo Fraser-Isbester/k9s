@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
@@ -143,6 +144,31 @@ func TestGroupSelectorsOfAFleetOfOne(t *testing.T) {
 		require.False(t, ta.FansOut(ctx))
 		eventually(t, func() bool { return ta.Refresh(ctx) == nil && ta.RowCount() == 1 }, "only what the object selects")
 		assert.Equal(t, []string{"default/web"}, ids(ta.Peek()))
+	})
+
+	t.Run("a selector that changed is followed at once", func(t *testing.T) {
+		e, ta := newEnv(t)
+		var app atomic.Value
+		app.Store("web")
+		ctx := selecting(e.ctx(), internal.ClusterSelectors{"east": func() (labels.Selector, error) {
+			return labels.SelectorFromSet(labels.Set{"app": app.Load().(string)}), nil
+		}})
+		// Watched, so that a listing is kept while nothing is told to change.
+		wctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		require.NoError(t, ta.Watch(wctx))
+		eventually(t, func() bool { return ta.RowCount() == 1 }, "what the object selects")
+		require.Equal(t, []string{"default/web"}, ids(ta.Peek()))
+		// Refreshed until the listing is one that is kept.
+		for range 5 {
+			require.NoError(t, ta.Refresh(ctx))
+			time.Sleep(100 * time.Millisecond)
+		}
+
+		app.Store("db")
+		require.NoError(t, ta.Refresh(ctx))
+
+		assert.Equal(t, []string{"default/db"}, ids(ta.Peek()), "a listing kept is not of what is selected now")
 	})
 
 	t.Run("a cluster of no member is not listed whole", func(t *testing.T) {

@@ -102,6 +102,14 @@ func (t *Table) listMemoized(ctx context.Context, a dao.Accessor, src *listSourc
 	if _, ok := a.(dao.Watched); !ok || g == nil {
 		return t.list(ctx, a)
 	}
+	// What the object of a group selects is asked before a kept listing is
+	// taken for good: it is part of what the listing is of.
+	if f, ok := ctx.Value(internal.KeyFactory).(dao.Factory); ok {
+		var err error
+		if ctx, err = soleClusterSelector(ctx, f); err != nil {
+			return nil, err
+		}
+	}
 	ns := t.listNamespace()
 	fields, _ := ctx.Value(internal.KeyFields).(string)
 	key := fmt.Sprintf("%s\x00%s\x00%s\x00%t", ns, t.listSelector(ctx), fields, withObj)
