@@ -181,5 +181,9 @@ func TestTableFilterToldAgainKeepsTheCursor(t *testing.T) {
 	assert.Equal(t, 2, v.GetSelectedRowIndex(), "the same filter, told late")
 
 	v.Filter("")
+	assert.Equal(t, 2, v.GetSelectedRowIndex(), "an older text told late: the rows are still narrowed by what the buffer holds")
+
+	v.CmdBuff().ClearText(false)
+	v.Filter("")
 	assert.Equal(t, 1, v.GetSelectedRowIndex(), "another filter starts at the top")
 }

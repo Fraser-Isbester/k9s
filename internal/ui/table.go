@@ -599,7 +599,11 @@ func (t *Table) FilterInput(r rune) bool {
 // The buffer tells of a filter a moment after it was typed, when the rows are
 // already narrowed by it: the cursor has been where the user put it since, and
 // is left there.
-func (t *Table) Filter(text string) {
+//
+// The rows are narrowed by what the buffer holds now, whatever text it tells
+// of: one told late, of what was typed on the way, changes nothing either.
+func (t *Table) Filter(string) {
+	text := t.cmdBuff.GetText()
 	same := t.filterShown && text == t.shownFilter
 	t.shownFilter, t.filterShown = text, true
 	if !same {
