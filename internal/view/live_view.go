@@ -193,7 +193,12 @@ func (*LiveView) BufferChanged(_, _ string) {}
 
 // BufferCompleted indicates input was accepted.
 func (v *LiveView) BufferCompleted(text, _ string) {
-	v.model.Filter(text)
+	// On the UI routine: the buffer tells from one of its own a moment after
+	// a key, and the model is another once the user has stepped to the next
+	// cluster.
+	v.app.QueueUpdateDraw(func() {
+		v.model.Filter(text)
+	})
 }
 
 // BufferActive indicates the buff activity changed.
