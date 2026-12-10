@@ -230,7 +230,8 @@ func TestShowPortForwardsPinnedToRowCluster(t *testing.T) {
 		pathOf(cA, "default/web|c|9091:80"), pathOf(cB, "default/web|c|9090:80"),
 	}, rowIDs(b))
 	hdr := b.GetModel().Peek().Header()
-	assert.Equal(t, model1.ClusterColName, hdr[0].Name)
+	assert.Positive(t, hdr.ClusterColIndex(), "the cluster is not what a row starts with")
+	assert.True(t, hdr.IsClusterHeader())
 }
 
 func TestDeletePortForwardActsOnRowCluster(t *testing.T) {

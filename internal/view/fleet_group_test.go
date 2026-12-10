@@ -504,14 +504,17 @@ func groupTable(rows int, names ...string) *model1.TableData {
 	for _, n := range names {
 		hdr = append(hdr, model1.HeaderColumn{Name: n})
 	}
-	hdr = append(hdr, model1.HeaderColumn{Name: model1.ClustersColName}, model1.HeaderColumn{Name: "BY-CLUSTER"})
+	hdr = append(hdr,
+		model1.HeaderColumn{Name: model1.ClustersColName},
+		model1.HeaderColumn{Name: model1.ClusterNamesColName, Attrs: model1.Attrs{Wide: true}},
+		model1.HeaderColumn{Name: model1.ByClusterColName, Attrs: model1.Attrs{Wide: true}})
 	re := model1.NewRowEvents(rows)
 	for i := range rows {
 		f := model1.Fields{fmt.Sprintf("deployment-%03d", i)}
 		for range names {
 			f = append(f, "1")
 		}
-		f = append(f, "alpha|bravo|charlie", "alpha(1/1)|bravo(1/1)|charlie(1/1)")
+		f = append(f, "3", "alpha|bravo|charlie", "alpha(1/1)|bravo(1/1)|charlie(1/1)")
 		re.Add(&model1.RowEvent{Row: model1.Row{ID: groupIDOf(fmt.Sprintf("default/d%03d", i)), Fields: f}})
 	}
 
@@ -536,14 +539,14 @@ func TestGroupFitMeasuresOnlyWhatChanges(t *testing.T) {
 	data := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
 
 	f.invalidate()
-	f.fit(data, 60)
+	f.fit(data, 50)
 	assert.Equal(t, 1, f.measured)
-	assert.Equal(t, []string{"AVAILABLE", "BY-CLUSTER"}, hiddenNames(data.Header()), "clusters stay")
+	assert.Equal(t, []string{"AVAILABLE"}, hiddenNames(data.Header()), "clusters stay")
 
 	for range 5 {
 		next := groupTable(50, "READY", "UP-TO-DATE", "AVAILABLE", "AGE")
-		f.fit(next, 60)
-		assert.Equal(t, []string{"AVAILABLE", "BY-CLUSTER"}, hiddenNames(next.Header()))
+		f.fit(next, 50)
+		assert.Equal(t, []string{"AVAILABLE"}, hiddenNames(next.Header()))
 	}
 	assert.Equal(t, 1, f.measured, "events measure nothing")
 

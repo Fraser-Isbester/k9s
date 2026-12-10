@@ -4,7 +4,6 @@
 package model
 
 import (
-	"math"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ func TestFoldSpecComesFromTheResource(t *testing.T) {
 	assert.Contains(t, spec.Aggs, "UP-TO-DATE")
 	assert.Contains(t, spec.Aggs, "AVAILABLE")
 	assert.Equal(t, "READY", spec.Breakdown)
-	assert.Equal(t, math.MaxInt32, spec.ClusterPos, "the clusters go before the age, unless the view says")
+	assert.Negative(t, spec.ClusterPos, "the clusters go before the age, unless the view says")
 
 	assert.Equal(t, 0, ta.foldSpec(&fleetgroup.Spec{}, 0).ClusterPos, "a view may start with the clusters")
 

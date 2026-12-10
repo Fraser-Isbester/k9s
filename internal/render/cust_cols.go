@@ -354,7 +354,8 @@ func jqParse(spec string, o map[string]any) (string, bool) {
 // position is -1 if the view does not name the column.
 //
 // The cluster column is not a resource column: a table merged across a fleet
-// always carries it, ahead of any custom column unless the view repositions it.
+// always carries it, behind the custom columns but for AGE unless the view
+// repositions it.
 func WithoutClusterCol(vs *config.ViewSetting) (out *config.ViewSetting, pos int) {
 	pos = -1
 	if vs == nil {

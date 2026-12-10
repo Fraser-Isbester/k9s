@@ -47,17 +47,34 @@ func UnionHeaders(hh []Header) (union Header, dst [][]int) {
 	return ageLast(union, maps, hh)
 }
 
-// WithClusterCol returns the header of a merged table: the union of the headers
-// given with the column col added at index want if the view setting named it
-// (which pos is), else at the front. It never lands behind an AGE column that
-// ends the union. The columns of dst are moved along.
-func WithClusterCol(union Header, dst [][]int, hh []Header, want int, col HeaderColumn) (hdr Header, pos int) {
-	if want > 0 {
-		pos = min(want, len(union))
+// ClusterColPos tells where the cluster column goes in the union of the headers
+// given. want is what the view setting says: an index, or negative if it says
+// nothing. By default the column goes before AGE, or last if there is none, so
+// that what names an object starts its row. It never lands behind an AGE column
+// that ends the union.
+func ClusterColPos(union Header, hh []Header, want int) int {
+	ai, hasAge := union.IndexOf(ageCol, true)
+	pos := len(union)
+	if want < 0 {
+		if hasAge {
+			pos = ai
+		}
+
+		return pos
 	}
-	if ai, ok := union.IndexOf(ageCol, true); ok && ai == len(union)-1 && AgeIsLast(hh) {
+	pos = min(want, len(union))
+	if hasAge && ai == len(union)-1 && AgeIsLast(hh) {
 		pos = min(pos, ai)
 	}
+
+	return pos
+}
+
+// WithClusterCol returns the header of a merged table: the union of the headers
+// given with the column col added where ClusterColPos says, which pos is. The
+// columns of dst are moved along.
+func WithClusterCol(union Header, dst [][]int, hh []Header, want int, col HeaderColumn) (hdr Header, pos int) {
+	pos = ClusterColPos(union, hh, want)
 	hdr = make(Header, 0, len(union)+1)
 	hdr = append(hdr, union[:pos]...)
 	hdr = append(hdr, col)

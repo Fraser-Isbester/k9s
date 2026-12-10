@@ -13,6 +13,7 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model1"
+	"github.com/derailed/tview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,18 +72,22 @@ func TestGroupsOneRowPerObject(t *testing.T) {
 	for i, c := range out.Header {
 		names[i] = c.Name
 	}
-	assert.Equal(t, []string{"CLUSTERS", "BY-CLUSTER", "NAMESPACE", "NAME", "READY", "TYPE", "AGE"}, names)
-	assert.True(t, out.Header[0].Clusters)
-	assert.True(t, out.Header[1].Clusters)
+	assert.Equal(t, []string{"CLUSTERS", "CLUSTER-NAMES", "BY-CLUSTER", "NAMESPACE", "NAME", "READY", "TYPE", "AGE"}, names)
+	assert.False(t, out.Header[0].Wide, "the count is shown")
+	assert.Equal(t, tview.AlignRight, out.Header[0].Align)
+	for _, c := range out.Header[1:3] {
+		assert.True(t, c.Clusters)
+		assert.True(t, c.Wide, "the names are for wide tables")
+	}
 
 	rows := byID(out.Upserts)
 	web := rows[GroupID(Key{NS: "default", Name: "web"})]
-	assert.Equal(t, model1.Fields{"east|west|north?", "east(3/3)|west(2/3)|north(?)", "default", "web", "5/6?", "ClusterIP", "20d"}, web.Fields)
+	assert.Equal(t, model1.Fields{"2?", "east|west|north?", "east(3/3)|west(2/3)|north(?)", "default", "web", "5/6?", "ClusterIP", "20d"}, web.Fields)
 	assert.Equal(t, epoch.Add(-20*24*time.Hour), web.Age, "oldest")
 	assert.Empty(t, web.Cluster)
 
 	db := rows[GroupID(Key{NS: "default", Name: "db"})]
-	assert.Equal(t, model1.Fields{"east|north?", "east(1/1)|north(?)", "default", "db", "1/1?", "ClusterIP", "3d"}, db.Fields)
+	assert.Equal(t, model1.Fields{"1?", "east|north?", "east(1/1)|north(?)", "default", "db", "1/1?", "ClusterIP", "3d"}, db.Fields)
 }
 
 func TestMembers(t *testing.T) {
@@ -118,7 +123,7 @@ func TestDefaultNeverSums(t *testing.T) {
 	out := g.Update([]Part{mk("a", "1"), mk("b", "2"), mk("c", "2")})
 
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, model1.Fields{"a|b|c", "d", "x", "1|2|2"}, out.Upserts[0].Fields)
+	assert.Equal(t, model1.Fields{"3", "a|b|c", "d", "x", "1|2|2"}, out.Upserts[0].Fields)
 }
 
 func TestUnchangedPartsCostNothing(t *testing.T) {
@@ -156,7 +161,7 @@ func TestDeltaTouchesOnlyItsRows(t *testing.T) {
 
 	require.Len(t, out.Upserts, 1)
 	assert.Equal(t, GroupID(Key{NS: "d", Name: "w007"}), out.Upserts[0].ID)
-	assert.Equal(t, "east(0/1)|west(1/1)", out.Upserts[0].Fields[1])
+	assert.Equal(t, "east(0/1)|west(1/1)", out.Upserts[0].Fields[2])
 	assert.Empty(t, out.Deleted)
 	assert.Equal(t, 1, g.stats.deltas)
 	assert.Equal(t, 0, g.stats.diffs)
@@ -176,7 +181,7 @@ func TestDeltaTouchesOnlyItsRows(t *testing.T) {
 	assert.Empty(t, out.Deleted, "w000 is still on west")
 	assert.Equal(t, 1, g.stats.aggregated)
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, "west", out.Upserts[0].Fields[0])
+	assert.Equal(t, "west", out.Upserts[0].Fields[1])
 }
 
 func TestDeltaOfTheLastRowScansNothing(t *testing.T) {
@@ -199,7 +204,7 @@ func TestDeltaOfTheLastRowScansNothing(t *testing.T) {
 
 	require.Len(t, out.Upserts, 1)
 	assert.Equal(t, GroupID(Key{NS: "d", Name: "w499"}), out.Upserts[0].ID)
-	assert.Equal(t, "east(0/1)", out.Upserts[0].Fields[1])
+	assert.Equal(t, "east(0/1)", out.Upserts[0].Fields[2])
 	assert.Equal(t, 1, g.stats.compared)
 }
 
@@ -234,8 +239,8 @@ func TestClusterStateChangeMarksItsRows(t *testing.T) {
 	assert.False(t, out.Reset)
 	assert.Empty(t, out.Deleted)
 	require.Len(t, out.Upserts, 1, "the row says west is stale")
-	assert.Equal(t, "east|west~", out.Upserts[0].Fields[0])
-	assert.Equal(t, "east(1/1)|west(1/1~)", out.Upserts[0].Fields[1])
+	assert.Equal(t, "east|west~", out.Upserts[0].Fields[1])
+	assert.Equal(t, "east(1/1)|west(1/1~)", out.Upserts[0].Fields[2])
 	mm, _ := g.Members(GroupID(Key{NS: "d", Name: "a"}))
 	assert.Equal(t, Stale, mm[1].State)
 	assert.Equal(t, Present, mm[0].State)
@@ -244,7 +249,7 @@ func TestClusterStateChangeMarksItsRows(t *testing.T) {
 	parts[1].State = PartListed
 	out = g.Update(parts)
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, "east|west", out.Upserts[0].Fields[0])
+	assert.Equal(t, "east|west", out.Upserts[0].Fields[1])
 }
 
 // A cluster that has no rows to show is not one that lacks the object.
@@ -260,24 +265,24 @@ func TestUnknownIsNotAbsent(t *testing.T) {
 	a := byID(out.Upserts)[id]
 
 	// west is listed and lacks a: it is not named. north is not known: it is.
-	assert.Equal(t, "east|north?", a.Fields[0])
-	assert.Equal(t, "east(1/1)|north(?)", a.Fields[1])
-	assert.Equal(t, "1/1?", a.Fields[4], "the total is of the clusters known, and says so")
-	assert.Equal(t, "ClusterIP", a.Fields[5], "values that agree stay as they are")
+	assert.Equal(t, "east|north?", a.Fields[1])
+	assert.Equal(t, "east(1/1)|north(?)", a.Fields[2])
+	assert.Equal(t, "1/1?", a.Fields[5], "the total is of the clusters known, and says so")
+	assert.Equal(t, "ClusterIP", a.Fields[6], "values that agree stay as they are")
 
 	// Where values differ, a cluster that is absent is a dash and one unknown a mark.
 	parts[1] = part("west", 2, row("d", "a", "0/1", "NodePort", 1))
 	out = g.Update(parts)
 	a = byID(out.Upserts)[id]
-	assert.Equal(t, "east|west|north?", a.Fields[0])
-	assert.Equal(t, "ClusterIP|NodePort", a.Fields[5])
+	assert.Equal(t, "east|west|north?", a.Fields[1])
+	assert.Equal(t, "ClusterIP|NodePort", a.Fields[6])
 
 	// north is listed, and has nothing of it.
 	parts[2] = part("north", 1)
 	out = g.Update(parts)
 	a = byID(out.Upserts)[id]
-	assert.Equal(t, "east|west", a.Fields[0])
-	assert.Equal(t, "1/2", a.Fields[4])
+	assert.Equal(t, "east|west", a.Fields[1])
+	assert.Equal(t, "1/2", a.Fields[5])
 }
 
 func TestClusterThatLeavesTakesItsRowsAndKeepsTheTable(t *testing.T) {
@@ -295,7 +300,7 @@ func TestClusterThatLeavesTakesItsRowsAndKeepsTheTable(t *testing.T) {
 	assert.False(t, out.Reset, "same columns: the table is not replaced")
 	assert.Equal(t, []string{GroupID(Key{NS: "d", Name: "w"})}, out.Deleted)
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, "east|west?", out.Upserts[0].Fields[0], "west is not known to lack it")
+	assert.Equal(t, "east|west?", out.Upserts[0].Fields[1], "west is not known to lack it")
 }
 
 func TestHeaderChangeStartsOver(t *testing.T) {
@@ -324,7 +329,7 @@ func TestClusterSetChangeStartsOver(t *testing.T) {
 
 	assert.True(t, out.Reset)
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, "east|west", out.Upserts[0].Fields[0])
+	assert.Equal(t, "east|west", out.Upserts[0].Fields[1])
 }
 
 func TestAliasesNameClusters(t *testing.T) {
@@ -336,8 +341,8 @@ func TestAliasesNameClusters(t *testing.T) {
 		part("west", 1, row("d", "a", "2/2", "ClusterIP", 1)),
 	})
 
-	assert.Equal(t, "E|west", out.Upserts[0].Fields[0])
-	assert.Equal(t, "E(1/1)|west(2/2)", out.Upserts[0].Fields[1])
+	assert.Equal(t, "E|west", out.Upserts[0].Fields[1])
+	assert.Equal(t, "E(1/1)|west(2/2)", out.Upserts[0].Fields[2])
 	assert.False(t, spec.Same(testSpec))
 	assert.True(t, testSpec.Same(testSpec))
 }
@@ -352,7 +357,7 @@ func TestMissingColumnOfACluster(t *testing.T) {
 
 	require.Len(t, out.Upserts, 1)
 	// The cluster that has no AGE does not make the others differ.
-	assert.Equal(t, model1.Fields{"a|b", "d", "x", "1/1", "ClusterIP", "4d"}, out.Upserts[0].Fields)
+	assert.Equal(t, model1.Fields{"2", "a|b", "d", "x", "1/1", "ClusterIP", "4d"}, out.Upserts[0].Fields)
 }
 
 // A cluster that has the object but whose view leaves out a column that is
@@ -366,7 +371,7 @@ func TestTotalSaysWhatALackingClusterLeavesOut(t *testing.T) {
 	})
 
 	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, "2/3?", out.Upserts[0].Fields[4])
+	assert.Equal(t, "2/3?", out.Upserts[0].Fields[5])
 }
 
 // What a cluster that could not be listed is cached to lack is not known to be
@@ -386,9 +391,9 @@ func TestStaleClusterWithoutTheObjectIsUncertain(t *testing.T) {
 	out := g.Update(parts)
 
 	api := byID(out.Upserts)[id]
-	assert.Equal(t, "east|west?", api.Fields[0])
-	assert.Equal(t, "east(1/1)|west(?)", api.Fields[1])
-	assert.Equal(t, "1/1?", api.Fields[4], "the total is of east alone")
+	assert.Equal(t, "east|west?", api.Fields[1])
+	assert.Equal(t, "east(1/1)|west(?)", api.Fields[2])
+	assert.Equal(t, "1/1?", api.Fields[5], "the total is of east alone")
 	mm, ok := g.Members(id)
 	require.True(t, ok)
 	assert.Equal(t, Unknown, mm[1].State)
@@ -396,7 +401,7 @@ func TestStaleClusterWithoutTheObjectIsUncertain(t *testing.T) {
 	// Listed again, west tells.
 	parts[1] = part("west", 2)
 	out = g.Update(parts)
-	assert.Equal(t, "east", byID(out.Upserts)[id].Fields[0])
+	assert.Equal(t, "east", byID(out.Upserts)[id].Fields[1])
 	mm, _ = g.Members(id)
 	assert.Equal(t, Absent, mm[1].State)
 }
@@ -661,4 +666,59 @@ func TestGrouperHoldsNoPointerIntoTheRowsOfAPart(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, want, mm[0].Row.Age)
 	assert.Equal(t, client.FQN("d", "a"), mm[0].Row.ID)
+}
+
+// By default the count of clusters goes before the age, and what lists the
+// clusters follows it: a table starts with what names its objects.
+func TestClusterCountGoesBeforeTheAge(t *testing.T) {
+	spec := testSpec
+	spec.ClusterPos = -1
+	g := New(spec, []string{"east", "west"})
+	out := g.Update([]Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+	})
+
+	names := make([]string, len(out.Header))
+	for i, c := range out.Header {
+		names[i] = c.Name
+	}
+	assert.Equal(t, []string{"NAMESPACE", "NAME", "READY", "TYPE", "CLUSTERS", "CLUSTER-NAMES", "BY-CLUSTER", "AGE"}, names)
+	assert.Equal(t, model1.Fields{"d", "a", "2/2", "ClusterIP", "2", "east|west", "east(1/1)|west(1/1)", "1d"}, out.Upserts[0].Fields)
+}
+
+// A fleet of a hundred clusters does not make a hundred names.
+func TestClusterNamesAreCapped(t *testing.T) {
+	var (
+		names []string
+		parts []Part
+	)
+	for i := range 100 {
+		c := fmt.Sprintf("c%03d", i)
+		names = append(names, c)
+		parts = append(parts, part(c, 1, row("d", "a", "1/1", "ClusterIP", 1)))
+	}
+	g := New(testSpec, names)
+	out := g.Update(parts)
+
+	require.Len(t, out.Upserts, 1)
+	f := out.Upserts[0].Fields
+	assert.Equal(t, "100", f[0])
+	assert.Equal(t, "c000|c001|c002|c003|c004|+95", f[1])
+	assert.Equal(t, "c000(1/1)|c001(1/1)|c002(1/1)|c003(1/1)|c004(1/1)|+95", f[2])
+}
+
+// What counts is the clusters that have the object.
+func TestClusterCountSaysWhatItDoesNotKnow(t *testing.T) {
+	g := New(testSpec, []string{"east", "west", "north"})
+	id := GroupID(Key{NS: "d", Name: "a"})
+	parts := []Part{
+		part("east", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("west", 1, row("d", "a", "1/1", "ClusterIP", 1)),
+		part("north", 1),
+	}
+	assert.Equal(t, "2", byID(g.Update(parts).Upserts)[id].Fields[0])
+
+	parts[2] = Part{Cluster: "north", State: PartUnknown}
+	assert.Equal(t, "2?", byID(g.Update(parts).Upserts)[id].Fields[0])
 }

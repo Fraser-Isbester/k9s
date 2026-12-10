@@ -4,9 +4,11 @@
 package model1_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/stretchr/testify/assert"
 )
@@ -89,6 +91,60 @@ func TestLabelizeKeepsClusterColumn(t *testing.T) {
 	got, ok := l.FindRow(client.ClusterFQN("east", "ns/a"))
 	assert.True(t, ok)
 	assert.Equal(t, "east", got.Row.Cluster)
+}
+
+func TestLabelizeKeepsClusterColumnWhereItIs(t *testing.T) {
+	h := model1.Header{
+		{Name: "NAMESPACE"},
+		{Name: "NAME"},
+		{Name: "LABELS"},
+		{Name: model1.ClusterColName},
+		{Name: "AGE"},
+	}
+	re := model1.NewRowEvents(1)
+	ev := model1.NewRowEvent(model1.EventAdd, model1.Row{
+		ID:      client.ClusterFQN("east", "ns/a"),
+		Cluster: "east",
+		Fields:  model1.Fields{"ns", "a", "app=x", "east", "1d"},
+	})
+	re.Add(&ev)
+	td := model1.NewTableDataFull(client.PodGVR, client.NamespaceAll, h, re)
+
+	l := td.Labelize([]string{"app"})
+	assert.Equal(t, []string{"NAMESPACE", "NAME", model1.ClusterColName, "app"}, l.ColumnNames(true))
+	got, ok := l.FindRow(client.ClusterFQN("east", "ns/a"))
+	assert.True(t, ok)
+	assert.Equal(t, model1.Fields{"ns", "a", "east", "x"}, got.Row.Fields[len(got.Row.Fields)-4:])
+}
+
+// The cluster is a detail: a table sorts by what names its objects.
+func TestDefaultSortSkipsTheClusterColumn(t *testing.T) {
+	h := model1.Header{{Name: model1.ClusterColName}, {Name: "X"}}
+	td := model1.NewTableDataFull(client.NewGVR("test"), "ns", h, model1.NewRowEvents(0))
+
+	sc := td.ComputeSortCol(&config.ViewSetting{}, model1.SortColumn{}, false)
+	assert.Equal(t, "X", sc.Name)
+}
+
+// The count of clusters sorts as a number, with or without the mark of what is
+// not known.
+func TestClustersCountSortsNumerically(t *testing.T) {
+	var evts []model1.RowEvent
+	for i, c := range []string{"10", "9", "100", "3?", "3"} {
+		evts = append(evts, model1.NewRowEvent(model1.EventAdd, model1.Row{
+			ID:     client.FQN("ns", "d"+strconv.Itoa(i)),
+			Fields: model1.Fields{c},
+		}))
+	}
+	re := model1.NewRowEventsWithEvts(evts...)
+	re.Sort("", 0, false, false, false, false, true)
+
+	var got []string
+	re.Range(func(_ int, e model1.RowEvent) bool {
+		got = append(got, e.Row.Fields[0])
+		return true
+	})
+	assert.Equal(t, []string{"3", "3?", "9", "10", "100"}, got)
 }
 
 func TestTiesBreakOnTheClusterLabel(t *testing.T) {

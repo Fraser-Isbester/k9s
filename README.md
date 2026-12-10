@@ -11,12 +11,14 @@ for changes and offers subsequent commands to interact with your observed resour
 
 ## Multi-cluster
 
-This build connects to several clusters in one session. Tables merge the rows of every cluster behind a `CLUSTER` column, and every action (describe, logs, edit, delete, scale, shell...) goes to the cluster of the row it is run on.
+This build connects to several clusters in one session. Tables merge the rows of every cluster, and every action (describe, logs, edit, delete, scale, shell...) goes to the cluster of the row it is run on.
 
 ```shell
 k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @* / @istio from inside
 ```
 
+- The cluster is a detail of a row, not its first column. A `CLUSTER` column sits just before `AGE` (last if there is no `AGE`), so `NAME` starts the row; a custom `CLUSTER` column in `views.yaml` goes where you put it. Rows sort by name, then cluster.
+- In the grouped view (`shift-g`), one row stands for an object on every cluster that has it. `CLUSTERS` is a narrow, right-aligned count of those clusters, just before `AGE`; it ends in `?` when a cluster could not be read and may have the object. `ctrl-w` adds `CLUSTER-NAMES` and `BY-CLUSTER` (what a column such as `READY` says on each cluster), each capped at 5 entries then `+N`, as in `alpha|bravo|charlie|delta|echo|+95`.
 - A set of clusters is a [fleet](#fleets): named in the config, given on the command line, or picked from the Contexts view.
 - The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
 - A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
@@ -563,7 +565,7 @@ In a fleet:
 | Health of one member                     | `:pulse @<name>`| `enter` on a gauge lists that member alone          |
 | Back to one cluster                      | `:ctx <name>`   |                                                     |
 
-Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2 +1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
+Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2|+1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
 ### Istio multi-cluster
 
@@ -876,7 +878,7 @@ Other exporters are told the same way: name their series and labels. When one Pr
 source's `matchers` apply to the GPU series too.
 
 **`:gpu`** (alias `gpus`) lists the devices of every cluster of the fleet, or of the one cluster, busiest first:
-`CLUSTER` (fleet only), `NODE`, `GPU`, `MODEL`, `UTIL`, `MEM`, `%MEM`, `TEMP`, `POWER`, `NAMESPACE`, `POD`, `IDLE` and `AGE`.
+`NODE`, `GPU`, `MODEL`, `UTIL`, `MEM`, `%MEM`, `TEMP`, `POWER`, `NAMESPACE`, `POD`, `IDLE`, `CLUSTER` (fleet only) and `AGE`.
 A device turns orange from 90% utilization or at `temp.warn`, red at `temp.critical`, and a GPU that idles is highlighted;
 a row not read for 2 minutes is dimmed. Idle is told only once the pod has run for the whole `idle.window`. The title counts what is shown and what it adds up to (`8 · alloc 6/8 · util 60% · idle 1`); it tells less as the
 screen narrows. If the table is wider than the screen, `MODEL`, `%MEM`, `POWER`, `AGE` and then `NAMESPACE` leave first.
