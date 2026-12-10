@@ -682,12 +682,17 @@ func (t *Table) Decorate(data *model1.TableData, hasMetrics bool) {
 	t.doUpdate(data)
 }
 
+// noteFilter keeps what the rows about to be shown are narrowed by, which is
+// what the buffer holds now: a filter cleared and typed again is then one
+// that changed.
+func (t *Table) noteFilter() {
+	t.shownFilter, t.filterShown = t.cmdBuff.GetText(), true
+}
+
 // Update table content.
 func (t *Table) Update(data *model1.TableData, hasMetrics bool) *model1.TableData {
 	t.Decorate(data, hasMetrics)
-	// The rows about to be shown are narrowed by what the buffer holds now: a
-	// filter cleared and typed again is then one that changed.
-	t.shownFilter, t.filterShown = t.cmdBuff.GetText(), true
+	t.noteFilter()
 
 	return t.filtered(data)
 }
@@ -758,6 +763,7 @@ func (t *Table) prepare(data *model1.TableData) {
 // the data the table shows: the table follows the changes if it can, else it
 // shows data as a whole.
 func (t *Table) ShowData(data *model1.TableData, chg model.TableChange) {
+	t.noteFilter()
 	v := &t.view
 	sc, f := t.getSortCol(), t.filterOpts()
 	hdr := data.Header()

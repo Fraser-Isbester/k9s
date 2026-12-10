@@ -202,8 +202,7 @@ func TestTableFilterTypedAgainAfterAClearStartsAtTheTop(t *testing.T) {
 	v.CmdBuff().SetActive(false)
 
 	v.CmdBuff().ClearText(false)
-	data = makeTableData()
-	v.UpdateUI(v.Update(data, false), data)
+	v.Refresh()
 	v.SelectRow(2, 0, true)
 
 	v.CmdBuff().SetText("e", "", true)
