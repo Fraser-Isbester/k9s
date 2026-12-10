@@ -161,3 +161,25 @@ func makeContext() context.Context {
 
 	return ctx
 }
+
+// The buffer tells of a filter a moment after it was typed: the cursor the
+// user has moved since is not sent back to the first row.
+func TestTableFilterToldAgainKeepsTheCursor(t *testing.T) {
+	v := ui.NewTable(client.NewGVR("fred"))
+	v.Init(makeContext())
+	v.SetModel(new(mockModel))
+	data := makeTableData()
+	v.UpdateUI(v.Update(data, false), data)
+	require.Greater(t, v.GetRowCount(), 2, "two rows and a header")
+
+	v.CmdBuff().SetActive(true)
+	require.True(t, v.FilterInput('e'))
+	require.Greater(t, v.GetRowCount(), 2, "both rows match")
+	v.SelectRow(2, 0, true)
+
+	v.Filter("e")
+	assert.Equal(t, 2, v.GetSelectedRowIndex(), "the same filter, told late")
+
+	v.Filter("")
+	assert.Equal(t, 1, v.GetSelectedRowIndex(), "another filter starts at the top")
+}

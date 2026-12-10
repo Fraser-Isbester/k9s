@@ -53,24 +53,28 @@ type Table struct {
 	Extras         string
 	actions        *KeyActions
 	cmdBuff        *model.FishBuff
-	styles         *config.Styles
-	viewSetting    *config.ViewSetting
-	colorerFn      model1.ColorerFunc
-	decorateFn     DecorateFunc
-	fitFn          DecorateFunc
-	wide           bool
-	toast          bool
-	hasMetrics     bool
-	ctx            context.Context
-	mx             sync.RWMutex
-	readOnly       bool
-	noIcon         bool
-	fullGVR        bool
-	tally          fleetTally
-	clusterTagFn   func() string
-	countFn        func(rows int64) string
-	aliases        map[string]string
-	colors         map[string]tcell.Color
+	// shownFilter is the filter the rows were last narrowed by, and
+	// filterShown that they were.
+	shownFilter  string
+	filterShown  bool
+	styles       *config.Styles
+	viewSetting  *config.ViewSetting
+	colorerFn    model1.ColorerFunc
+	decorateFn   DecorateFunc
+	fitFn        DecorateFunc
+	wide         bool
+	toast        bool
+	hasMetrics   bool
+	ctx          context.Context
+	mx           sync.RWMutex
+	readOnly     bool
+	noIcon       bool
+	fullGVR      bool
+	tally        fleetTally
+	clusterTagFn func() string
+	countFn      func(rows int64) string
+	aliases      map[string]string
+	colors       map[string]tcell.Color
 	// view is what the table shows, see tableView.
 	view tableView
 }
@@ -585,13 +589,22 @@ func (t *Table) FilterInput(r rune) bool {
 	t.doUpdate(t.filtered(t.GetModel().Peek()))
 	t.UpdateTitle()
 	t.SelectFirstRow()
+	t.shownFilter, t.filterShown = t.cmdBuff.GetText(), true
 
 	return true
 }
 
 // Filter filters out table data.
-func (t *Table) Filter(string) {
-	t.ClearSelection()
+//
+// The buffer tells of a filter a moment after it was typed, when the rows are
+// already narrowed by it: the cursor has been where the user put it since, and
+// is left there.
+func (t *Table) Filter(text string) {
+	same := t.filterShown && text == t.shownFilter
+	t.shownFilter, t.filterShown = text, true
+	if !same {
+		t.ClearSelection()
+	}
 	data := t.GetModel().Peek()
 	t.doUpdate(t.filtered(data))
 	if t.view.data != nil {
@@ -599,7 +612,9 @@ func (t *Table) Filter(string) {
 		t.rebuild(data)
 	}
 	t.UpdateTitle()
-	t.SelectFirstRow()
+	if !same {
+		t.SelectFirstRow()
+	}
 }
 
 // Hints returns the view hints.

@@ -356,6 +356,12 @@ func (*Table) BufferChanged(_, _ string) {}
 func (t *Table) BufferActive(state bool, k model.BufferKind) {
 	t.app.BufferActive(state, k)
 	if !state {
+		// Narrowed here, by what was typed, before the next key is read: told
+		// only by the buffer, a moment later, the filter would send back to
+		// the first row a cursor the user has moved since.
+		if t.GetModel() != nil {
+			t.Filter(t.CmdBuff().GetText())
+		}
 		t.app.SetFocus(t)
 	}
 }
