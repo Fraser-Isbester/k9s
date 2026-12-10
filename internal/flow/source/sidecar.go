@@ -119,6 +119,9 @@ type counters struct {
 	// there to tell a restart: a sum can go up while one of its parts went
 	// down.
 	series map[uint64]float64
+	// partial is set when the pod has more series than are watched: which
+	// ones were is then a matter of their order, and tells nothing.
+	partial bool
 }
 
 // rates is what a pod did between two scrapes, per second.
@@ -331,6 +334,8 @@ func readCounters(r io.Reader, spec *client.TrafficSpec, t *Target) (*counters, 
 		}
 		if k := seriesKey(name, l); len(c.series) < maxSeries || hasKey(c.series, k) {
 			c.series[k] += v
+		} else {
+			c.partial = true
 		}
 		if name == m.Duration {
 			le, ok := parseBound(l["le"])
@@ -548,9 +553,11 @@ func rateOf(prev, cur *counters) (*rates, bool) {
 	}
 	// Each series first: requests answered one way can make up, in the sum,
 	// for those answered another that started over.
-	for k, before := range prev.series {
-		if after, ok := cur.series[k]; !ok || after < before {
-			return nil, false
+	if !prev.partial && !cur.partial {
+		for k, before := range prev.series {
+			if after, ok := cur.series[k]; !ok || after < before {
+				return nil, false
+			}
 		}
 	}
 	r := &rates{at: cur.at, total: map[string]float64{}, errs: map[string]float64{}, buckets: map[float64]float64{}}

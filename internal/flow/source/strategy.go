@@ -150,7 +150,7 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 			// cost the preferred tier its place: the next sample asks it
 			// first again. A stand-in that fails too says nothing the
 			// preferred tier's own failure does not.
-			if smp, found := s.standIn(ctx, &t, i); found {
+			if smp, found := s.standIn(ctx, &t, i); found && smp.State != flow.LaneFailed && smp.State != flow.LaneNoData {
 				return smp
 			}
 			if c, had := s.prior(k); had && c.tier == i {
@@ -202,17 +202,26 @@ func (s *Strategy) sampleOf(ctx context.Context, t *Target, i int) flow.Sample {
 	if smp.State != flow.LaneFailed && smp.State != flow.LaneNoData {
 		return smp
 	}
-	if alt, found := s.standIn(ctx, t, i); found {
-		return alt
+	alt, found := s.standIn(ctx, t, i)
+	switch {
+	case !found:
+		return smp
+	case alt.State == flow.LaneFailed && smp.State == flow.LaneFailed:
+		// Both failed: the failure of the one chosen is the one to mend.
+		return smp
+	case alt.State == flow.LaneNoData:
+		return smp
 	}
 
-	return smp
+	// A stand-in that failed where the chosen tier had nothing is told: no
+	// data would hide what keeps the lane from having any.
+	return alt
 }
 
 // standIn is the sample of the first tier after the one that could not speak
-// that measures the same thing and has something to tell. A tier of another
-// basis is never one: a cluster whose source is down must not turn into a
-// lane of another meaning.
+// that measures the same thing and can speak for the target. A tier of
+// another basis is never one: a cluster whose source is down must not turn
+// into a lane of another meaning.
 func (s *Strategy) standIn(ctx context.Context, t *Target, failed int) (flow.Sample, bool) {
 	for j := failed + 1; j < len(s.Tiers); j++ {
 		if s.Tiers[j].Basis() != s.Tiers[failed].Basis() {
@@ -221,9 +230,8 @@ func (s *Strategy) standIn(ctx context.Context, t *Target, failed int) (flow.Sam
 		if ok, _, err := s.Tiers[j].Probe(ctx, *t); err != nil || !ok {
 			continue
 		}
-		if smp := s.Tiers[j].Sample(ctx, *t); smp.State != flow.LaneFailed && smp.State != flow.LaneNoData {
-			return smp, true
-		}
+
+		return s.Tiers[j].Sample(ctx, *t), true
 	}
 
 	return flow.Sample{}, false

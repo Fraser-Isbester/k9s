@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -174,4 +175,21 @@ func TestParseRefusesAValueThatIsNoNumber(t *testing.T) {
 		err := parseText(strings.NewReader("istio_requests_total{a=\"b\"} "+v+"\n"), func(string) bool { return true }, func(string, map[string]string, float64) {})
 		require.ErrorIs(t, err, errMalformed, v)
 	}
+}
+
+// Past the cap, which series are watched depends on their order: they tell
+// nothing of a restart, and the sums do.
+func TestRateOfIgnoresSeriesThatWereNotAllWatched(t *testing.T) {
+	at := time.Unix(100, 0)
+	prev := &counters{at: at, total: map[string]float64{"a": 10}, errs: map[string]float64{}, buckets: map[float64]float64{}, series: map[uint64]float64{1: 10}, partial: true}
+	cur := &counters{at: at.Add(10 * time.Second), total: map[string]float64{"a": 20}, errs: map[string]float64{}, buckets: map[float64]float64{}, series: map[uint64]float64{2: 20}, partial: true}
+
+	r, ok := rateOf(prev, cur)
+
+	require.True(t, ok, "another series was watched: that is no restart")
+	assert.InDelta(t, 1, r.total["a"], 1e-9)
+
+	prev.partial, cur.partial = false, false
+	_, ok = rateOf(prev, cur)
+	assert.False(t, ok, "all were watched, and one is gone")
 }

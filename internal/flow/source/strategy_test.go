@@ -322,3 +322,14 @@ func TestStrategyHasAStandInSpeakWhenTheChosenTierStopsAnswering(t *testing.T) {
 	s.Sample(context.Background(), target())
 	assert.Equal(t, asked+1, first.samples, "the chosen tier is still asked first")
 }
+
+func TestStrategyTellsTheStandInsFailureWhenTheChosenTierHasNothing(t *testing.T) {
+	first := &tier{basis: flow.BasisRequests, ok: true, none: true}
+	second := &tier{basis: flow.BasisRequests, ok: true, down: true}
+	s := &source.Strategy{Tiers: []source.Source{first, second}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneFailed, got.State, "no data would hide why there is none")
+	assert.Equal(t, "tier down", got.Reason)
+}
