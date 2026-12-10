@@ -4,6 +4,7 @@
 package view
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -382,4 +383,42 @@ func TestUseOnAGroupedNamespaceSwitchesTheFleet(t *testing.T) {
 	use.Action(tcell.NewEventKey(tcell.KeyRune, 'u', tcell.ModNone))
 
 	assert.Equal(t, "only-a", e.app.Config.ActiveNamespace())
+}
+
+// stepModel is the model of a cluster stepped to: it notes what it is asked,
+// in order, and fails to start when told to.
+type stepModel struct {
+	asked []string
+	err   error
+}
+
+func (*stepModel) GetPath() string                                    { return "" }
+func (m *stepModel) Filter(q string)                                  { m.asked = append(m.asked, "filter:"+q) }
+func (*stepModel) GVR() *client.GVR                                   { return client.DpGVR }
+func (*stepModel) ClearFilter()                                       {}
+func (*stepModel) Peek() []string                                     { return nil }
+func (*stepModel) SetOptions(context.Context, model.ViewerToggleOpts) {}
+func (m *stepModel) Watch(context.Context) error                      { m.asked = append(m.asked, "start"); return m.err }
+func (m *stepModel) Refresh(context.Context) error                    { m.asked = append(m.asked, "start"); return m.err }
+func (m *stepModel) AddListener(model.ResourceViewerListener)         { m.asked = append(m.asked, "listen") }
+func (*stepModel) RemoveListener(model.ResourceViewerListener)        {}
+
+// The object of the cluster stepped to is searched for what the user searches
+// before it is heard, and one that can't be read says so.
+func TestSteppingSearchesFirstAndTellsWhatCantBeRead(t *testing.T) {
+	e := newRouteEnv(t).grouped()
+	b := groupRowOf(t, e, NewDeploy(client.DpGVR), groupIDOf("default/api"))
+	d, _ := b.Actions().Get(ui.KeyD)
+	d.Action(tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModNone))
+	lv, ok := e.app.Content.Top().(*LiveView)
+	require.True(t, ok, "%T", e.app.Content.Top())
+	defer lv.Stop()
+
+	m := &stepModel{err: errors.New("deployments is forbidden")}
+	lv.modelOf = func(string) model.ResourceViewer { return m }
+	lv.cmdBuff.SetText("image", "", true)
+	lv.keyboard(tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+
+	assert.Equal(t, []string{"filter:image", "listen", "start"}, m.asked)
+	assert.Contains(t, lv.text.GetText(true), "forbidden", "a pane left blank tells nothing")
 }

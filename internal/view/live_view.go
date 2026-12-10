@@ -192,12 +192,14 @@ func (v *LiveView) listen() {
 func (*LiveView) BufferChanged(_, _ string) {}
 
 // BufferCompleted indicates input was accepted.
-func (v *LiveView) BufferCompleted(text, _ string) {
+func (v *LiveView) BufferCompleted(_, _ string) {
 	// On the UI routine: the buffer tells from one of its own a moment after
 	// a key, and the model is another once the user has stepped to the next
 	// cluster.
+	// What the buffer holds by then is asked, not what it told of: the user
+	// may have typed on, or cleared it, since.
 	v.app.QueueUpdateDraw(func() {
-		v.model.Filter(text)
+		v.model.Filter(v.cmdBuff.GetText())
 	})
 }
 
@@ -303,13 +305,17 @@ func (v *LiveView) Start() {
 		var ctx context.Context
 		ctx, v.cancel = context.WithCancel(v.defaultCtx())
 
+		// A model that can't be read at all tells no listener: it is shown
+		// here, or the pane would stay blank.
 		if err := v.model.Watch(ctx); err != nil {
 			slog.Error("LiveView watcher failed", slogs.Error, err)
+			v.showFailure(err)
 		}
 		return
 	}
 	if err := v.model.Refresh(v.defaultCtx()); err != nil {
 		slog.Error("LiveView refresh failed", slogs.Error, err)
+		v.showFailure(err)
 	}
 }
 
@@ -522,15 +528,17 @@ func (v *LiveView) stepCmd(d int) ui.ActionHandler {
 		v.step++
 		v.text.Clear()
 		v.model = v.modelOf(m.Path)
+		// Searched for before it is heard and started: what it first tells
+		// is then already narrowed, and nothing unsearched can come after.
+		if text := v.cmdBuff.GetText(); text != "" {
+			v.model.Filter(text)
+		}
 		v.listen()
 		if v.managedField {
 			v.model.SetOptions(v.defaultCtx(), map[string]bool{model.ManagedFieldsOpts: true})
 		}
 		v.updateTitle()
 		v.Start()
-		if text := v.cmdBuff.GetText(); text != "" {
-			v.model.Filter(text)
-		}
 
 		return nil
 	}
