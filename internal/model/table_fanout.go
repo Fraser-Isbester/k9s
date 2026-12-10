@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -533,11 +532,8 @@ func (t *Table) applyGrouped(ns string, pos int, base *fleetgroup.Spec, in []mer
 // foldSpec makes what the clusters are folded by out of what the view asks for
 // and what the renderer of the resource knows of it.
 func (t *Table) foldSpec(base *fleetgroup.Spec, pos int) fleetgroup.Spec {
-	if pos < 0 {
-		// A table of objects starts with what names them: the clusters go behind
-		// the columns, but for the age. A view that starts with them says so.
-		pos = math.MaxInt32
-	}
+	// A negative pos is left as it is: a table of objects starts with what
+	// names them, see model1.ClusterColPos.
 	spec := fleetgroup.Spec{GroupSpec: base.GroupSpec, ClusterPos: pos, Aliases: base.Aliases}
 	if gs, ok := resourceMeta(t.gvr).Renderer.(model1.GroupSpecer); ok {
 		// By column name, not by what the header of a cluster has: what comes out
@@ -750,8 +746,8 @@ func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.R
 
 // mergeHeaders returns the header of a merged table, and where each column of
 // each part goes in it. The header is the union of the cluster headers in first
-// seen order, topped with the cluster column (at index clusterPos if the view
-// setting named it, which pos is). A column a cluster lacks is left blank.
+// seen order, topped with the cluster column (see model1.ClusterColPos, which pos is;
+// clusterPos is negative if the view setting did not name one). A column a cluster lacks is left blank.
 func mergeHeaders(parts []clusterPart, clusterPos int) (hdr model1.Header, dst [][]int, pos int) {
 	hh := headersOf(parts)
 	merged, maps := model1.UnionHeaders(hh)

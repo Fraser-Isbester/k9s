@@ -15,6 +15,7 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model1"
+	"github.com/derailed/tview"
 )
 
 // Key identifies an object across clusters.
@@ -193,6 +194,8 @@ type layout struct {
 	aggs   []AggFunc
 	ageCol int
 	byCol  int
+	// extra is the number of columns that follow the count of clusters.
+	extra int
 }
 
 type hkey struct {
@@ -356,26 +359,27 @@ func (g *Grouper) buildLayout(parts []Part, key []hkey) *layout {
 
 	// Where each column of the union goes in the table: behind the cluster
 	// column, and behind the one that breaks it down.
+	// The count is what shows. The names of the clusters, and what they say
+	// of the object, are for wide tables: there can be a hundred of them.
 	hdr, pos := model1.WithClusterCol(union, dst, hh, g.spec.ClusterPos, model1.HeaderColumn{
 		Name:  model1.ClustersColName,
-		Attrs: model1.Attrs{Clusters: true},
+		Attrs: model1.Attrs{Align: tview.AlignRight},
 	})
 	l.pos = pos
+	extra := []model1.HeaderColumn{{Name: model1.ClusterNamesColName, Attrs: model1.Attrs{Wide: true, Clusters: true}}}
 	if bj, ok := union.IndexOf(g.spec.Breakdown, true); ok && g.spec.Breakdown != "" {
 		l.byCol = bj
-		by := model1.HeaderColumn{Name: model1.ByClusterColName, Attrs: model1.Attrs{Clusters: true}}
-		hdr = slices.Insert(hdr, pos+1, by)
+		extra = append(extra, model1.HeaderColumn{Name: model1.ByClusterColName, Attrs: model1.Attrs{Wide: true, Clusters: true}})
 	}
+	hdr = slices.Insert(hdr, pos+1, extra...)
+	l.extra = len(extra)
 	l.out = hdr
 	l.outIdx = make([]int, len(union))
 	l.aggs = make([]AggFunc, len(union))
 	for j := range union {
 		l.outIdx[j] = j
 		if j >= pos {
-			l.outIdx[j]++
-			if l.byCol >= 0 {
-				l.outIdx[j]++
-			}
+			l.outIdx[j] += 1 + l.extra
 		}
 		l.aggs[j] = model1.Default
 		if f, ok := g.spec.Aggs[union[j].Name]; ok && f != nil {
@@ -602,12 +606,15 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 		oldCi  int
 		names  = make([]string, 0, len(gr.mem))
 		by     []string
+		have   int
+		maybe  bool
 	)
 	for ci := range gr.mem {
 		m := &gr.mem[ci]
 		label := g.label(ci)
 		if !m.ok {
 			if g.uncertain(ci) {
+				maybe = true
 				names = append(names, label+model1.Unknown)
 				if l.byCol >= 0 {
 					by = append(by, label+"("+model1.Unknown+")")
@@ -619,6 +626,7 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 		if g.cs[ci].state == PartStale {
 			stale = "~"
 		}
+		have++
 		names = append(names, label+stale)
 		if l.byCol >= 0 {
 			v := ""
@@ -639,9 +647,10 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 			fields[l.outIdx[l.ageCol]] = oldest.Fields[i]
 		}
 	}
-	fields[l.pos] = join(names)
+	fields[l.pos] = model1.ClusterCount(have, maybe)
+	fields[l.pos+1] = model1.CapNames(names)
 	if l.byCol >= 0 {
-		fields[l.pos+1] = join(by)
+		fields[l.pos+2] = model1.CapNames(by)
 	}
 
 	row := model1.Row{ID: id, Fields: fields}
@@ -668,20 +677,4 @@ func (g *Grouper) label(ci int) string {
 	}
 
 	return g.clusters[ci]
-}
-
-func join(ss []string) string {
-	n := 0
-	for _, s := range ss {
-		n += len(s) + 1
-	}
-	b := make([]byte, 0, n)
-	for i, s := range ss {
-		if i > 0 {
-			b = append(b, '|')
-		}
-		b = append(b, s...)
-	}
-
-	return string(b)
 }

@@ -156,9 +156,10 @@ func firstGroupRow(ids []string) (string, bool) {
 
 // groupDropOrder lists the columns of a table of groups to leave out, the first
 // ones first, when it is wider than the screen. What names the object, how it
-// fares and where is never left out.
+// fares and where is never left out. The wide columns that name the clusters are
+// not here, the user asked for them.
 var groupDropOrder = []string{
-	"BY-CLUSTER", "EXTERNAL-IP", "CLUSTER-IP", "AVAILABLE", "UP-TO-DATE", "CURRENT", "VS", "AGE",
+	"EXTERNAL-IP", "CLUSTER-IP", "AVAILABLE", "UP-TO-DATE", "CURRENT", "VS", "AGE",
 }
 
 // groupFit is which columns of a table of groups are left out to fit the screen.

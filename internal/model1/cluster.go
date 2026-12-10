@@ -5,6 +5,8 @@ package model1
 
 import (
 	"cmp"
+	"strconv"
+	"strings"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/fvbommel/sortorder"
@@ -16,18 +18,62 @@ const ClusterColName = "CLUSTER"
 
 const (
 	// ClustersColName is the name of the column that tells, in a table whose
-	// rows stand for an object on every cluster that has it, which clusters
+	// rows stand for an object on every cluster that has it, how many clusters
 	// those are.
 	ClustersColName = "CLUSTERS"
-	// ByClusterColName is the name of the column that shows, beside each of
+	// ClusterNamesColName is the name of the wide column that names those
+	// clusters.
+	ClusterNamesColName = "CLUSTER-NAMES"
+	// ByClusterColName is the name of the wide column that shows, beside each of
 	// those clusters, what one of the columns holds there.
 	ByClusterColName = "BY-CLUSTER"
 )
 
-// IsClusterHeader returns true if the header carries a leading cluster column,
-// i.e. it belongs to a table merged across a fleet.
+// maxNamedClusters is how many clusters a cell of a table of groups names
+// before it only counts the others.
+const maxNamedClusters = 5
+
+// ClusterColIndex returns the index of the column that tells the cluster of a
+// row (CLUSTER), wherever it is, or else of the one that tells how many
+// clusters have it (CLUSTERS). CLUSTER comes first: a resource may have a
+// CLUSTERS column of its own beside it. It returns -1 if the header has none.
+func (h Header) ClusterColIndex() int {
+	if i, ok := h.IndexOf(ClusterColName, true); ok {
+		return i
+	}
+	if i, ok := h.IndexOf(ClustersColName, true); ok {
+		return i
+	}
+
+	return -1
+}
+
+// IsClusterHeader returns true if the header carries a cluster column, i.e. it
+// belongs to a table merged across a fleet.
 func (h Header) IsClusterHeader() bool {
-	return len(h) > 0 && (h[0].Name == ClusterColName || h[0].Name == ClustersColName)
+	return h.ClusterColIndex() >= 0
+}
+
+// ClusterCount is what the CLUSTERS column holds: how many clusters have the
+// object, marked as unknown if some cluster could not be read, and may have it.
+func ClusterCount(n int, unknown bool) string {
+	s := strconv.Itoa(n)
+	if unknown {
+		s += Unknown
+	}
+
+	return s
+}
+
+// CapNames joins the entries of a cell that lists clusters. It lists the first
+// few and counts the others in an entry of its own, as in a|b|c|d|e|+95: the
+// count is never part of a name, whatever a cluster is called.
+func CapNames(ss []string) string {
+	if len(ss) <= maxNamedClusters {
+		return strings.Join(ss, "|")
+	}
+
+	return strings.Join(ss[:maxNamedClusters], "|") + "|+" + strconv.Itoa(len(ss)-maxNamedClusters)
 }
 
 // idLess orders row IDs naturally. For cluster qualified IDs, the cluster is

@@ -6,15 +6,15 @@
  GPU:     alloc 6/8 · util 60% · 1 idle
  Metrics: prom 2 · ms 1
 ┌─── gpu(all)[8 · alloc 6/8 · util 60% · idle 1 · no GPU metrics: charlie] ────┐
-│ CLUSTER  NODE    GPU UTIL↓        MEM  TEMP NAMESPACE  POD           IDLE    │
-│ alpha    gpu-a1    0   96%  37.1/40Gi  71°C ml         train-alpha           │
-│ alpha    gpu-a1    1   88%  35.2/40Gi  69°C ml         train-alpha           │
-│ bravo    gpu-b1    1   55% 8.8/22.5Gi  60°C                                  │
-│ bravo    gpu-b1    0    2% 0.1/22.6Gi  41°C vision     infer-bravo   idle    │
-│ charlie  gpu-c1    -   n/a        n/a   n/a                                  │
-│ charlie  gpu-c1    -   n/a        n/a   n/a batch      job-charlie   n/a     │
-│ charlie  gpu-c1    -   n/a        n/a   n/a batch      job-charlie   n/a     │
-│ charlie  gpu-c1    -   n/a        n/a   n/a batch      job-charlie   n/a     │
+│ NODE    GPU UTIL↓        MEM TEMP NAMESPACE  POD           IDLE   CLUSTER    │
+│ gpu-a1    0   96%  37.1/40Gi 71°C ml         train-alpha          alpha      │
+│ gpu-a1    1   88%  35.2/40Gi 69°C ml         train-alpha          alpha      │
+│ gpu-b1    1   55% 8.8/22.5Gi 60°C                                 bravo      │
+│ gpu-b1    0    2% 0.1/22.6Gi 41°C vision     infer-bravo   idle   bravo      │
+│ gpu-c1    -   n/a        n/a  n/a                                 charlie    │
+│ gpu-c1    -   n/a        n/a  n/a batch      job-charlie   n/a    charlie    │
+│ gpu-c1    -   n/a        n/a  n/a batch      job-charlie   n/a    charlie    │
+│ gpu-c1    -   n/a        n/a  n/a batch      job-charlie   n/a    charlie    │
 │                                                                              │
 │                                                                              │
 │                                                                              │

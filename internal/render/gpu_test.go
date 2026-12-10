@@ -48,12 +48,12 @@ func TestGPUDeviceRow(t *testing.T) {
 	assert.Equal(t, "use1\x1fn1|3|ml/train-1", r.ID)
 	assert.Equal(t, "use1", r.Cluster)
 	assert.Equal(t, model1.Fields{
-		"us-east", "n1", "3", "A100-SXM4-80GB", "87%", "12.3/24Gi", "51%", "71°C", "215W", "ml", "train-1", "", "7s",
+		"n1", "3", "A100-SXM4-80GB", "87%", "12.3/24Gi", "51%", "71°C", "215W", "ml", "train-1", "", "us-east", "7s",
 	}, r.Fields)
 
 	h := g.Header("")
 	require.Len(t, h, len(r.Fields))
-	assert.Equal(t, model1.ClusterColName, h[0].Name)
+	assert.Equal(t, model1.ClusterColName, h[len(h)-2].Name, "before the age")
 	for _, c := range []string{"GPU", "UTIL", "MEM", "%MEM", "TEMP", "POWER", "AGE"} {
 		i, ok := h.IndexOf(c, true)
 		require.True(t, ok, c)
@@ -80,11 +80,11 @@ func TestGPUUnknownIsNeverZero(t *testing.T) {
 	r := renderGPU(t, &g, e)
 
 	assert.Equal(t, "c\x1fn9|#2|ml/job", r.ID)
-	assert.Equal(t, model1.Fields{"c", "n9?", "-", "", "", "", "", "", "", "ml", "job +2", "n/a", "n/a"}, r.Fields)
+	assert.Equal(t, model1.Fields{"n9?", "-", "", "", "", "", "", "", "ml", "job +2", "n/a", "c", "n/a"}, r.Fields)
 
 	e.Have = client.GPUMemUsed
 	e.MemUsed = 3 << 30
-	assert.Equal(t, "3Gi", renderGPU(t, &g, e).Fields[5], "a total that is not known is not made up")
+	assert.Equal(t, "3Gi", renderGPU(t, &g, e).Fields[4], "a total that is not known is not made up")
 }
 
 func TestGPUUnknownIsBlankAndShownAsNA(t *testing.T) {
@@ -117,7 +117,7 @@ func TestGPUMemoryUnits(t *testing.T) {
 			var g render.GPU
 			e := busyGPU()
 			e.MemUsed, e.MemTotal = u.used, u.total
-			assert.Equal(t, u.e, renderGPU(t, &g, e).Fields[5])
+			assert.Equal(t, u.e, renderGPU(t, &g, e).Fields[4])
 		})
 	}
 }
@@ -134,7 +134,7 @@ func TestGPUGroupRow(t *testing.T) {
 
 	assert.Equal(t, "use1\x1fn1", r.ID)
 	assert.Equal(t, model1.Fields{
-		"us-east", "n1", "6/8", "A100", "42%", "100/640Gi", "16%", "77°C", "1800W", "2 ns", "3 pods", "2 idle", "2m",
+		"n1", "6/8", "A100", "42%", "100/640Gi", "16%", "77°C", "1800W", "2 ns", "3 pods", "2 idle", "us-east", "2m",
 	}, r.Fields)
 }
 
@@ -201,9 +201,9 @@ func TestGPURefreshesFollowTheNumbers(t *testing.T) {
 
 	assert.Equal(t, first.ID, second.ID, "the same device")
 	assert.NotEqual(t, first.Fields, second.Fields)
-	assert.Equal(t, "12%", second.Fields[4])
-	assert.Equal(t, "40°C", second.Fields[7])
-	assert.Equal(t, "1/24Gi", second.Fields[5])
+	assert.Equal(t, "12%", second.Fields[3])
+	assert.Equal(t, "40°C", second.Fields[6])
+	assert.Equal(t, "1/24Gi", second.Fields[4])
 }
 
 func TestGPUPaths(t *testing.T) {

@@ -6,16 +6,16 @@
  Metrics: prom 1 · ms 1 · failed 1 (charlie)                     <shift-j> Jump Owner   <z>       Sanitize        <y> YAML                                                             \/           \/
 
 ┌─────────────────────────────────────────────────────────────────────────────────────── pods(default)[9] ⎈3/3 ────────────────────────────────────────────────────────────────────────────────────────┐
-│ CLUSTER       NAME↑               PF      READY      STATUS              RESTARTS       CPU       %CPU/R       %CPU/L       MEM       %MEM/R       %MEM/L IP              NODE          AGE          │
-│ alpha         web-alpha-1         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ alpha         web-alpha-2         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ alpha         web-alpha-3         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ bravo         web-bravo-1         ●       1/1        Running                    0         0          n/a          n/a         0          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ bravo         web-bravo-2         ●       1/1        Running                    0         0          n/a          n/a         0          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ bravo         web-bravo-3         ●       1/1        Running                    0         0          n/a          n/a         0          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ charlie       web-charlie-1       ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ charlie       web-charlie-2       ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        ~age         │
-│ charlie       web-charlie-3       ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        ~age         │
+│ NAME↑               PF      READY      STATUS              RESTARTS       CPU       %CPU/R       %CPU/L       MEM       %MEM/R       %MEM/L IP              NODE          CLUSTER        AGE         │
+│ web-alpha-1         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        alpha          ~age        │
+│ web-alpha-2         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        alpha          ~age        │
+│ web-alpha-3         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        alpha          ~age        │
+│ web-bravo-1         ●       1/1        Running                    0         0          n/a          n/a         0          n/a          n/a 10.0.0.1        node-1        bravo          ~age        │
+│ web-bravo-2         ●       1/1        Running                    0         0          n/a          n/a         0          n/a          n/a 10.0.0.1        node-1        bravo          ~age        │
+│ web-bravo-3         ●       1/1        Running                    0         0          n/a          n/a         0          n/a          n/a 10.0.0.1        node-1        bravo          ~age        │
+│ web-charlie-1       ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        charlie        ~age        │
+│ web-charlie-2       ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        charlie        ~age        │
+│ web-charlie-3       ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        charlie        ~age        │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │

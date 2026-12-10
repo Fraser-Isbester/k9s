@@ -6,12 +6,12 @@
                                                                  <?>       Help             <z>       ReplicaSets                                                                      \/           \/
 
 ┌──────────────────────────────────────────────────────────────────────────────────── deployments(default)[5] ⎈3/3 ────────────────────────────────────────────────────────────────────────────────────┐
-│ NAME↑                                    READY              UP-TO-DATE              AVAILABLE CLUSTERS                          BY-CLUSTER                                       AGE                 │
-│ api                                        7/8                       7                      7 alpha|bravo|charlie               alpha(3/3)|bravo(2/3)|charlie(2/2)               ~age                │
-│ cache                                      3/3                       3                      3 alpha|bravo                       alpha(1/1)|bravo(2/2)                            ~age                │
-│ web-alpha-1                                1/1                       0                      1 alpha                             alpha(1/1)                                       ~age                │
-│ web-bravo-1                                1/1                       0                      1 bravo                             bravo(1/1)                                       ~age                │
-│ web-charlie-1                              1/1                       0                      1 charlie                           charlie(1/1)                                     ~age                │
+│ NAME↑                                                        READY                        UP-TO-DATE                        AVAILABLE                         CLUSTERS AGE                           │
+│ api                                                            7/8                                 7                                7                                3 ~age                          │
+│ cache                                                          3/3                                 3                                3                                2 ~age                          │
+│ web-alpha-1                                                    1/1                                 0                                1                                1 ~age                          │
+│ web-bravo-1                                                    1/1                                 0                                1                                1 ~age                          │
+│ web-charlie-1                                                  1/1                                 0                                1                                1 ~age                          │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │
