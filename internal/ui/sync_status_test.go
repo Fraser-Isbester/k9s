@@ -52,6 +52,18 @@ func TestTableSyncStatusTitle(t *testing.T) {
 	}
 }
 
+// A table that is not merged across clusters tells no tally of clusters.
+func TestTableSyncStatusTitleNotMerged(t *testing.T) {
+	v := ui.NewTable(client.NewGVR("v1/pods"))
+	v.Init(makeContext())
+	v.SetSyncStatus(ui.SyncStatus{})
+	v.UpdateTitle()
+
+	plain := tagRX.ReplaceAllString(v.GetTitle(), "")
+	assert.NotContains(t, plain, "live")
+	assert.NotContains(t, plain, "1/1")
+}
+
 func TestTableStaleClusterDimming(t *testing.T) {
 	v := ui.NewTable(client.NewGVR("v1/pods"))
 	v.Init(makeContext())
