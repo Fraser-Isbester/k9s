@@ -297,7 +297,7 @@ func (x *Xray) k9sEnv() (Env, error) {
 	return env, nil
 }
 
-// RowPath returns the path of a row, which is the primary's.
+// RowPath returns the path of a row, which is the current context's.
 func (*Xray) RowPath(path string) string { return path }
 
 // Aliases returns all available aliases.
@@ -651,8 +651,8 @@ func (x *Xray) BufferActive(state bool, k model.BufferKind) {
 	x.app.BufferActive(state, k)
 }
 
-// defaultContext builds the model context. Xray reads the primary cluster
-// only, so its context carries no fleet.
+// defaultContext builds the model context. Xray reads the current context's
+// cluster only, so its context carries no fleet.
 func (x *Xray) defaultContext() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFactory, x.app.factory)
 	ctx = context.WithValue(ctx, internal.KeyFields, "")
@@ -735,7 +735,7 @@ func (x *Xray) styleTitle() string {
 	} else {
 		title = ui.SkinTitle(fmt.Sprintf(ui.NSTitleFmt, base, ns, render.AsThousands(int64(x.Count))), &styles)
 	}
-	if tag := x.app.primaryTag(); tag != "" {
+	if tag := x.app.currentTag(); tag != "" {
 		title += ui.ClusterTag(tag, &styles)
 	}
 

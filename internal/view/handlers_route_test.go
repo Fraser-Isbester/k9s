@@ -52,7 +52,7 @@ func TestRulesViewIsPinnedToRoleCluster(t *testing.T) {
 	sb, _ := e.app.fleet.Get(cB)
 	assert.Same(t, sb.Factory(), ctx.Value(internal.KeyFactory))
 
-	// A role of the primary stays on the primary.
+	// A role of the current context stays on the current context.
 	v = rbacViewFor(client.CrGVR, "-/reader")
 	require.NoError(t, v.Init(e.ctx()))
 	v.Start()

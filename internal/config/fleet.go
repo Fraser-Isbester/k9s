@@ -38,8 +38,8 @@ type FleetSelection struct {
 	// Contexts are the ordered, de-duplicated member contexts. Always at
 	// least one, unless no context is configured at all.
 	Contexts []string
-	// Primary is the member the single cluster startup path runs against.
-	Primary string
+	// Current is the member the app's own connection starts on.
+	Current string
 	// Aliases maps member contexts to short display names.
 	Aliases map[string]string
 	// Colors maps member contexts to display colors.
@@ -122,7 +122,7 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 
 	// Persistent flags cache their loader, overrides included, on first use.
 	// Reading through them here would freeze the context before the caller
-	// pins the primary, so read the kubeconfig through flags of our own.
+	// pins the context, so read the kubeconfig through flags of our own.
 	kf := genericclioptions.NewConfigFlags(false)
 	kf.KubeConfig = k8sFlags.KubeConfig
 	raw, err := client.NewConfig(kf).RawConfig()
@@ -139,7 +139,7 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 		if n == "" {
 			n = raw.CurrentContext
 		}
-		sel := FleetSelection{Primary: n}
+		sel := FleetSelection{Current: n}
 		if n != "" {
 			sel.Contexts = []string{n}
 		}
@@ -169,9 +169,9 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 		return FleetSelection{}, fmt.Errorf("--context %q is not a member of the selected contexts: %s", ctxFlag, strings.Join(sel.Contexts, ", "))
 	}
 	// The kubeconfig's current context plays no part: the order given is the
-	// user's choice of primary, and the current context may name a deleted
+	// user's choice of current context, and the current context may name a deleted
 	// cluster or nothing at all.
-	sel.Primary = PickPrimary(sel.Contexts, ctxFlag)
+	sel.Current = PickCurrent(sel.Contexts, ctxFlag)
 	if err := ValidateSelection(sel, known); err != nil {
 		return FleetSelection{}, err
 	}
@@ -180,7 +180,7 @@ func (c *Config) ResolveFleet(flags *Flags, k8sFlags *genericclioptions.ConfigFl
 }
 
 // NamedFleet returns the selection of a fleet defined in the config file. Its
-// primary is left unset: see PickPrimary.
+// current context is left unset: see PickCurrent.
 func (c *Config) NamedFleet(name string) (FleetSelection, error) {
 	c.K9s.mx.RLock()
 	defer c.K9s.mx.RUnlock()
@@ -320,9 +320,9 @@ func restrictTo(m map[string]string, keys []string) map[string]string {
 	return out
 }
 
-// PickPrimary returns the first of the preferred contexts that is a member, or
+// PickCurrent returns the first of the preferred contexts that is a member, or
 // else the first member.
-func PickPrimary(contexts []string, preferred ...string) string {
+func PickCurrent(contexts []string, preferred ...string) string {
 	for _, p := range preferred {
 		if p != "" && slices.Contains(contexts, p) {
 			return p
@@ -347,7 +347,7 @@ func unknownContexts(contexts, known []string) []string {
 }
 
 // ValidateSelection checks a selection is one k9s can run: it names at least
-// one context, each exists in known, none is repeated, the primary is a member
+// one context, each exists in known, none is repeated, the current context is a member
 // and aliases and colors only decorate members without colliding.
 func ValidateSelection(sel FleetSelection, known []string) error {
 	if len(sel.Contexts) == 0 {
@@ -365,8 +365,8 @@ func ValidateSelection(sel FleetSelection, known []string) error {
 		}
 		return fmt.Errorf("duplicate contexts: %s", strings.Join(dups, ", "))
 	}
-	if !slices.Contains(sel.Contexts, sel.Primary) {
-		return fmt.Errorf("primary context %q is not a member of the selected contexts: %s", sel.Primary, strings.Join(sel.Contexts, ", "))
+	if !slices.Contains(sel.Contexts, sel.Current) {
+		return fmt.Errorf("current context %q is not a member of the selected contexts: %s", sel.Current, strings.Join(sel.Contexts, ", "))
 	}
 
 	return validateDecorations(sel)

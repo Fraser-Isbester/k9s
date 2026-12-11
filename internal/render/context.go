@@ -77,13 +77,13 @@ type NamedContext struct {
 	Name    string
 	Context *api.Context
 	Config  ContextNamer
-	// Fleet tells if the context is the primary or a member of the fleet.
+	// Fleet tells if the context is a member of the fleet.
 	Fleet string
 	// Health is the health of the context's session, if it is a member.
 	Health string
 }
 
-// FleetLookup returns the role (primary, member, or blank) and the session
+// FleetLookup returns the role (member, or blank) and the session
 // health of a context in the fleet. Blank for contexts that are not members.
 type FleetLookup func(context string) (role, health string)
 

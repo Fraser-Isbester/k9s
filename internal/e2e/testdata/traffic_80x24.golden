@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all
- Primary: alpha                                    <1> shop
+ Current: alpha                                    <1> shop
  K9s Rev: ~ver                                     <2> default
  CPU:     n/a
  MEM:     n/a

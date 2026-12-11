@@ -247,7 +247,7 @@ func (t *Table) DeleteMark(k string) {
 }
 
 // RowCluster returns the cluster a row belongs to: the one its path names, else
-// the one the view is pinned to, else blank for the primary. It is what every
+// the one the view is pinned to, else blank for the current context. It is what every
 // consumer of a selected row, qualified or not, asks.
 func (t *Table) RowCluster(path string) string {
 	if c, _ := clusterOf(path); c != "" {

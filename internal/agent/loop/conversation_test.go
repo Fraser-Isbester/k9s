@@ -307,7 +307,8 @@ func TestCancelWhileToolRuns(t *testing.T) {
 	require.Len(t, tools, 2)
 	assert.Equal(t, agent.ToolCanceled, tools[0].Tool.Status)
 	assert.Equal(t, agent.ToolCanceled, tools[1].Tool.Status)
-	assert.Len(t, ts.Calls(), 1, "the second call never ran")
+	// Either started before the cancel, or both: they run together.
+	assert.NotEmpty(t, ts.Calls())
 
 	require.NoError(t, c.Submit("again"))
 	r.waitEnd(t)

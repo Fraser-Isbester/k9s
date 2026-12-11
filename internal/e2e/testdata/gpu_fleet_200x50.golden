@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-g> Group By Node                                                                                                     ____  __ ________
- Primary: alpha                                    <?>       Help                                                                                                             |    |/  /   __   \______
+ Current: alpha                                    <?>       Help                                                                                                             |    |/  /   __   \______
  K9s Rev: ~ver                                     <i>       Toggle Idle Only                                                                                                 |       /\____    /  ___/
  CPU:     0% (2/3)                                                                                                                                                            |    \   \  /    /\___  \
  MEM:     0% (2/3)                                                                                                                                                            |____|\__ \/____//____  /

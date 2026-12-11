@@ -13,7 +13,7 @@ import (
 
 // resolve finds the session of a cluster the model named. It is strict: a
 // blank, unknown, unconnected or unhealthy cluster is an error that names it,
-// and there is never a fall back to the primary cluster. A degraded cluster
+// and there is never a fall back to the current context's cluster. A degraded cluster
 // can be read, with a note, but not written.
 func (r *Registry) resolve(name string, write bool) (sess *fleet.Session, notes []string, err error) {
 	if strings.TrimSpace(name) == "" {

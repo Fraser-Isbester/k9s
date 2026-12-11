@@ -50,7 +50,7 @@ type versionEntry struct {
 type clusterInfo struct {
 	Cluster      string `json:"cluster"`
 	Alias        string `json:"alias,omitempty"`
-	Primary      bool   `json:"primary,omitempty"`
+	Current      bool   `json:"current,omitempty"`
 	Health       string `json:"health"`
 	Error        string `json:"error,omitempty"`
 	ReadOnly     bool   `json:"readOnly"`
@@ -66,7 +66,7 @@ func readClusters(cc *callCtx) (*output, error) {
 	}
 	aliases := r.o.Aliases()
 	sessions := r.o.Fleet.Sessions()
-	primary := r.o.Fleet.Primary()
+	current := r.o.Fleet.Current()
 
 	infos := make([]clusterInfo, len(sessions))
 	var wg sync.WaitGroup
@@ -75,7 +75,7 @@ func readClusters(cc *callCtx) (*output, error) {
 		info := clusterInfo{
 			Cluster:  s.Context(),
 			Alias:    aliases[s.Context()],
-			Primary:  primary != nil && primary.Name() == s.Name(),
+			Current:  current != nil && current.Name() == s.Name(),
 			Health:   s.Health().String(),
 			ReadOnly: ro,
 			Writable: r.o.Writes && !ro && r.writable(s.Context()) == nil && s.Health() == fleet.Ready,
@@ -545,7 +545,7 @@ func eventTime(o *unstructured.Unstructured) time.Time {
 func (cc *callCtx) members() ([]istio.Member, error) {
 	seen := make(map[string]bool)
 	var out []istio.Member
-	primary := cc.r.o.Fleet.Primary()
+	current := cc.r.o.Fleet.Current()
 	for _, name := range cc.a.Clusters {
 		sess, err := cc.r.sessionOf(name)
 		if err != nil {
@@ -564,7 +564,7 @@ func (cc *callCtx) members() ([]istio.Member, error) {
 			// or is not connected was refused by name, a degraded one is read
 			// and the answer says so.
 			Ready:   true,
-			Primary: primary != nil && primary.Name() == sess.Name(),
+			Current: current != nil && current.Name() == sess.Name(),
 			Factory: sess.Factory(),
 		})
 	}

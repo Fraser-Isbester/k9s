@@ -37,15 +37,15 @@ type Member struct {
 	Why string
 	// Ready is true if the cluster can be asked for data.
 	Ready bool
-	// Primary is true for the primary cluster.
-	Primary bool
+	// Current is true for the cluster of the app's current context.
+	Current bool
 	// Factory reads the cluster. It is nil if the cluster is not connected.
 	Factory dao.Factory
 }
 
 // Env is what the Istio models need of the app.
 type Env struct {
-	// Members lists the clusters, the primary first.
+	// Members lists the clusters, the current context first.
 	Members func() []Member
 	// RootNS is the Istio root namespace.
 	RootNS string

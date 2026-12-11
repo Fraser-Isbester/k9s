@@ -42,7 +42,7 @@ func (m *Mesh) meshContext(ctx context.Context) context.Context {
 func (*Mesh) showIstiod(app *App, _ ui.Tabular, _ *client.GVR, cluster string) {
 	v := NewPod(client.PodGVR)
 	v.SetContextFn(pinned(cluster, nil))
-	// The view's own namespace: the primary's active one is not this row's.
+	// The view's own namespace: the current context's active one is not this row's.
 	v.SetOwnNamespace(app.istioRootNS())
 	if err := app.inject(v, false); err != nil {
 		app.Flash().Err(err)

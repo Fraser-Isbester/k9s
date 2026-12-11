@@ -53,7 +53,7 @@ func TestMetricsSpecsAreBoundAtDial(t *testing.T) {
 		assert.Equal(t, "monitoring/prometheus:9090", s.Service.String())
 	}
 	assert.Nil(t, specOf(t, a, "gamma"), "an unbound member keeps metrics-server")
-	assert.Same(t, a.Conn().Config().MetricsSpec(), specOf(t, a, "alpha"), "the primary is bound too")
+	assert.Same(t, a.Conn().Config().MetricsSpec(), specOf(t, a, "alpha"), "the current context is bound too")
 	assert.False(t, client.DialMetrics(a.Conn()).Status().Default)
 	assert.True(t, client.DialMetrics(a.Fleet().Sessions()[2].Conn()).Status().Default)
 }
@@ -72,8 +72,8 @@ func TestMetricsSpecForAMemberAddedLater(t *testing.T) {
 	assert.Nil(t, specOf(t, a, "alpha"))
 }
 
-func TestMetricsSpecOfAPromotedPrimary(t *testing.T) {
-	e := newFleetApp(t, true, "alpha", "beta")
+func TestMetricsSpecOfTheNewCurrentContext(t *testing.T) {
+	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	a := e.app
 	bindContexts(a, "beta")
 	a.applyMetricsSpecs()
@@ -82,12 +82,12 @@ func TestMetricsSpecOfAPromotedPrimary(t *testing.T) {
 	require.NotNil(t, beta)
 	mx := client.DialMetrics(a.Fleet().Sessions()[1].Conn())
 
-	require.NoError(t, adjust(t, a, "^beta"))
+	require.NoError(t, adjust(t, a, "-alpha"))
 
 	assert.Equal(t, "beta", a.Config.ActiveContextName())
-	assert.Same(t, beta, a.Conn().Config().MetricsSpec(), "the promoted primary keeps its source")
+	assert.Same(t, beta, a.Conn().Config().MetricsSpec(), "the new current context keeps its source")
 	assert.Same(t, mx, client.DialMetrics(a.Conn()), "and the source's cache: the session's connection is reused")
-	assert.Nil(t, specOf(t, a, "alpha"), "the old primary stays unbound")
+	assert.Nil(t, specOf(t, a, "gamma"), "the other member stays unbound")
 }
 
 func TestMetricsSpecOfAContextSwitch(t *testing.T) {

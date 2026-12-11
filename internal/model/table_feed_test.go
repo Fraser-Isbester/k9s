@@ -388,17 +388,6 @@ func TestFleetMembershipWhileOpen(t *testing.T) {
 		eventually(t, func() bool { return ta.Subscriptions() == 3 }, "subscribed")
 	})
 
-	t.Run("the primary changes", func(t *testing.T) {
-		before, _ := ta.Fetches("east")
-		require.NoError(t, e.fl.SetPrimary("west"))
-		ta.Kick()
-		time.Sleep(300 * time.Millisecond)
-		assert.Equal(t, 3, l.rows())
-		assert.Equal(t, 3, ta.Feeds())
-		after, _ := ta.Fetches("east")
-		assert.Equal(t, before, after, "feeds are not restarted")
-	})
-
 	t.Run("a cluster leaves", func(t *testing.T) {
 		e.fl.Remove("west")
 		eventually(t, func() bool { return !l.has(client.ClusterFQN("west", "default/web-west")) }, "west rows gone")

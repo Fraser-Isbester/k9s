@@ -55,10 +55,12 @@ func (m *memAudit) last() tools.Record {
 type env struct {
 	t     *testing.T
 	fleet *fleet.Fleet
-	cl    map[string]*fakecluster.Cluster
-	audit *memAudit
-	reg   *tools.Registry
-	asked []*agent.Approval
+	// current is the context the app is on.
+	current fleet.ClusterName
+	cl      map[string]*fakecluster.Cluster
+	audit   *memAudit
+	reg     *tools.Registry
+	asked   []*agent.Approval
 	// answer decides what the approver says; nil approves once.
 	answer func(*agent.Approval) agent.Decision
 }
@@ -84,12 +86,12 @@ func deployment(ns, name string, replicas int64, image string) *unstructured.Uns
 	return o
 }
 
-// setup dials the named clusters; the first is the primary. Unreachable
+// setup dials the named clusters; the first is the current context. Unreachable
 // clusters, if any, are the ones named in down.
 func setup(t *testing.T, mod func(*tools.Options), names []string, down ...string) *env {
 	t.Helper()
 
-	e := &env{t: t, cl: map[string]*fakecluster.Cluster{}, audit: &memAudit{}}
+	e := &env{t: t, cl: map[string]*fakecluster.Cluster{}, audit: &memAudit{}, current: fleet.ClusterName(names[0])}
 	cc := make([]*fakecluster.Cluster, len(names))
 	for i, n := range names {
 		cc[i] = newCluster(t, n)
@@ -102,10 +104,9 @@ func setup(t *testing.T, mod func(*tools.Options), names []string, down ...strin
 		e.cl[n].SetReachable(false)
 	}
 	require.NoError(t, e.fleet.Dial(context.Background(), names...))
-	require.NoError(t, e.fleet.SetPrimary(fleet.ClusterName(names[0])))
 
 	opts := &tools.Options{
-		Fleet:   e.fleet,
+		Fleet:   e.agentFleet(),
 		Auditor: e.audit,
 		Aliases: func() map[string]string { return map[string]string{"east": "prod-e", "west": "prod-w"} },
 		Approver: agenttest.ApproverFunc(func(_ context.Context, a *agent.Approval) (agent.Decision, error) {
@@ -163,3 +164,18 @@ func (e *env) liveReplicas(cluster string) int64 {
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// agentFleet is the fleet as the registry reads it.
+func (e *env) agentFleet() agent.Fleet { return currentFleet{e.fleet, e.current} }
+
+// currentFleet is a fleet whose current context is a given member.
+type currentFleet struct {
+	*fleet.Fleet
+	current fleet.ClusterName
+}
+
+func (f currentFleet) Current() *fleet.Session {
+	s, _ := f.Get(f.current)
+
+	return s
+}

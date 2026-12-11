@@ -42,7 +42,7 @@ func TestAnyLiveAndEvictionOfInitialCluster(t *testing.T) {
 	require.NotNil(t, f.AnyLive())
 	assert.Equal(t, fleet.ClusterName("east"), f.AnyLive().Name())
 
-	// Taking the initial cluster offline causes AnyLive/DefaultSession/Primary to
+	// Taking the initial cluster offline causes AnyLive/DefaultSession to
 	// dynamically pick another Live cluster rather than staying pinned to "east".
 	east, ok := f.Get("east")
 	require.True(t, ok)
@@ -50,7 +50,6 @@ func TestAnyLiveAndEvictionOfInitialCluster(t *testing.T) {
 	require.NotNil(t, f.AnyLive())
 	assert.Equal(t, fleet.ClusterName("west"), f.AnyLive().Name())
 	assert.Equal(t, fleet.ClusterName("west"), f.DefaultSession().Name())
-	assert.Equal(t, fleet.ClusterName("west"), f.Primary().Name())
 
 	// Evicting "east" and "west" leaves "north" as the live session.
 	f.Evict("east")

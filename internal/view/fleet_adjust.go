@@ -27,12 +27,12 @@ type fleetChange struct {
 	note string
 }
 
-// changed returns true if the selector alters the members or the primary.
-func (c *fleetChange) changed(cur config.FleetSelection) bool {
-	return len(c.added)+len(c.removed) > 0 || c.sel.Primary != cur.Primary
+// changed returns true if the selector alters the members.
+func (c *fleetChange) changed() bool {
+	return len(c.added)+len(c.removed) > 0
 }
 
-// adjustFleet applies a `+a,-b` or `^a` selector to the fleet the app has: the
+// adjustFleet applies a `+a,-b` selector to the fleet the app has: the
 // sessions that stay are kept, with their factories and what the views show,
 // only the contexts that join are dialed and only the ones that leave closed.
 // On error nothing changes.
@@ -51,7 +51,7 @@ func (a *App) adjustFleet(s *cmd.ContextSelector) error {
 
 // applyAdjust puts a planned incremental change in effect, if it changes anything.
 func (a *App) applyAdjust(ch *fleetChange) error {
-	if !ch.changed(a.currentSelection()) {
+	if !ch.changed() {
 		a.Flash().Info(ch.note)
 		return nil
 	}
@@ -62,15 +62,7 @@ func (a *App) applyAdjust(ch *fleetChange) error {
 // planFor works out what an incremental selector does to the current fleet.
 func (a *App) planFor(s *cmd.ContextSelector, known []string) (*fleetChange, error) {
 	cur := a.currentSelection()
-	var (
-		ch  *fleetChange
-		err error
-	)
-	if s.Kind == cmd.SelectPrimary {
-		ch, err = a.planPrimary(cur, known, s.Contexts[0])
-	} else {
-		ch, err = a.planAdjust(cur, known, s)
-	}
+	ch, err := a.planAdjust(cur, known, s)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +75,7 @@ func (a *App) planFor(s *cmd.ContextSelector, known []string) (*fleetChange, err
 func (a *App) currentSelection() config.FleetSelection {
 	cur := a.Config.FleetSelection()
 	if active := a.Config.ActiveContextName(); len(cur.Contexts) == 0 && active != "" {
-		cur.Contexts, cur.Primary = []string{active}, active
+		cur.Contexts, cur.Current = []string{active}, active
 	}
 
 	return cur
@@ -154,13 +146,14 @@ func (a *App) planAdjust(cur config.FleetSelection, known []string, s *cmd.Conte
 		return nil, errors.New("can't remove every member of the fleet")
 	}
 
-	primary := cur.Primary
-	if !slices.Contains(ctxs, primary) {
-		primary = nextMember(cur.Contexts, primary, ctxs)
+	// The current context moves on to the next member when it leaves.
+	current := cur.Current
+	if !slices.Contains(ctxs, current) {
+		current = nextMember(cur.Contexts, current, ctxs)
 	}
 	ch.sel = config.FleetSelection{
 		Contexts: ctxs,
-		Primary:  primary,
+		Current:  current,
 		Aliases:  restrictKeys(cur.Aliases, ctxs),
 		Colors:   restrictKeys(cur.Colors, ctxs),
 	}
@@ -176,8 +169,8 @@ func (a *App) planAdjust(cur config.FleetSelection, known []string, s *cmd.Conte
 	if len(ch.removed) > 0 {
 		parts = append(parts, "Removed "+joinLabels(ch.removed, label))
 	}
-	if primary != cur.Primary && len(ctxs) > 1 {
-		parts = append(parts, fmt.Sprintf("%s is the new primary", label(primary)))
+	if current != cur.Current && len(ctxs) > 1 {
+		parts = append(parts, fmt.Sprintf("the current context moves to %s", label(current)))
 	}
 	if len(already) > 0 {
 		parts = append(parts, joinLabels(already, label)+isAre(already)+" already in the fleet")
@@ -201,26 +194,6 @@ func nextMember(listed []string, left string, remaining []string) string {
 	}
 
 	return remaining[0]
-}
-
-func (a *App) planPrimary(cur config.FleetSelection, known []string, name string) (*fleetChange, error) {
-	c, err := memberName(name, known, cur)
-	if err != nil {
-		return nil, err
-	}
-	label := a.labelIn(cur, c)
-	if !slices.Contains(cur.Contexts, c) {
-		return nil, fmt.Errorf("can't make %q the primary: it is not in the fleet. Add it first with +%s", label, c)
-	}
-	ch := &fleetChange{sel: cur}
-	ch.sel.Primary = c
-	if c == cur.Primary {
-		ch.note = label + " is already the primary"
-	} else {
-		ch.note = label + " is the new primary"
-	}
-
-	return ch, nil
 }
 
 // labelIn is how a context is called in a selection: by its alias, if it has one.
@@ -257,17 +230,13 @@ func appendOnce(ss []string, s string) []string {
 	return append(ss, s)
 }
 
-// applyChange puts a planned change in effect: first the primary, then the
-// members.
+// applyChange puts a planned change in effect: first the current context, if
+// it moves, then the members.
 func (a *App) applyChange(ch *fleetChange) error {
 	sel := ch.sel
-	if sel.Primary != a.Config.ActiveContextName() {
-		if err := a.makePrimary(sel); err != nil {
+	if sel.Current != a.Config.ActiveContextName() {
+		if err := a.moveCurrent(sel); err != nil {
 			return err
-		}
-		if len(ch.added)+len(ch.removed) == 0 {
-			a.Flash().Info(ch.note)
-			return nil
 		}
 	}
 	a.setFleetNote(ch.note)
@@ -279,19 +248,20 @@ func (a *App) applyChange(ch *fleetChange) error {
 	return nil
 }
 
-// makePrimary makes a member the primary. When the member is a connected
-// session, its connection and factory become the app's own: nothing is dialed
-// or rebuilt. Otherwise the app goes through a context switch.
-func (a *App) makePrimary(sel config.FleetSelection) error {
+// moveCurrent makes a member the current context, as when the current one
+// leaves the fleet. When the member is a connected session, its connection and
+// factory become the app's own: nothing is dialed or rebuilt. Otherwise the app
+// goes through a context switch.
+func (a *App) moveCurrent(sel config.FleetSelection) error {
 	var s *fleet.Session
 	if a.fleet != nil {
-		s, _ = a.fleet.Get(fleet.ClusterName(sel.Primary))
+		s, _ = a.fleet.Get(fleet.ClusterName(sel.Current))
 	}
 	if s == nil {
 		return a.applyFleet(sel, cmd.NewInterpreter(""), false)
 	}
 	if s.Conn() == nil || s.Factory() == nil || s.Health() == fleet.Failed {
-		return fmt.Errorf("can't make %q the primary: it is unreachable%s", a.labelIn(sel, sel.Primary), reasonOf(s))
+		return fmt.Errorf("can't move the current context to %q: it is unreachable%s", a.labelIn(sel, sel.Current), reasonOf(s))
 	}
 	if err := a.Config.Save(true); err != nil {
 		slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
@@ -302,7 +272,7 @@ func (a *App) makePrimary(sel config.FleetSelection) error {
 
 	a.Config.SetConnection(s.Conn())
 	a.Config.Reset()
-	if _, err := a.Config.ActivateContext(sel.Primary); err != nil {
+	if _, err := a.Config.ActivateContext(sel.Current); err != nil {
 		a.Config.SetConnection(oldConn)
 		a.Config.Reset()
 		if _, e := a.Config.ActivateContext(oldName); e != nil {
@@ -311,16 +281,13 @@ func (a *App) makePrimary(sel config.FleetSelection) error {
 
 		return err
 	}
-	// The primary changes, what the user looks at does not.
+	// The current context changes, what the user looks at does not.
 	if err := a.Config.SetActiveNamespace(ns); err != nil {
 		slog.Warn("Unable to keep the namespace", slogs.Namespace, ns, slogs.Error, err)
 	}
 	a.Config.SetActiveView(view)
-	if err := a.fleet.SetPrimary(s.Name()); err != nil {
-		return err
-	}
 	cur := a.Config.FleetSelection()
-	cur.Primary = sel.Primary
+	cur.Current = sel.Current
 	a.Config.SetFleetSelection(cur)
 
 	a.setFactory(s.Factory())

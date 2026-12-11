@@ -22,25 +22,25 @@ import (
 )
 
 // setFleet makes the session's cluster set exactly sel.Contexts, with
-// sel.Primary as primary. It is the one place that changes that set.
+// sel.Current as the current context. It is the one place that changes that set.
 //
 // The selection is validated first, with the rules of --contexts and --fleet:
 // an invalid one is an error and nothing changes.
 //
-// With the same primary, the sessions that are no longer selected are removed
+// With the same current context, the sessions that are no longer selected are removed
 // (their dials in flight are canceled), the ones that stay are left alone,
 // factories included, and the new ones are dialed in the background.
 //
-// With another primary, the app goes through the context switch for it, and a
-// failed switch leaves everything as it was. Sessions of contexts in both the
-// old and the new set survive the switch, the previous primary's included.
-// The new primary is the exception: its session is built anew by the switch,
+// With another current context, the app goes through the context switch for it,
+// and a failed switch leaves everything as it was. Sessions of contexts in both
+// the old and the new set survive the switch, the previous current context's
+// included. The new current context is the exception: its session is built anew by the switch,
 // so it is redialed if it already was a member.
 func (a *App) setFleet(sel config.FleetSelection) error {
 	return a.applyFleet(sel, cmd.NewInterpreter(""), false)
 }
 
-// applyFleet is setFleet, for a primary that may be rebuilt even if unchanged
+// applyFleet is setFleet, for a current context that may be rebuilt even if unchanged
 // (force) and with the namespace of the command that asked for it.
 func (a *App) applyFleet(sel config.FleetSelection, ci *cmd.Interpreter, force bool) error {
 	known, err := a.contextNames()
@@ -50,15 +50,15 @@ func (a *App) applyFleet(sel config.FleetSelection, ci *cmd.Interpreter, force b
 	if err := config.ValidateSelection(sel, known); err != nil {
 		return err
 	}
-	if force || sel.Primary != a.Config.ActiveContextName() {
-		return a.switchPrimary(ci, sel)
+	if force || sel.Current != a.Config.ActiveContextName() {
+		return a.switchCurrent(ci, sel)
 	}
 	a.reconcileFleet(sel)
 
 	return nil
 }
 
-// reconcileFleet applies a selection that keeps the primary.
+// reconcileFleet applies a selection that keeps the current context.
 func (a *App) reconcileFleet(sel config.FleetSelection) {
 	cur := a.Config.FleetSelection()
 	if sameSelection(cur, sel) {
@@ -66,11 +66,11 @@ func (a *App) reconcileFleet(sel config.FleetSelection) {
 		return
 	}
 
-	var primary *fleet.Session
+	var current *fleet.Session
 	if a.fleet != nil {
-		primary = a.fleet.Primary()
+		current = a.currentSession()
 		for _, s := range a.fleet.Sessions() {
-			if s != primary && !slices.Contains(sel.Contexts, s.Context()) {
+			if s != current && !slices.Contains(sel.Contexts, s.Context()) {
 				a.fleet.Remove(s.Name())
 				a.forget(s.Name())
 			}
@@ -98,13 +98,13 @@ func (a *App) reconcileFleet(sel config.FleetSelection) {
 		return
 	}
 	switch {
-	case primary == nil:
+	case current == nil:
 	case sel.IsFleet():
 		lvl, msg := a.fleetSummary(sel)
 		a.flashLater(lvl, msg)
 	default:
 		if note := a.takeFleetNote(); note != "" {
-			a.flashLater(model.FlashInfo, note+" | Using "+sel.Primary+" alone")
+			a.flashLater(model.FlashInfo, note+" | Using "+sel.Current+" alone")
 		}
 	}
 	a.refreshViews()
@@ -113,7 +113,7 @@ func (a *App) reconcileFleet(sel config.FleetSelection) {
 
 func sameSelection(a, b config.FleetSelection) bool {
 	return a.Name == b.Name &&
-		a.Primary == b.Primary &&
+		a.Current == b.Current &&
 		slices.Equal(a.Contexts, b.Contexts) &&
 		maps.Equal(a.Aliases, b.Aliases) &&
 		maps.Equal(a.Colors, b.Colors)
@@ -131,10 +131,10 @@ func (a *App) refreshHeader() {
 	}()
 }
 
-// switchPrimary switches to the primary of the selection and makes the fleet
-// hold the selected contexts.
-func (a *App) switchPrimary(ci *cmd.Interpreter, sel config.FleetSelection) error {
-	contextName := sel.Primary
+// switchCurrent switches to the current context of the selection and makes the
+// fleet hold the selected contexts.
+func (a *App) switchCurrent(ci *cmd.Interpreter, sel config.FleetSelection) error {
+	contextName := sel.Current
 	a.Halt()
 	defer a.Resume()
 
@@ -164,7 +164,7 @@ func (a *App) switchPrimary(ci *cmd.Interpreter, sel config.FleetSelection) erro
 		slog.Error("Fail to save config to disk", slogs.Subsys, "config", slogs.Error, err)
 	}
 
-	a.startPrimaryFactory(ns)
+	a.startCurrentFactory(ns)
 
 	if err := a.command.Reset(a.Config.ContextAliasesPath(), true); err != nil {
 		return err
@@ -176,7 +176,7 @@ func (a *App) switchPrimary(ci *cmd.Interpreter, sel config.FleetSelection) erro
 		slogs.View, a.Config.ActiveView(),
 	)
 	if sel.IsFleet() {
-		a.Flash().Infof("Switching to fleet %s, primary %q::%q", fleetLabel(sel), contextName, ns)
+		a.Flash().Infof("Switching to fleet %s, current %q::%q", fleetLabel(sel), contextName, ns)
 	} else {
 		a.Flash().Infof("Switching context to %q::%q", contextName, ns)
 	}
@@ -189,9 +189,9 @@ func (a *App) switchPrimary(ci *cmd.Interpreter, sel config.FleetSelection) erro
 	return nil
 }
 
-// startPrimaryFactory starts the new primary's factory. The sessions that
+// startCurrentFactory starts the new current context's factory. The sessions that
 // survived the switch keep theirs running, and merely watch the namespace.
-func (a *App) startPrimaryFactory(ns string) {
+func (a *App) startCurrentFactory(ns string) {
 	for _, f := range a.factories() {
 		if f == a.factory {
 			f.Terminate()
@@ -255,7 +255,7 @@ func (a *App) planSelector(s *cmd.ContextSelector) (config.FleetSelection, strin
 		n := s.Contexts[0]
 		sel = config.FleetSelection{
 			Contexts: []string{n},
-			Primary:  n,
+			Current:  n,
 			Aliases:  keepKey(cur.Aliases, n),
 			Colors:   keepKey(cur.Colors, n),
 		}
@@ -272,7 +272,7 @@ func (a *App) planSelector(s *cmd.ContextSelector) (config.FleetSelection, strin
 		}
 	case cmd.SelectIstio:
 		return a.istioSelection(known, active)
-	case cmd.SelectAdjust, cmd.SelectPrimary:
+	case cmd.SelectAdjust:
 		ch, err := a.planFor(s, known)
 		if err != nil {
 			return config.FleetSelection{}, "", err
@@ -281,8 +281,8 @@ func (a *App) planSelector(s *cmd.ContextSelector) (config.FleetSelection, strin
 	default:
 		return config.FleetSelection{}, "", errors.New("unsupported context selector")
 	}
-	if sel.Primary == "" {
-		sel.Primary = config.PickPrimary(sel.Contexts, active)
+	if sel.Current == "" {
+		sel.Current = config.PickCurrent(sel.Contexts, active)
 	}
 	if err := config.ValidateSelection(sel, known); err != nil {
 		return config.FleetSelection{}, "", err
@@ -300,12 +300,12 @@ func (a *App) fleetNames() []string {
 	return a.Config.FleetNames()
 }
 
-// replaceFleet makes the fleet follow a change of the primary connection.
+// replaceFleet makes the fleet follow a change of the app's own connection.
 //
-// With no selection, it collapses to the single, new primary session. With
+// With no selection, it collapses to the single, new current session. With
 // one, the sessions of the other selected contexts survive as they are, the
-// previous primary's included, which keeps its factory: only the new primary
-// is built anew. Sessions and in-flight dials of contexts that are not
+// previous current context's included, which keeps its factory: only the new
+// current context is built anew. Sessions and in-flight dials of contexts that are not
 // selected are dropped. The previous factory is terminated exactly once, by
 // its session.
 func (a *App) replaceFleet(oldFactory *watch.Factory, conn client.Connection, name string, sel *config.FleetSelection) {
@@ -342,7 +342,7 @@ func (a *App) replaceFleet(oldFactory *watch.Factory, conn client.Connection, na
 	} else {
 		a.Config.SetFleetSelection(config.FleetSelection{
 			Contexts: []string{name},
-			Primary:  name,
+			Current:  name,
 			Aliases:  keepKey(cur.Aliases, name),
 			Colors:   keepKey(cur.Colors, name),
 		})
@@ -354,9 +354,6 @@ func (a *App) replaceFleet(oldFactory *watch.Factory, conn client.Connection, na
 	if _, err := a.fleet.Adopt(conn, a.factory); err != nil {
 		slog.Error("Unable to adopt the new connection", slogs.Context, name, slogs.Error, err)
 		return
-	}
-	if err := a.fleet.SetPrimary(fleet.ClusterName(name)); err != nil {
-		slog.Error("Unable to set the primary cluster", slogs.Context, name, slogs.Error, err)
 	}
 	a.noteSeen(fleet.ClusterName(name), fleet.Ready)
 }
@@ -395,7 +392,7 @@ func (a *App) planContextArg(arg string) (*contextPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Kind == cmd.SelectAdjust || s.Kind == cmd.SelectPrimary {
+	if s.Kind == cmd.SelectAdjust {
 		known, e := a.kubeContexts()
 		if e != nil {
 			return nil, e
@@ -415,20 +412,20 @@ func (a *App) planContextArg(arg string) (*contextPlan, error) {
 }
 
 // namespaceAfter returns the namespace that is active once the plan is
-// applied, without applying it: a member that is promoted keeps the one that
-// is active, a context that is switched to brings its own.
+// applied, without applying it: a member that becomes the current context keeps
+// the one that is active, a context that is switched to brings its own.
 func (a *App) namespaceAfter(pl *contextPlan) (string, error) {
-	primary := pl.sel.Primary
-	if primary == a.Config.ActiveContextName() {
+	current := pl.sel.Current
+	if current == a.Config.ActiveContextName() {
 		return a.Config.ActiveNamespace(), nil
 	}
 	if pl.change != nil && a.fleet != nil {
-		if _, ok := a.fleet.Get(fleet.ClusterName(primary)); ok {
+		if _, ok := a.fleet.Get(fleet.ClusterName(current)); ok {
 			return a.Config.ActiveNamespace(), nil
 		}
 	}
 
-	return a.Config.K9s.ContextNamespace(primary)
+	return a.Config.K9s.ContextNamespace(current)
 }
 
 // useContextArg applies the context argument of a command: one context, an
@@ -454,14 +451,14 @@ func (a *App) applyContextPlan(pl *contextPlan, p *cmd.Interpreter) error {
 	}
 	sel := pl.sel
 	a.announceMesh(sel, pl.meshNote)
-	if sel.Primary != a.Config.ActiveContextName() {
+	if sel.Current != a.Config.ActiveContextName() {
 		if err := a.Config.Save(true); err != nil {
 			slog.Error("Config save failed during command exec", slogs.Error, err)
 		} else {
-			slog.Debug("Successfully saved config", slogs.Context, sel.Primary)
+			slog.Debug("Successfully saved config", slogs.Context, sel.Current)
 		}
 	}
-	if err := checkSwitchable(a, sel.Primary); err != nil {
+	if err := checkSwitchable(a, sel.Current); err != nil {
 		slog.Error("Unable to switch context", slogs.Error, err)
 		return err
 	}
@@ -469,8 +466,7 @@ func (a *App) applyContextPlan(pl *contextPlan, p *cmd.Interpreter) error {
 	return a.applyFleet(sel, p, false)
 }
 
-// fleetRole tells what a context is to the fleet: the primary, a member or
-// nothing, and the health of its session. It is blank unless the app works
+// fleetRole tells what a context is to the fleet: a member or nothing, and the health of its session. It is blank unless the app works
 // with several clusters.
 func (a *App) fleetRole(name string) (role, health string) {
 	if !a.multiCluster() {
@@ -480,9 +476,6 @@ func (a *App) fleetRole(name string) (role, health string) {
 		return "", ""
 	}
 	role = "member"
-	if name == a.Config.ActiveContextName() {
-		role = "primary"
-	}
 	if a.fleet == nil {
 		return role, fleet.Connecting.String()
 	}
@@ -496,7 +489,7 @@ func (a *App) fleetRole(name string) (role, health string) {
 	return role, fleet.Connecting.String()
 }
 
-// fleetView describes the fleet to the header: the primary first, then the
+// fleetView describes the fleet to the header: the current context first, then the
 // other selected contexts, with the health the sessions already track. It is
 // nil with a single cluster.
 func (a *App) fleetView() *model.FleetView {
@@ -504,10 +497,10 @@ func (a *App) fleetView() *model.FleetView {
 		return nil
 	}
 	sel := a.Config.FleetSelection()
-	primary := a.Config.ActiveContextName()
+	current := a.Config.ActiveContextName()
 	names := slices.Clone(sel.Contexts)
-	if i := slices.Index(names, primary); i > 0 {
-		names = slices.Concat([]string{primary}, slices.Delete(names, i, i+1))
+	if i := slices.Index(names, current); i > 0 {
+		names = slices.Concat([]string{current}, slices.Delete(names, i, i+1))
 	}
 
 	v := &model.FleetView{Name: sel.Name, Members: make([]model.FleetRef, 0, len(names))}
@@ -563,14 +556,14 @@ func (a *App) checkNotMember(name, what string) error {
 	return fmt.Errorf("can't %s context %q: it is a member of the fleet. Leave the fleet first", what, name)
 }
 
-// fleetFromMarks builds the selection for the marked contexts. The primary is
-// the one under the cursor if marked, else the current primary if marked, else
-// the first marked one. Aliases and colors of the members stay.
+// fleetFromMarks builds the selection for the marked contexts. The current
+// context is the one under the cursor if marked, else the current one if
+// marked, else the first marked one. Aliases and colors of the members stay.
 func (a *App) fleetFromMarks(marked []string, cursor string) config.FleetSelection {
-	primary := config.PickPrimary(marked, cursor, a.Config.ActiveContextName())
-	ctxs := []string{primary}
+	current := config.PickCurrent(marked, cursor, a.Config.ActiveContextName())
+	ctxs := []string{current}
 	for _, m := range marked {
-		if m != primary {
+		if m != current {
 			ctxs = append(ctxs, m)
 		}
 	}
@@ -578,7 +571,7 @@ func (a *App) fleetFromMarks(marked []string, cursor string) config.FleetSelecti
 
 	return config.FleetSelection{
 		Contexts: ctxs,
-		Primary:  primary,
+		Current:  current,
 		Aliases:  restrictKeys(cur.Aliases, ctxs),
 		Colors:   restrictKeys(cur.Colors, ctxs),
 	}

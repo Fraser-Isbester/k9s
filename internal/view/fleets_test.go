@@ -82,7 +82,7 @@ func TestFleetSave(t *testing.T) {
 	e := newFleetsEnv(t)
 	a := e.app
 	a.Config.SetFleetSelection(config.FleetSelection{
-		Contexts: []string{"gamma", "alpha", "beta"}, Primary: "alpha",
+		Contexts: []string{"gamma", "alpha", "beta"}, Current: "alpha",
 		Aliases: map[string]string{"alpha": "al"},
 		Colors:  map[string]string{"beta": "red"},
 	})
@@ -148,7 +148,7 @@ func TestFleetSaveOverwritesOnlyOnConfirmation(t *testing.T) {
 	e := newFleetsEnv(t)
 	a := e.app
 	require.NoError(t, a.Config.SaveFleet("prod", config.FleetSelection{Contexts: []string{"alpha", "beta"}}))
-	a.Config.SetFleetSelection(config.FleetSelection{Contexts: []string{"alpha", "beta", "gamma"}, Primary: "alpha"})
+	a.Config.SetFleetSelection(config.FleetSelection{Contexts: []string{"alpha", "beta", "gamma"}, Current: "alpha"})
 
 	e.run("fleet save prod")
 	require.Len(t, e.confirms, 1)
@@ -193,7 +193,7 @@ func TestFleetRemove(t *testing.T) {
 	a := e.app
 	require.NoError(t, a.Config.SaveFleet("prod", config.FleetSelection{Contexts: []string{"alpha", "beta"}}))
 	require.NoError(t, a.Config.SaveFleet("dev", config.FleetSelection{Contexts: []string{"beta", "gamma"}}))
-	a.Config.SetFleetSelection(config.FleetSelection{Name: "prod", Contexts: []string{"alpha", "beta"}, Primary: "alpha"})
+	a.Config.SetFleetSelection(config.FleetSelection{Name: "prod", Contexts: []string{"alpha", "beta"}, Current: "alpha"})
 
 	e.run("fleet rm prod")
 	require.Equal(t, []string{`Delete: Delete fleet "prod" from the config?`}, e.confirms)
@@ -223,7 +223,7 @@ func TestFleetsViewListsTheFleets(t *testing.T) {
 	}))
 	require.NoError(t, a.Config.SaveFleet("lost", config.FleetSelection{Contexts: []string{"alpha", "nowhere"}}))
 	require.NoError(t, a.Config.SaveFleet("all", config.FleetSelection{Contexts: []string{"alpha", "beta", "gamma"}}))
-	a.Config.SetFleetSelection(config.FleetSelection{Name: "all", Contexts: []string{"alpha", "beta", "gamma"}, Primary: "alpha"})
+	a.Config.SetFleetSelection(config.FleetSelection{Name: "all", Contexts: []string{"alpha", "beta", "gamma"}, Current: "alpha"})
 
 	v := NewFleets(client.FlGVR)
 	require.NoError(t, v.Init(context.WithValue(context.Background(), internal.KeyApp, a)))
@@ -242,8 +242,8 @@ func TestFleetsViewListsTheFleets(t *testing.T) {
 	assert.Equal(t, []string{"lost", "2", "alpha, nowhere (missing)"}, rows["lost"], "a member that has no context is called out")
 	assert.Equal(t, []string{"prod", "2", "alpha, bee"}, rows["prod"], "aliases name the members")
 
-	_, hasPrimary := b.Actions().Get(ui.KeyShiftA)
-	assert.False(t, hasPrimary)
+	_, hasShiftA := b.Actions().Get(ui.KeyShiftA)
+	assert.False(t, hasShiftA)
 }
 
 func TestFleetsViewEnterUsesTheFleet(t *testing.T) {

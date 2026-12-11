@@ -455,7 +455,7 @@ func (f *Fleet) dial(ctx context.Context, name string) (client.Connection, error
 }
 
 // Adopt wraps an already built connection and factory, such as the
-// application's primary one, without dialing again. A nil factory is built from
+// application's own one, without dialing again. A nil factory is built from
 // the connection. The session is named after the connection's context.
 func (f *Fleet) Adopt(conn client.Connection, factory *watch.Factory) (*Session, error) {
 	if conn == nil {
@@ -707,25 +707,6 @@ func (f *Fleet) DefaultSession() *Session {
 	}
 
 	return f.sessions[f.order[0]]
-}
-
-// Primary returns a dynamically chosen session (any Live session, or else the
-// first session). No cluster is pinned as a special primary.
-func (f *Fleet) Primary() *Session {
-	return f.DefaultSession()
-}
-
-// SetPrimary validates that name is a member of the fleet. Clusters are equal
-// ephemeral members, so no cluster is pinned as primary.
-func (f *Fleet) SetPrimary(name ClusterName) error {
-	f.mx.RLock()
-	defer f.mx.RUnlock()
-
-	if _, ok := f.sessions[name]; !ok {
-		return fmt.Errorf("unknown cluster %q", name)
-	}
-
-	return nil
 }
 
 // Meta lazily unions API resource metadata across all currently Live sessions.

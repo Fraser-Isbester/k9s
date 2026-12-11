@@ -70,20 +70,20 @@ func TestSelectionFor(t *testing.T) {
 	uu := map[string]struct {
 		arg      string
 		contexts []string
-		primary  string
+		current  string
 		name     string
 		err      string
 	}{
-		"one":            {arg: "beta", contexts: []string{"beta"}, primary: "beta"},
-		"one_current":    {arg: "alpha", contexts: []string{"alpha"}, primary: "alpha"},
-		"list_current":   {arg: "alpha,beta", contexts: []string{"alpha", "beta"}, primary: "alpha"},
-		"list_keeps":     {arg: "beta, alpha ,gamma", contexts: []string{"beta", "alpha", "gamma"}, primary: "alpha"},
-		"list_first":     {arg: "gamma,beta", contexts: []string{"gamma", "beta"}, primary: "gamma"},
-		"list_trailing":  {arg: "beta,gamma,", contexts: []string{"beta", "gamma"}, primary: "beta"},
-		"list_dupes":     {arg: "beta,gamma,beta", contexts: []string{"beta", "gamma"}, primary: "beta"},
-		"all":            {arg: "*", contexts: []string{"alpha", "beta", "delta", "gamma"}, primary: "alpha"},
-		"fleet":          {arg: "fleet:prod", contexts: []string{"beta", "gamma"}, primary: "beta", name: "prod"},
-		"fleet_with_ctx": {arg: "fleet:all", contexts: []string{"alpha", "beta", "gamma"}, primary: "alpha", name: "all"},
+		"one":            {arg: "beta", contexts: []string{"beta"}, current: "beta"},
+		"one_current":    {arg: "alpha", contexts: []string{"alpha"}, current: "alpha"},
+		"list_current":   {arg: "alpha,beta", contexts: []string{"alpha", "beta"}, current: "alpha"},
+		"list_keeps":     {arg: "beta, alpha ,gamma", contexts: []string{"beta", "alpha", "gamma"}, current: "alpha"},
+		"list_first":     {arg: "gamma,beta", contexts: []string{"gamma", "beta"}, current: "gamma"},
+		"list_trailing":  {arg: "beta,gamma,", contexts: []string{"beta", "gamma"}, current: "beta"},
+		"list_dupes":     {arg: "beta,gamma,beta", contexts: []string{"beta", "gamma"}, current: "beta"},
+		"all":            {arg: "*", contexts: []string{"alpha", "beta", "delta", "gamma"}, current: "alpha"},
+		"fleet":          {arg: "fleet:prod", contexts: []string{"beta", "gamma"}, current: "beta", name: "prod"},
+		"fleet_with_ctx": {arg: "fleet:all", contexts: []string{"alpha", "beta", "gamma"}, current: "alpha", name: "all"},
 		"unknown_ctx":    {arg: "beta,nope", err: "not found in kubeconfig: nope"},
 		"unknown_one":    {arg: "nope", err: "not found in kubeconfig: nope"},
 		"unknown_fleet":  {arg: "fleet:nope", err: `fleet "nope" not found in config, available fleets: all, prod`},
@@ -101,7 +101,7 @@ func TestSelectionFor(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, u.contexts, sel.Contexts)
-			assert.Equal(t, u.primary, sel.Primary)
+			assert.Equal(t, u.current, sel.Current)
 			assert.Equal(t, u.name, sel.Name)
 		})
 	}
@@ -141,7 +141,7 @@ func TestContextArgSelectsNamedFleet(t *testing.T) {
 			sel := a.Config.FleetSelection()
 			assert.Equal(t, "prod", sel.Name)
 			assert.Equal(t, []string{"beta", "gamma"}, sel.Contexts)
-			assert.Equal(t, "beta", sel.Primary)
+			assert.Equal(t, "beta", sel.Current)
 			assert.Equal(t, map[string]string{"gamma": "red"}, sel.Colors)
 			assert.Equal(t, []string{"beta", "gamma"}, names(a))
 			assert.Equal(t, "beta", a.Config.ActiveContextName())
@@ -163,7 +163,7 @@ func TestContextArgSelectsAdHocFleetAndAll(t *testing.T) {
 	require.NoError(t, useContext(a, "*"))
 	waitReady(t, a, 3)
 	assert.Equal(t, []string{"alpha", "gamma", "beta"}, names(a))
-	assert.Equal(t, "alpha", a.Fleet().Primary().Context())
+	assert.Equal(t, "alpha", a.currentSession().Context())
 
 	require.NoError(t, a.useContextArg(cmd.NewInterpreter("pods @alpha")))
 	assert.Equal(t, []string{"alpha"}, names(a))
@@ -210,7 +210,7 @@ func TestFleetFromMarks(t *testing.T) {
 	e := newFleetApp(t, false, "alpha", "beta", "gamma")
 	a := e.app
 	a.Config.SetFleetSelection(config.FleetSelection{
-		Contexts: []string{"alpha"}, Primary: "alpha",
+		Contexts: []string{"alpha"}, Current: "alpha",
 		Aliases: map[string]string{"alpha": "a", "gamma": "g"},
 		Colors:  map[string]string{"beta": "red"},
 	})
@@ -219,18 +219,18 @@ func TestFleetFromMarks(t *testing.T) {
 		marked  []string
 		cursor  string
 		ctxs    []string
-		primary string
+		current string
 	}{
-		"cursor_marked":  {marked: []string{"alpha", "beta", "gamma"}, cursor: "gamma", ctxs: []string{"gamma", "alpha", "beta"}, primary: "gamma"},
-		"current_marked": {marked: []string{"alpha", "beta"}, cursor: "gamma", ctxs: []string{"alpha", "beta"}, primary: "alpha"},
-		"first_marked":   {marked: []string{"beta", "gamma"}, cursor: "alpha", ctxs: []string{"beta", "gamma"}, primary: "beta"},
-		"single":         {marked: []string{"gamma"}, cursor: "gamma", ctxs: []string{"gamma"}, primary: "gamma"},
+		"cursor_marked":  {marked: []string{"alpha", "beta", "gamma"}, cursor: "gamma", ctxs: []string{"gamma", "alpha", "beta"}, current: "gamma"},
+		"current_marked": {marked: []string{"alpha", "beta"}, cursor: "gamma", ctxs: []string{"alpha", "beta"}, current: "alpha"},
+		"first_marked":   {marked: []string{"beta", "gamma"}, cursor: "alpha", ctxs: []string{"beta", "gamma"}, current: "beta"},
+		"single":         {marked: []string{"gamma"}, cursor: "gamma", ctxs: []string{"gamma"}, current: "gamma"},
 	}
 	for k, u := range uu {
 		t.Run(k, func(t *testing.T) {
 			sel := a.fleetFromMarks(u.marked, u.cursor)
 			assert.Equal(t, u.ctxs, sel.Contexts)
-			assert.Equal(t, u.primary, sel.Primary)
+			assert.Equal(t, u.current, sel.Current)
 			assert.Empty(t, sel.Name)
 			assert.NoError(t, config.ValidateSelection(sel, []string{"alpha", "beta", "gamma"}))
 		})

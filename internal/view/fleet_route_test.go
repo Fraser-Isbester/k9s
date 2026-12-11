@@ -109,7 +109,7 @@ func newRouteEnv(t *testing.T, tweaks ...func(name string, c *fakecluster.Cluste
 	cfg.SetConnection(conn)
 	_, err = cfg.ActivateContext(cA)
 	require.NoError(t, err)
-	cfg.SetFleetSelection(config.FleetSelection{Contexts: []string{cA, cB}, Primary: cA})
+	cfg.SetFleetSelection(config.FleetSelection{Contexts: []string{cA, cB}, Current: cA})
 	// What these tests are about is rows of a cluster each, see TestGroupedRows.
 	perCluster := false
 	cfg.K9s.FleetView = &config.FleetView{Grouped: &perCluster}
@@ -426,7 +426,7 @@ func TestExecArgsUseRowContext(t *testing.T) {
 		name, path, want string
 	}{
 		{"unqualified", "default/web", cA},
-		{"primary", pathOf(cA, "default/web"), cA},
+		{"current context", pathOf(cA, "default/web"), cA},
 		{"other", pathOf(cB, "default/web"), cB},
 	} {
 		t.Run(u.name, func(t *testing.T) {
@@ -561,14 +561,14 @@ func TestPortForwardKeysRouteToTheRowCluster(t *testing.T) {
 	assert.Zero(t, count(e.a, http.MethodPost, "/portforward"))
 }
 
-func TestPrimaryOnlyDecision(t *testing.T) {
+func TestCurrentOnlyDecision(t *testing.T) {
 	e := newRouteEnv(t)
 	a := e.app
 
-	assert.True(t, a.primaryOnly("x", "default/web", pathOf(cA, "default/web")))
-	assert.False(t, a.primaryOnly("x", "default/web", pathOf(cB, "default/web")))
-	assert.False(t, a.isPrimaryPath(pathOf(cB, "default/web")))
-	assert.True(t, a.isPrimaryPath("default/web"))
+	assert.True(t, a.currentOnly("x", "default/web", pathOf(cA, "default/web")))
+	assert.False(t, a.currentOnly("x", "default/web", pathOf(cB, "default/web")))
+	assert.False(t, a.isCurrentPath(pathOf(cB, "default/web")))
+	assert.True(t, a.isCurrentPath("default/web"))
 	eventually(t, "flash", func() bool { return len(e.flashes.matching("x is not supported across clusters yet")) == 1 })
 }
 
@@ -689,7 +689,7 @@ func TestNamespaceOnOneClusterOnly(t *testing.T) {
 	assert.Empty(t, e.flashes.matching("rror"))
 }
 
-func TestPrimaryUnreachableAtStartup(t *testing.T) {
+func TestCurrentContextUnreachableAtStartup(t *testing.T) {
 	e := newFleetApp(t, true, cA, cB)
 	a := e.app
 	e.clusters[cA].SetReachable(false)
@@ -697,20 +697,20 @@ func TestPrimaryUnreachableAtStartup(t *testing.T) {
 	require.False(t, a.Conn().ConnectionOK())
 
 	a.initFleet()
-	s := a.primarySession()
+	s := a.currentSession()
 	require.NotNil(t, s)
 	assert.Equal(t, fleet.Failed, s.Health())
-	assert.Equal(t, cA, string(a.fleet.Primary().Name()))
+	assert.Equal(t, cA, string(a.currentSession().Name()))
 
 	_, _, err := a.resolve("default/web")
 	require.ErrorContains(t, err, "unreachable")
 	_, err = a.mutate("delete", "default/web")
 	require.Error(t, err)
 
-	// The others join and the primary stays what it was configured to be.
+	// The others join and the current context stays what it was configured to be.
 	e.dial(t)
 	require.Len(t, a.fleet.Sessions(), 2)
-	assert.Equal(t, cA, string(a.fleet.Primary().Name()))
+	assert.Equal(t, cA, string(a.currentSession().Name()))
 	_, _, err = a.resolve("default/web")
 	require.ErrorContains(t, err, "unreachable")
 	_, _, err = a.resolve(pathOf(cB, "default/web"))
@@ -719,7 +719,7 @@ func TestPrimaryUnreachableAtStartup(t *testing.T) {
 	e.clusters[cA].SetReachable(true)
 	require.NoError(t, a.refreshCluster(t.Context()))
 	assert.Equal(t, fleet.Ready, s.Health())
-	assert.Equal(t, cA, string(a.fleet.Primary().Name()))
+	assert.Equal(t, cA, string(a.currentSession().Name()))
 	_, _, err = a.resolve("default/web")
 	require.NoError(t, err)
 	a.wg.Wait()

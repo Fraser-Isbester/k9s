@@ -51,15 +51,15 @@ func TestIstioSelection(t *testing.T) {
 	sel, err := a.selectionFor("istio")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"alpha", "beta", "gamma"}, sel.Contexts)
-	assert.Equal(t, "alpha", sel.Primary, "the primary stays")
+	assert.Equal(t, "alpha", sel.Current, "the current context stays")
 	assert.Empty(t, sel.Name)
 
 	require.NoError(t, a.setFleet(sel))
 	waitReady(t, a, 3)
 
 	assert.Equal(t, []string{"alpha", "beta", "gamma"}, names(a))
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
-	assert.Same(t, sn.factories["alpha"], a.Fleet().Primary().Factory())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession())
+	assert.Same(t, sn.factories["alpha"], a.currentSession().Factory())
 	eventually(t, "the summary", func() bool {
 		return len(e.flashes.matching("Istio mesh: 3 clusters (alpha, beta, gamma); 1 peer has no matching context: cluster-x (https://x.example.com)")) == 1
 	})
@@ -127,7 +127,7 @@ func TestIstioSelectionErrors(t *testing.T) {
 			require.ErrorContains(t, err, "@istio on alpha")
 
 			assert.Equal(t, []string{"alpha"}, names(a), "the fleet is as it was")
-			assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
+			assert.Same(t, sn.sessions["alpha"], a.currentSession())
 			assert.False(t, a.Config.FleetSelection().IsFleet())
 		})
 	}
@@ -156,5 +156,5 @@ func TestIstioKeywordYieldsToAContext(t *testing.T) {
 	sel, err := e.app.selectionFor("istio")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"istio"}, sel.Contexts)
-	assert.Equal(t, "istio", sel.Primary)
+	assert.Equal(t, "istio", sel.Current)
 }

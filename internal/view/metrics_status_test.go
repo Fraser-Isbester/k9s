@@ -128,7 +128,7 @@ func TestFleetHeaderCountsEveryKindOfSource(t *testing.T) {
 	prev, _ := singleMeta()
 	ci.render(prev, meta)
 	got := texts(ci)
-	require.Len(t, got, 6, "fleet, primary, k9s, cpu, mem, metrics")
+	require.Len(t, got, 6, "fleet, current context, k9s, cpu, mem, metrics")
 	assert.Contains(t, got[3], "37%")
 	assert.Contains(t, got[3], "(2/3)", "how many members the figure is about")
 	assert.Contains(t, got[4], "(2/3)")

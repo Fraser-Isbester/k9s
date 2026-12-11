@@ -29,7 +29,7 @@ func withCurrentContext(t *testing.T, kubeconfig, current string) string {
 	return path
 }
 
-func TestLoadConfigurationDialsThePrimary(t *testing.T) {
+func TestLoadConfigurationDialsTheCurrentContext(t *testing.T) {
 	fleetCfg := "k9s:\n  fleets:\n    prod:\n      contexts:\n        - west\n        - east\n"
 
 	uu := map[string]struct {
@@ -107,14 +107,14 @@ func TestLoadConfigurationDialsThePrimary(t *testing.T) {
 
 			require.NoError(t, loadErr)
 			require.NotNil(t, cfg)
-			assert.Equal(t, u.want, cfg.FleetSelection().Primary)
+			assert.Equal(t, u.want, cfg.FleetSelection().Current)
 			conn := cfg.GetConnection()
 			require.NotNil(t, conn)
 			assert.Equal(t, u.want, conn.ActiveContext())
 			assert.True(t, conn.ConnectionOK())
 			rc, err := conn.Config().RESTConfig()
 			require.NoError(t, err)
-			assert.Equal(t, raw.Clusters[u.want].Server, rc.Host, "the connection dials the primary's cluster")
+			assert.Equal(t, raw.Clusters[u.want].Server, rc.Host, "the connection dials the current context's cluster")
 		})
 	}
 }

@@ -139,7 +139,7 @@ func TestOpenRunsTheFleetTools(t *testing.T) {
 	cfg.APIKeyEnv = "ANTHROPIC_API_KEY"
 
 	conv, err := loop.Open(context.Background(), agent.Deps{
-		Config: cfg, Fleet: f,
+		Config: cfg, Fleet: currentFleet{f, "east"},
 		ReadOnly: func(c string) bool { return c == "west" },
 		Aliases:  func() map[string]string { return map[string]string{"west": "prod-w"} },
 		Approver: agenttest.Always(agent.Deny),
@@ -175,8 +175,8 @@ func TestOpenRunsTheFleetTools(t *testing.T) {
 
 	first := model.request(t, 0)
 	assert.Contains(t, first, "<k9s>")
-	assert.Contains(t, first, "west (alias prod-w): ready, read-only")
-	assert.Contains(t, first, "east: ready, primary")
+	assert.Contains(t, first, "west (alias prod-w): live, read-only")
+	assert.Contains(t, first, "east: live, current context")
 	assert.Contains(t, first, "the user is looking at: pods in namespace default")
 	assert.Contains(t, first, "what runs in prod-w?")
 	assert.NotContains(t, first, "scale", "no write tools were offered")
@@ -260,7 +260,7 @@ users:
 
 	open := func(ns string) string {
 		conv, err := loop.Open(context.Background(), agent.Deps{
-			Config: cfg, Fleet: f, RootNS: ns,
+			Config: cfg, Fleet: currentFleet{f, "east"}, RootNS: ns,
 			ReadOnly: func(string) bool { return false },
 			Aliases:  func() map[string]string { return nil },
 			Approver: agenttest.Always(agent.Deny), AuditPath: cfg.AuditLog, Source: "panel",
@@ -289,4 +289,16 @@ users:
 	assert.Contains(t, got, "istio-remote-secret-west")
 	assert.Contains(t, got, "https://10.9.8.7:6443")
 	assert.NotContains(t, got, peerToken)
+}
+
+// currentFleet is a fleet whose current context is a given member.
+type currentFleet struct {
+	*fleet.Fleet
+	current fleet.ClusterName
+}
+
+func (f currentFleet) Current() *fleet.Session {
+	s, _ := f.Get(f.current)
+
+	return s
 }

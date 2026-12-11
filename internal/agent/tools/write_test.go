@@ -90,7 +90,7 @@ func TestEachWriteReachesOnlyTheNamedCluster(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestWriteNeverFallsBackToThePrimary(t *testing.T) {
+func TestWriteNeverFallsBackToTheCurrentContext(t *testing.T) {
 	e := setup(t, writable, []string{"east", "west", "dead"}, "dead")
 	before := e.requests("east")
 
@@ -99,7 +99,7 @@ func TestWriteNeverFallsBackToThePrimary(t *testing.T) {
 		assert.True(t, res.IsError, cluster)
 		assert.Equal(t, tools.OutcomeRefused, e.audit.last().Outcome, cluster)
 	}
-	assert.Equal(t, before, e.requests("east"), "the primary was not touched")
+	assert.Equal(t, before, e.requests("east"), "the current context was not touched")
 	assert.Equal(t, int64(2), e.liveReplicas("east"))
 	assert.Empty(t, e.asked)
 }
@@ -164,7 +164,7 @@ func TestApprovalIsCanceledWithTheCall(t *testing.T) {
 	e := setup(t, writable, []string{"east"})
 	started := make(chan struct{})
 	e.reg = tools.New(&tools.Options{
-		Fleet: e.fleet, Writes: true, Auditor: e.audit,
+		Fleet: e.agentFleet(), Writes: true, Auditor: e.audit,
 		Approver: approverFn(func(ctx context.Context, _ *agent.Approval) (agent.Decision, error) {
 			close(started)
 			<-ctx.Done()
@@ -501,7 +501,7 @@ func TestApprovalsAreOneAtATime(t *testing.T) {
 		maximum int
 	)
 	e.reg = tools.New(&tools.Options{
-		Fleet: e.fleet, Writes: true, Auditor: e.audit,
+		Fleet: e.agentFleet(), Writes: true, Auditor: e.audit,
 		Approver: approverFn(func(context.Context, *agent.Approval) (agent.Decision, error) {
 			mx.Lock()
 			inside++

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Members come and go one at a time, the primary changes, and the fleet that
+// Members come and go one at a time, and the fleet that
 // results is saved, listed, used and deleted by name.
 func TestFleetMembership(t *testing.T) {
 	h := startFleet(t, e2e.Options{Cols: 120, Rows: 35})
@@ -36,10 +36,6 @@ func TestFleetMembership(t *testing.T) {
 	h.WaitFlash("Added bravo")
 	h.WaitFor("web-bravo-1")
 	allReady(h)
-
-	h.Type(":ctx ^bravo\n")
-	h.WaitFor("Primary: bravo")
-	h.WaitFlash("bravo is the new primary")
 
 	h.Type(":ctx -zulu\n")
 	h.WaitFlash("zulu")

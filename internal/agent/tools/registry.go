@@ -6,7 +6,7 @@
 //
 // Every call goes through the same pipeline: the arguments are validated
 // against the tool's schema, the cluster is resolved strictly (never the
-// primary by default), a call that writes must pass the write guard (writes
+// current context by default), a call that writes must pass the write guard (writes
 // on, context not read-only, server-side dry run, approval), and the result is
 // redacted, capped and audited.
 package tools

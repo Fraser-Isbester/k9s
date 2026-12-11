@@ -71,7 +71,7 @@ func TestGenericTableListsOnChange(t *testing.T) {
 	base := runtime.NumGoroutine()
 	require.NoError(t, ta.Watch(ctx))
 	eventually(t, func() bool { return ta.RowCount() == 50 }, "50 rows")
-	fac := e.fl.Primary().Factory()
+	fac := e.fl.DefaultSession().Factory()
 	eventually(t, func() bool { return fac.Subscriptions() == 1 }, "a subscription")
 
 	// The listing made before the watch synced is made again once it did, and
@@ -112,7 +112,7 @@ func TestGenericTableWatchDenied(t *testing.T) {
 	before := tableLists(c)
 	time.Sleep(500 * time.Millisecond)
 	assert.GreaterOrEqual(t, tableLists(c)-before, 3, "listed on the timer")
-	assert.Zero(t, e.fl.Primary().Factory().Subscriptions())
+	assert.Zero(t, e.fl.DefaultSession().Factory().Subscriptions())
 	assert.Zero(t, metaWatches(c))
 
 	c.Add(widget("late"))
@@ -174,7 +174,7 @@ func TestSubscribeMeta(t *testing.T) {
 	e := newBenchEnv(t, "solo")
 	c := e.cc[0]
 	c.Add(fakecluster.GenWidgets(20)...)
-	fac := e.fl.Primary().Factory()
+	fac := e.fl.DefaultSession().Factory()
 
 	var keys, syncs atomic.Int64
 	cancel, synced, err := fac.SubscribeMeta(widgetGVR, client.BlankNamespace, func(k string) {

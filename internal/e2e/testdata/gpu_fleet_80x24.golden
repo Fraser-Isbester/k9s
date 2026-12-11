@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-g> Group By Node
- Primary: alpha                                    <?>       Help
+ Current: alpha                                    <?>       Help
  K9s Rev: ~ver                                     <i>       Toggle Idle Only
  CPU:     0% (2/3)
  MEM:     0% (2/3)

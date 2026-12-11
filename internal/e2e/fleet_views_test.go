@@ -33,7 +33,7 @@ func TestContextsViewMakesFleet(t *testing.T) {
 	h.Press("u")
 
 	s = h.WaitFor("(2/2 ready)")
-	assert.Contains(t, s, "Primary: bravo", "the context under the cursor, being marked, becomes the primary")
+	assert.Contains(t, s, "Current: bravo", "the context under the cursor, being marked, becomes the current context")
 	s = h.WaitFor("web-bravo-3")
 	assert.Contains(t, s, "web-alpha-1")
 	assert.NotContains(t, s, "charlie")

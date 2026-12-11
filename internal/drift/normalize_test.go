@@ -161,11 +161,11 @@ func TestDiff(t *testing.T) {
 	// Differs only where it may: no diff for this one.
 	require.NoError(t, unstructured.SetNestedField(apse2.Object, "now", "spec", "template", "metadata", "annotations", "kubectl.kubernetes.io/restartedAt"))
 
-	out := drift.Diff(order, map[string]string{"use1": "us-east (primary)"}, map[string]*unstructured.Unstructured{
+	out := drift.Diff(order, map[string]string{"use1": "us-east (current)"}, map[string]*unstructured.Unstructured{
 		"use1": use1, "euw1": euw1, "apse2": apse2,
 	})
 
-	assert.Contains(t, out, "--- us-east (primary)\n")
+	assert.Contains(t, out, "--- us-east (current)\n")
 	assert.Contains(t, out, "+++ euw1\n")
 	assert.Contains(t, out, "-    image: img:1\n")
 	assert.Contains(t, out, "+    image: img:2\n")

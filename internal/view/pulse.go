@@ -228,7 +228,7 @@ func (p *Pulse) title() string {
 	ns := p.app.Config.ActiveNamespace()
 	if !p.fleetMode {
 		title := ui.SkinTitle(fmt.Sprintf(NSTitleFmt, pulseTitle, ns), &frame)
-		if tag := p.app.primaryTag(); tag != "" {
+		if tag := p.app.currentTag(); tag != "" {
 			title += ui.ClusterTag(tag, &frame)
 		}
 
@@ -543,8 +543,9 @@ func (p *Pulse) keyboard(evt *tcell.EventKey) *tcell.EventKey {
 	return evt
 }
 
-// defaultContext builds the model context. A pulse reads the primary cluster,
-// unless it is of a fleet: then it carries it, and the member it is pinned to.
+// defaultContext builds the model context. A pulse reads the current context's
+// cluster, unless it is of a fleet: then it carries it, and the member it is
+// pinned to.
 func (p *Pulse) defaultContext() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFactory, p.app.factory)
 	if !p.fleetMode {
@@ -824,7 +825,7 @@ func (p *Pulse) findIndex(g Graphable) int {
 // Fleet scope
 
 // pulseScopes returns the clusters a pulse of a fleet can be scoped to: the
-// primary first, then the others.
+// current context first, then the others.
 func (a *App) pulseScopes() []string {
 	if !a.isFleet() {
 		return nil
@@ -834,7 +835,7 @@ func (a *App) pulseScopes() []string {
 	for _, s := range ss {
 		names = append(names, string(s.Name()))
 	}
-	if i := slices.Index(names, a.primaryName()); i > 0 {
+	if i := slices.Index(names, a.currentName()); i > 0 {
 		names = slices.Concat([]string{names[i]}, slices.Delete(names, i, i+1))
 	}
 

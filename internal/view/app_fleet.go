@@ -124,8 +124,26 @@ func (a *App) defaultSession() *fleet.Session {
 	return a.fleet.DefaultSession()
 }
 
-func (a *App) primarySession() *fleet.Session {
-	return a.defaultSession()
+// currentSession returns the session of the current context: the kubeconfig
+// context the app was started on or last switched to. It is nil if there is no
+// fleet or the current context is not a member. It never stands in another
+// cluster, whatever the health of the current one.
+func (a *App) currentSession() *fleet.Session {
+	if a.fleet == nil {
+		return nil
+	}
+	name := a.Config.ActiveContextName()
+	if name == "" {
+		if c := a.Conn(); c != nil {
+			name = c.ActiveContext()
+		}
+	}
+	if name == "" {
+		return nil
+	}
+	s, _ := a.fleet.Get(fleet.ClusterName(name))
+
+	return s
 }
 
 // factories returns the factory of every connected session, plus the app's own

@@ -23,7 +23,7 @@ type Mesh struct {
 	dao.NonResource
 }
 
-// List returns a row per cluster of the fleet, the primary first. A cluster
+// List returns a row per cluster of the fleet, the current context first. A cluster
 // that is not ready, unreachable or slow is listed with its health and what
 // could be told of it, and never holds the others back.
 func (*Mesh) List(ctx context.Context, _ string) ([]runtime.Object, error) {

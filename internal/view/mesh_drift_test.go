@@ -83,7 +83,7 @@ func TestMeshView(t *testing.T) {
 		before := a.Config.ActiveNamespace()
 		mv.showIstiod(a, nil, nil, "beta")
 
-		assert.Equal(t, before, a.Config.ActiveNamespace(), "the primary's active namespace is left alone")
+		assert.Equal(t, before, a.Config.ActiveNamespace(), "the current context's active namespace is left alone")
 		top, ok := a.Content.Top().(ResourceViewer)
 		require.True(t, ok, "%T", a.Content.Top())
 		ns, own := browserOf(t, top).ownNamespace()

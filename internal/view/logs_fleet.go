@@ -19,10 +19,10 @@ import (
 )
 
 // clusterLabel returns the name a cluster is shown with: its alias, if it has
-// one. A blank cluster is the primary one.
+// one. A blank cluster is the current context's.
 func (a *App) clusterLabel(cluster string) string {
 	if cluster == "" {
-		cluster = a.primaryName()
+		cluster = a.currentName()
 	}
 	if alias := a.Config.FleetSelection().Aliases[cluster]; alias != "" {
 		return alias
@@ -35,7 +35,7 @@ func (a *App) clusterLabel(cluster string) string {
 // blank if the cluster has none, or one that is not a color.
 func (a *App) clusterColor(cluster string) string {
 	if cluster == "" {
-		cluster = a.primaryName()
+		cluster = a.currentName()
 	}
 	c := a.Config.FleetSelection().Colors[cluster]
 	if c == "" || config.NewColor(c).Color() == tcell.ColorDefault {

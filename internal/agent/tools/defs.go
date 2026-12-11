@@ -150,7 +150,7 @@ func readTools() []*tool {
 	return []*tool{
 		{
 			name: toolListClusters,
-			desc: "List the clusters of this session: context name, alias, whether it is the primary, health, last error, whether it is read-only or writable, " +
+			desc: "List the clusters of this session: context name, alias, whether it is the current context, health, last error, whether it is read-only or writable, " +
 				"whether its changes are auto-approved, and the server version. Start here: every other tool needs a context name from this list.",
 			props:    props{},
 			describe: func(*args) (string, string) { return argClusters, "" },
