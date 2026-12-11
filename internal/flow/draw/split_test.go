@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -483,4 +484,64 @@ func TestAgo(t *testing.T) {
 	assert.Equal(t, "-90m", ago(90*time.Minute))
 	assert.Equal(t, "-2h", ago(2*time.Hour))
 	assert.Equal(t, "-1d", ago(24*time.Hour))
+}
+
+func TestSplitTotalIsOfWholeReadingsOnly(t *testing.T) {
+	// No reading has both bands: squeezed into fewer columns, their means
+	// must not add up to a total that was never read.
+	a := flow.Band{Key: "a", Label: "a"}
+	b := flow.Band{Key: "b", Label: "b"}
+	for i := range 200 {
+		if i%2 == 0 {
+			a.Values, b.Values = append(a.Values, flow.Some(10)), append(b.Values, flow.Measure{})
+		} else {
+			a.Values, b.Values = append(a.Values, flow.Measure{}), append(b.Values, flow.Some(20))
+		}
+	}
+	s := &flow.Split{Basis: flow.BasisRequests, Step: 5 * time.Second, Bands: []flow.Band{a, b}}
+	c, sv, l := laneOf(t, s, SplitOptions{}, 100, 14, "total")
+	require.Less(t, sv.g.plot.Dx(), 200, "the columns hold several readings each")
+	for j := range sv.g.plot.Dx() {
+		assert.Equal(t, strings.Repeat(" ", sv.k-1)+"·", column(c, sv, l, j), "column %d", j)
+	}
+}
+
+func TestSplitOverflowKeepsWhatIsMoving(t *testing.T) {
+	bands := []flow.Band{band("falling", always(func(i int) float64 { return 400 - 150*min(max(float64(i-130)/19, 0), 1) }))}
+	for k := range 8 {
+		bands = append(bands, band(fmt.Sprintf("steady-%d", k), always(func(int) float64 { return 1000 })))
+	}
+	s := splitOf(bands...)
+	require.Equal(t, flow.StatusDown, s.Bands[0].Status())
+	out := strings.Join(rows(RenderSplit(s, 120, 8, splitPalette(), SplitOptions{})), "\n")
+	assert.Contains(t, out, "more")
+	assert.Contains(t, out, "falling", "the lane that is moving keeps its place over bigger steady ones")
+}
+
+func TestSplitTellsTheScaleOfTheTotal(t *testing.T) {
+	s := splitOf(
+		band("big", always(func(int) float64 { return 800 })),
+		band("small", always(func(int) float64 { return 400 })),
+	)
+	head := rows(RenderSplit(s, 120, 14, splitPalette(), SplitOptions{}))[0]
+	assert.Contains(t, head, "lanes 0 to 800")
+	assert.Contains(t, head, "total 0 to 1200")
+}
+
+func TestBandColorsDoNotDependOnTheOrder(t *testing.T) {
+	var p Palette
+	var bands []flow.Band
+	for i := range 2 * len(bandPalette) {
+		bands = append(bands, flow.Band{Key: fmt.Sprintf("cluster-%d", i)})
+	}
+	bands = bands[:len(bandPalette)] // some of them point at the same color
+	byKey := map[string]tcell.Color{}
+	for i, c := range p.bandColors(bands) {
+		byKey[bands[i].Key] = c
+	}
+	rev := slices.Clone(bands)
+	slices.Reverse(rev)
+	for i, c := range p.bandColors(rev) {
+		assert.Equal(t, byKey[rev[i].Key], c, rev[i].Key)
+	}
 }

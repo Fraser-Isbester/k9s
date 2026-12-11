@@ -6,6 +6,8 @@ package draw
 import (
 	"fmt"
 	"hash/fnv"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/derailed/k9s/internal/flow"
@@ -37,10 +39,16 @@ func (p *Palette) bandColors(bands []flow.Band) []tcell.Color {
 			used[c] = true
 		}
 	}
+	// In the order of the keys, not of the bands: which of two keys that point
+	// at the same color keeps it must not change when the lanes are reordered.
+	var spare []int
 	for i := range bands {
-		if _, ok := p.Lanes[bands[i].Key]; ok {
-			continue
+		if _, ok := p.Lanes[bands[i].Key]; !ok {
+			spare = append(spare, i)
 		}
+	}
+	slices.SortStableFunc(spare, func(a, b int) int { return strings.Compare(bands[a].Key, bands[b].Key) })
+	for _, i := range spare {
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(bands[i].Key))
 		start := int(h.Sum32() % uint32(len(bandPalette)))

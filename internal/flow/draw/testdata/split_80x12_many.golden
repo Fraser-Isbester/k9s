@@ -1,4 +1,4 @@
-                scale: one for all lanes, 0 to 93…   RPS SHARE of 11/12 STATUS   |7e85d5fc
+                scale: lanes 0 to 934.9, total 0 …   RPS SHARE of 11/12 STATUS   |7e85d5fc
 apps-cluster-01 ████▇██████████████████▇████▇█████ 935.2            18%          |c9a2cca6
 apps-cluster-02 ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇ 813.2            16%          |c2093e4c
 apps-cluster-03 ▆▆▆▇▇▆▇▆▆▇▆▇▆▆▇▇▇▇▆▆▇▆▇▇▆▇▆▆▇▇▇▆▆▇ 742.4            15%          |2c56438b

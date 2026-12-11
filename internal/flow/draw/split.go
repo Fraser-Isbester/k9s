@@ -113,7 +113,10 @@ func (p *pen) newSplitView(r image.Rectangle, s *flow.Split, o SplitOptions, pal
 		return nil, false
 	}
 	sv.cols = s.Columns(sv.g.plot.Dx())
-	sv.tot = sv.cols.Total()
+	// The total is resampled from the totals of the readings, not added up
+	// from the resampled bands: bands read at different times of a column
+	// would add up to a total that no reading had.
+	sv.tot = (&flow.Split{Bands: []flow.Band{sv.srcTot}}).Columns(sv.g.plot.Dx()).Bands[0]
 	for i := range sv.cols.Bands {
 		sv.scale = max(sv.scale, peak(sv.cols.Bands[i].Values))
 	}
@@ -139,9 +142,9 @@ func interesting(b *flow.Band) bool {
 		return true
 	}
 	switch b.Status() {
-	case flow.StatusNew, flow.StatusDraining, flow.StatusDrained:
+	case flow.StatusNew, flow.StatusDraining, flow.StatusDrained, flow.StatusUp, flow.StatusDown:
 		return true
-	case flow.StatusSteady, flow.StatusUp, flow.StatusDown:
+	case flow.StatusSteady:
 	}
 
 	return false
@@ -362,7 +365,10 @@ func (sv *splitView) scaleNote() string {
 		return "scale: each lane to its own max"
 	}
 
-	return "scale: one for all lanes, 0 to " + loadText(sv.src.Basis, sv.scale)
+	// The total is taller than any lane: it is drawn to its own scale, which
+	// is told too, so that its height is not read against the lanes'.
+	return "scale: lanes 0 to " + loadText(sv.src.Basis, sv.scale) +
+		", total 0 to " + loadText(sv.src.Basis, peak(sv.tot.Values))
 }
 
 // lane paints a row of the chart: the plot over its rows, and the words at
