@@ -10,7 +10,7 @@ var (
 	RsGVR  = NewGVR("apps/v1/replicasets")
 
 	// Core...
-	SaGVR = NewGVR("v1/serviceaccounts")
+	SaGVR   = NewGVR("v1/serviceaccounts")
 	PvcGVR  = NewGVR("v1/persistentvolumeclaims")
 	PvGVR   = NewGVR("v1/persistentvolumes")
 	CmGVR   = NewGVR("v1/configmaps")

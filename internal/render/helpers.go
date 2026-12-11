@@ -167,12 +167,14 @@ func check(s, sub string) string {
 	return s
 }
 
+const trueStr = "true"
+
 func boolToStr(b bool) string {
 	switch b {
 	case true:
-		return "true"
+		return trueStr
 	default:
-		return "false"
+		return falseStr
 	}
 }
 
@@ -254,17 +256,10 @@ func toMi(v int64) string {
 
 func boolPtrToStr(b *bool) string {
 	if b == nil {
-		return "false"
+		return falseStr
 	}
 
 	return boolToStr(*b)
-}
-
-func strPtrToStr(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 // Pad a string up to the given length or truncates if greater than length.

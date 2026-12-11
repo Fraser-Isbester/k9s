@@ -235,10 +235,10 @@ func safeNestedInt64(raw *unstructured.Unstructured, fields ...string) (int64, b
 	}
 }
 
-func safeNestedIntStr(raw *unstructured.Unstructured, fallback string, fields ...string) string {
+func safeNestedIntStr(raw *unstructured.Unstructured, fields ...string) string {
 	v, ok := safeNestedInt64(raw, fields...)
 	if !ok {
-		return fallback
+		return "0"
 	}
 	return strconv.FormatInt(v, 10)
 }
@@ -267,11 +267,11 @@ func safeNestedIntOrString(raw *unstructured.Unstructured, fields ...string) str
 func safeNestedBoolStr(raw *unstructured.Unstructured, fields ...string) string {
 	v, ok := safeNestedField(raw, fields...)
 	if !ok {
-		return "false"
+		return falseStr
 	}
 	b, ok := v.(bool)
 	if !ok {
-		return "false"
+		return falseStr
 	}
 	return strconv.FormatBool(b)
 }
@@ -326,8 +326,8 @@ func safeMapString(m map[string]any, key string) string {
 func scNameWithDefault(raw *unstructured.Unstructured) string {
 	name := raw.GetName()
 	ann := raw.GetAnnotations()
-	if ann["storageclass.kubernetes.io/is-default-class"] == "true" ||
-		ann["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
+	if ann["storageclass.kubernetes.io/is-default-class"] == trueStr ||
+		ann["storageclass.beta.kubernetes.io/is-default-class"] == trueStr {
 		return name + " (default)"
 	}
 	return name
@@ -390,11 +390,11 @@ func extractEndpointsSubsets(raw *unstructured.Unstructured) string {
 			continue
 		}
 		var ports []string
-		if rawPorts, ok := sub["ports"].([]any); ok {
+		if rawPorts, hasPorts := sub["ports"].([]any); hasPorts {
 			ports = make([]string, 0, len(rawPorts))
 			for _, p := range rawPorts {
-				pm, ok := p.(map[string]any)
-				if !ok {
+				pm, isMap := p.(map[string]any)
+				if !isMap {
 					continue
 				}
 				switch pv := pm["port"].(type) {
@@ -516,8 +516,14 @@ var registeredSpecs = map[string]ResourceSpec{
 			{Header: model1.HeaderColumn{Name: colName}, Extract: scNameWithDefault},
 			{Header: model1.HeaderColumn{Name: "PROVISIONER"}, Extract: func(r *unstructured.Unstructured) string { return safeNestedString(r, "", "provisioner") }},
 			{Header: model1.HeaderColumn{Name: "RECLAIMPOLICY"}, Extract: func(r *unstructured.Unstructured) string { return safeNestedString(r, NAValue, "reclaimPolicy") }},
-			{Header: model1.HeaderColumn{Name: "VOLUMEBINDINGMODE"}, Extract: func(r *unstructured.Unstructured) string { return safeNestedString(r, NAValue, "volumeBindingMode") }},
-			{Header: model1.HeaderColumn{Name: "ALLOWVOLUMEEXPANSION"}, Extract: func(r *unstructured.Unstructured) string { return safeNestedBoolStr(r, "allowVolumeExpansion") }},
+			{
+				Header:  model1.HeaderColumn{Name: "VOLUMEBINDINGMODE"},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedString(r, NAValue, "volumeBindingMode") },
+			},
+			{
+				Header:  model1.HeaderColumn{Name: "ALLOWVOLUMEEXPANSION"},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedBoolStr(r, "allowVolumeExpansion") },
+			},
 			{Header: model1.HeaderColumn{Name: colLabels, Attrs: model1.Attrs{Wide: true}}, Extract: extractLabels},
 			{Header: model1.HeaderColumn{Name: colValid, Attrs: model1.Attrs{Wide: true}}, Extract: extractEmpty},
 			{Header: model1.HeaderColumn{Name: colAge, Attrs: model1.Attrs{Time: true}}, Extract: extractAge},
@@ -572,12 +578,30 @@ var registeredSpecs = map[string]ResourceSpec{
 		Columns: []FieldSpec{
 			{Header: model1.HeaderColumn{Name: colNamespace}, Extract: extractNamespace},
 			{Header: model1.HeaderColumn{Name: colName}, Extract: extractName},
-			{Header: model1.HeaderColumn{Name: "MIN-AVAILABLE", Attrs: model1.Attrs{Align: tview.AlignRight}}, Extract: func(r *unstructured.Unstructured) string { return safeNestedIntOrString(r, "spec", "minAvailable") }},
-			{Header: model1.HeaderColumn{Name: "MAX-UNAVAILABLE", Attrs: model1.Attrs{Align: tview.AlignRight}}, Extract: func(r *unstructured.Unstructured) string { return safeNestedIntOrString(r, "spec", "maxUnavailable") }},
-			{Header: model1.HeaderColumn{Name: "ALLOWED-DISRUPTIONS", Attrs: model1.Attrs{Align: tview.AlignRight}}, Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "0", "status", "disruptionsAllowed") }},
-			{Header: model1.HeaderColumn{Name: colCurrent, Attrs: model1.Attrs{Align: tview.AlignRight}}, Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "0", "status", "currentHealthy") }},
-			{Header: model1.HeaderColumn{Name: colDesired, Attrs: model1.Attrs{Align: tview.AlignRight}}, Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "0", "status", "desiredHealthy") }},
-			{Header: model1.HeaderColumn{Name: "EXPECTED", Attrs: model1.Attrs{Align: tview.AlignRight}}, Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "0", "status", "expectedPods") }},
+			{
+				Header:  model1.HeaderColumn{Name: "MIN-AVAILABLE", Attrs: model1.Attrs{Align: tview.AlignRight}},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedIntOrString(r, "spec", "minAvailable") },
+			},
+			{
+				Header:  model1.HeaderColumn{Name: "MAX-UNAVAILABLE", Attrs: model1.Attrs{Align: tview.AlignRight}},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedIntOrString(r, "spec", "maxUnavailable") },
+			},
+			{
+				Header:  model1.HeaderColumn{Name: "ALLOWED-DISRUPTIONS", Attrs: model1.Attrs{Align: tview.AlignRight}},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "status", "disruptionsAllowed") },
+			},
+			{
+				Header:  model1.HeaderColumn{Name: colCurrent, Attrs: model1.Attrs{Align: tview.AlignRight}},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "status", "currentHealthy") },
+			},
+			{
+				Header:  model1.HeaderColumn{Name: colDesired, Attrs: model1.Attrs{Align: tview.AlignRight}},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "status", "desiredHealthy") },
+			},
+			{
+				Header:  model1.HeaderColumn{Name: "EXPECTED", Attrs: model1.Attrs{Align: tview.AlignRight}},
+				Extract: func(r *unstructured.Unstructured) string { return safeNestedIntStr(r, "status", "expectedPods") },
+			},
 			{Header: model1.HeaderColumn{Name: colLabels, Attrs: model1.Attrs{Wide: true}}, Extract: extractLabels},
 			{Header: model1.HeaderColumn{Name: colValid, Attrs: model1.Attrs{Wide: true}}, Extract: pdbDiagnose},
 			{Header: model1.HeaderColumn{Name: colAge, Attrs: model1.Attrs{Time: true}}, Extract: extractAge},
