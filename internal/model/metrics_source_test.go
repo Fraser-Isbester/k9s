@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -256,66 +255,18 @@ func TestDefaultSourceShowsZeroAsBefore(t *testing.T) {
 	assert.True(t, client.DialMetrics(e.conn()).Status().Default)
 }
 
-func TestPulseSumsAPrometheusOnlyMember(t *testing.T) {
-	specs := map[string]*client.MetricsSpec{"prom": promSpec("prom", true)}
-	e := newMxEnv(t, specs, func(cc map[string]*fakecluster.Cluster) {
-		cc["prom"].SetPrometheus(promNS, promSvc, promAnswers(nil, map[string]usage{"n1": {1, 2 << 30}}))
-		cc["ms"].EnableMetricsServer()
-		cc["ms"].SetNodeMetrics("n1", 3000, 4<<30)
-	}, "prom", "ms", "none")
-
-	p := model.NewPulse(client.PuGVR)
-	p.SetNamespace(client.NamespaceAll)
-	p.SetFleetTimings(0, nil)
-	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), internal.KeyFleet, e.fl))
-	defer cancel()
-	hc, mc, cc, err := p.Watch(ctx)
-	require.NoError(t, err)
-	// The rounds that follow the first are only got to if all of it is read.
-	// What they told is kept to say, should the sum never come, why not.
-	var (
-		mx   sync.Mutex
-		seen []string
-	)
-	note := func(format string, args ...any) {
-		mx.Lock()
-		defer mx.Unlock()
-		seen = append(seen, fmt.Sprintf(format, args...))
-	}
-	go func() {
-		for range hc {
-		}
-	}()
-	go func() {
-		for ss := range cc {
-			for _, st := range ss {
-				note("%s: state %v, err %v", st.Cluster, st.State, st.Err)
-			}
-		}
-	}()
-
-	// A member that has not answered yet is not in the sum: the rounds are
-	// read until all of them are.
-	deadline := time.After(10 * time.Second)
-	for {
-		select {
-		case s := <-mc:
-			require.NotEmpty(t, s)
-			v := s[0].Value
-			if v.CurrentCPU != 4000 {
-				note("load: cpu %d of %d, tags %v", v.CurrentCPU, v.AllocatableCPU, s[0].Tags)
-
-				continue
-			}
-			assert.Equal(t, int64(8000), v.AllocatableCPU, "prom and metrics-server members, not the one without metrics")
-			assert.Equal(t, int64(6*1024), v.CurrentMEM)
-
-			return
-		case <-deadline:
-			mx.Lock()
-			told := strings.Join(seen, "\n")
-			mx.Unlock()
-			require.FailNow(t, "no series sums the prom and the metrics-server members", "seen:\n%s", told)
-		}
-	}
+func readyPod(name string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Pod",
+		"metadata":   map[string]any{"name": name, "namespace": "default"},
+		"spec":       map[string]any{"containers": []any{map[string]any{"name": "app"}}},
+		"status": map[string]any{
+			"phase": "Running",
+			"containerStatuses": []any{map[string]any{
+				"name":  "app",
+				"ready": true,
+			}},
+		},
+	}}
 }

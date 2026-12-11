@@ -18,7 +18,6 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/slogs"
-	"github.com/derailed/k9s/internal/vul"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -734,7 +733,7 @@ func (t *Table) shouldExcludeColumn(h model1.HeaderColumn) bool {
 	return (h.Hide || (!t.wide && h.Wide)) ||
 		(h.Name == "NAMESPACE" && !t.GetModel().ClusterWide()) ||
 		(h.MX && !t.hasMetrics) ||
-		(h.VS && vul.ImgScanner == nil)
+		h.VS
 }
 
 // UpdateUI shows rows: cdata holds the rows of data to show. The table shows them

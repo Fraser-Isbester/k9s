@@ -11,7 +11,6 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	"github.com/derailed/k9s/internal/render/helm"
-	"github.com/derailed/k9s/internal/xray"
 )
 
 // registry tracks resources metadata as constructors. Entries must only be
@@ -31,9 +30,6 @@ var registry = map[*client.GVR]resourceCtors{
 		DAO:      newDAO[dao.Dir],
 		Renderer: newRenderer[render.Dir],
 	},
-	client.PuGVR: {
-		DAO: newDAO[dao.Pulse],
-	},
 	client.HmGVR: {
 		DAO:      newDAO[dao.HelmChart],
 		Renderer: newRenderer[helm.Chart],
@@ -43,13 +39,8 @@ var registry = map[*client.GVR]resourceCtors{
 		Renderer: newRenderer[helm.History],
 	},
 	client.CoGVR: {
-		DAO:          newDAO[dao.Container],
-		Renderer:     newRenderer[render.Container],
-		TreeRenderer: newTreeRenderer[xray.Container],
-	},
-	client.ScnGVR: {
-		DAO:      newDAO[dao.ImageScan],
-		Renderer: newRenderer[render.ImageScan],
+		DAO:      newDAO[dao.Container],
+		Renderer: newRenderer[render.Container],
 	},
 	client.CtGVR: {
 		DAO:      newDAO[dao.Context],
@@ -58,10 +49,6 @@ var registry = map[*client.GVR]resourceCtors{
 	client.FlGVR: {
 		DAO:      newDAO[dao.Fleets],
 		Renderer: newRenderer[render.Fleet],
-	},
-	client.SdGVR: {
-		DAO:      newDAO[dao.ScreenDump],
-		Renderer: newRenderer[render.ScreenDump],
 	},
 	client.RbacGVR: {
 		DAO:      newDAO[dao.Rbac],
@@ -82,10 +69,6 @@ var registry = map[*client.GVR]resourceCtors{
 	client.PfGVR: {
 		DAO:      newDAO[dao.PortForward],
 		Renderer: newRenderer[render.PortForward],
-	},
-	client.BeGVR: {
-		DAO:      newDAO[dao.Benchmark],
-		Renderer: newRenderer[render.Benchmark],
 	},
 	client.AliGVR: {
 		DAO:      newDAO[dao.Alias],
@@ -118,9 +101,8 @@ var registry = map[*client.GVR]resourceCtors{
 		Renderer: newRenderer[render.Endpoints],
 	},
 	client.PodGVR: {
-		DAO:          newDAO[dao.Pod],
-		Renderer:     func() model1.Renderer { return render.NewPod() },
-		TreeRenderer: newTreeRenderer[xray.Pod],
+		DAO:      newDAO[dao.Pod],
+		Renderer: func() model1.Renderer { return render.NewPod() },
 	},
 	client.NsGVR: {
 		DAO:      newDAO[dao.Namespace],
@@ -139,9 +121,8 @@ var registry = map[*client.GVR]resourceCtors{
 		Renderer: newRenderer[render.Node],
 	},
 	client.SvcGVR: {
-		DAO:          newDAO[dao.Service],
-		Renderer:     newRenderer[render.Service],
-		TreeRenderer: newTreeRenderer[xray.Service],
+		DAO:      newDAO[dao.Service],
+		Renderer: newRenderer[render.Service],
 	},
 	client.SaGVR: {
 		Renderer: newRenderer[render.ServiceAccount],
@@ -159,23 +140,19 @@ var registry = map[*client.GVR]resourceCtors{
 
 	// Apps...
 	client.DpGVR: {
-		DAO:          newDAO[dao.Deployment],
-		Renderer:     newRenderer[render.Deployment],
-		TreeRenderer: newTreeRenderer[xray.Deployment],
+		DAO:      newDAO[dao.Deployment],
+		Renderer: newRenderer[render.Deployment],
 	},
 	client.RsGVR: {
-		Renderer:     newRenderer[render.ReplicaSet],
-		TreeRenderer: newTreeRenderer[xray.ReplicaSet],
+		Renderer: newRenderer[render.ReplicaSet],
 	},
 	client.StsGVR: {
-		DAO:          newDAO[dao.StatefulSet],
-		Renderer:     newRenderer[render.StatefulSet],
-		TreeRenderer: newTreeRenderer[xray.StatefulSet],
+		DAO:      newDAO[dao.StatefulSet],
+		Renderer: newRenderer[render.StatefulSet],
 	},
 	client.DsGVR: {
-		DAO:          newDAO[dao.DaemonSet],
-		Renderer:     newRenderer[render.DaemonSet],
-		TreeRenderer: newTreeRenderer[xray.DaemonSet],
+		DAO:      newDAO[dao.DaemonSet],
+		Renderer: newRenderer[render.DaemonSet],
 	},
 
 	// Extensions...
@@ -227,9 +204,8 @@ var registry = map[*client.GVR]resourceCtors{
 
 // resourceCtors holds constructors for the pieces of a resource's metadata.
 type resourceCtors struct {
-	DAO          func() dao.Accessor
-	Renderer     func() model1.Renderer
-	TreeRenderer func() TreeRenderer
+	DAO      func() dao.Accessor
+	Renderer func() model1.Renderer
 }
 
 func newDAO[T any, PT interface {
@@ -246,13 +222,6 @@ func newRenderer[T any, PT interface {
 	return PT(new(T))
 }
 
-func newTreeRenderer[T any, PT interface {
-	*T
-	TreeRenderer
-}]() TreeRenderer {
-	return PT(new(T))
-}
-
 // lookupMeta returns a freshly built ResourceMeta for a registered resource.
 // Instances are never shared between callers.
 func lookupMeta(gvr *client.GVR) (ResourceMeta, bool) {
@@ -266,9 +235,6 @@ func lookupMeta(gvr *client.GVR) (ResourceMeta, bool) {
 	}
 	if c.Renderer != nil {
 		m.Renderer = c.Renderer()
-	}
-	if c.TreeRenderer != nil {
-		m.TreeRenderer = c.TreeRenderer()
 	}
 
 	return m, true

@@ -62,7 +62,6 @@ type Table struct {
 	// rc holds the rows of the objects last listed, and epoch what they
 	// were rendered for. Owned by reconcile.
 	rc    *model1.RenderCache
-	src   listSource
 	epoch string
 
 	// wake asks the updater for a refresh, see Kick.
@@ -372,6 +371,13 @@ func (t *Table) publishStatus() {
 	t.maybeFireSyncStatus(st)
 }
 
+func (t *Table) getListeners() []TableListener {
+	t.mx.RLock()
+	ll := t.listeners
+	t.mx.RUnlock()
+	return ll
+}
+
 func (t *Table) maybeFireSyncStatus(st SyncStatus) {
 	if prev := t.lastSyncSt.Load(); prev != nil && prev.Equal(st) {
 		return
@@ -379,10 +385,7 @@ func (t *Table) maybeFireSyncStatus(st SyncStatus) {
 	cp := st
 	t.lastSyncSt.Store(&cp)
 
-	t.mx.RLock()
-	ll := t.listeners
-	t.mx.RUnlock()
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		if sl, ok := l.(SyncStatusListener); ok {
 			sl.TableSyncStatusChanged(st)
 		}
@@ -411,10 +414,8 @@ func (t *Table) updater(ctx context.Context) {
 		bound = maxReaderRetryInterval
 	}
 	bf.InitialInterval, bf.MaxElapsedTime = initRefreshRate, bound
-	cw := &changeWatch{t: t, subs: make(map[subKey]func()), gate: new(changeGate), want: t.wanted, kick: t.Kick}
+	cw := &changeWatch{t: t, subs: make(map[subKey]func()), want: t.wanted, kick: t.Kick}
 	defer cw.close()
-	t.src.gate.Store(cw.gate)
-	defer t.src.gate.CompareAndSwap(cw.gate, nil)
 	run := t.fan.goLive(ctx)
 	defer t.fan.endLive(run)
 
@@ -625,7 +626,7 @@ func (t *Table) reconcile(ctx context.Context) error {
 	}
 	ctx = context.WithValue(ctx, internal.KeyLabels, t.GetLabelSelector())
 	if t.instance == "" {
-		oo, err = t.listMemoized(ctx, meta.DAO, &t.src, vs != nil)
+		oo, err = t.list(ctx, meta.DAO)
 	} else {
 		o, e := t.Get(ctx, t.instance)
 		oo, err = []runtime.Object{o}, e
@@ -673,12 +674,7 @@ func renderEpoch(ctx context.Context, ns string, vs *config.ViewSetting, instanc
 }
 
 func (t *Table) fireTableChanged(data *model1.TableData, chg TableChange) {
-	var ll []TableListener
-	t.mx.RLock()
-	ll = t.listeners
-	t.mx.RUnlock()
-
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		if dl, ok := l.(TableDeltaListener); ok {
 			dl.TableDataDelta(data, chg)
 			continue
@@ -688,12 +684,7 @@ func (t *Table) fireTableChanged(data *model1.TableData, chg TableChange) {
 }
 
 func (t *Table) fireNoData(data *model1.TableData) {
-	var ll []TableListener
-	t.mx.RLock()
-	ll = t.listeners
-	t.mx.RUnlock()
-
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		l.TableNoData(data)
 	}
 }
@@ -707,12 +698,7 @@ type EmptiedListener interface {
 }
 
 func (t *Table) fireEmptied(data *model1.TableData) {
-	var ll []TableListener
-	t.mx.RLock()
-	ll = t.listeners
-	t.mx.RUnlock()
-
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		if e, ok := l.(EmptiedListener); ok {
 			e.TableEmptied(data)
 			continue
@@ -722,12 +708,7 @@ func (t *Table) fireEmptied(data *model1.TableData) {
 }
 
 func (t *Table) fireTableLoadFailed(err error) {
-	var ll []TableListener
-	t.mx.RLock()
-	ll = t.listeners
-	t.mx.RUnlock()
-
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		l.TableLoadFailed(err)
 	}
 }

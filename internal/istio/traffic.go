@@ -149,16 +149,18 @@ func (*Traffic) List(ctx context.Context, ns string) ([]runtime.Object, error) {
 // readClusters reads every member in parallel. A member that is not ready
 // is returned with the reason. The views are in the order of the members.
 func (e *Env) readClusters(ctx context.Context, members []Member, ns string) []*clusterView {
-	cc := make([]*clusterView, len(members))
-	var wg sync.WaitGroup
-	for i := range members {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			cc[i] = e.readCluster(ctx, &members[i], ns)
-		}()
+	summary := collectMembers(ctx, e.timeout(), members, func(cctx context.Context, m *Member) (*clusterView, error) {
+		cv := e.readCluster(cctx, m, ns)
+		return cv, cv.Err
+	})
+	cc := make([]*clusterView, len(summary.Results))
+	for i, r := range summary.Results {
+		if r.Value != nil {
+			cc[i] = r.Value
+			continue
+		}
+		cc[i] = &clusterView{Name: members[i].Name, Display: members[i].Display, RootNS: e.rootNS(), Err: r.Err}
 	}
-	wg.Wait()
 
 	return cc
 }
@@ -181,9 +183,6 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 		ns = client.BlankNamespace
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, e.timeout())
-	defer cancel()
-
 	var (
 		wg                   sync.WaitGroup
 		svcs, slcs, nodes    []*unstructured.Unstructured
@@ -198,7 +197,7 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 		nodeLabels           = map[string]map[string]string{}
 		listInto             = func(dst *[]*unstructured.Unstructured, err *error, gvr schema.GroupVersionResource, ns string) {
 			defer wg.Done()
-			*dst, *err = listAll(cctx, dial, gvr, ns)
+			*dst, *err = listAll(ctx, dial, gvr, ns)
 		}
 	)
 	wg.Add(7)
@@ -207,20 +206,20 @@ func (e *Env) readCluster(ctx context.Context, m *Member, ns string) *clusterVie
 	go listInto(&nodes, &nodeErr, nodeGVR, client.BlankNamespace)
 	go func() {
 		defer wg.Done()
-		drs, drVersion, drErr = listIstio(cctx, dial, "destinationrules")
+		drs, drVersion, drErr = listIstio(ctx, dial, "destinationrules")
 	}()
 	go func() {
 		defer wg.Done()
-		vss, vsVersion, vsErr = listIstio(cctx, dial, "virtualservices")
+		vss, vsVersion, vsErr = listIstio(ctx, dial, "virtualservices")
 	}()
 	go func() {
 		defer wg.Done()
-		ew, ewErr = eastWest(cctx, dial, e.rootNS())
+		ew, ewErr = eastWest(ctx, dial, e.rootNS())
 	}()
 	go func() {
 		defer wg.Done()
 		// A cluster whose root namespace can't be read tells no network.
-		if o, err := dial.Resource(client.NsGVR.GVR()).Get(cctx, e.rootNS(), metav1.GetOptions{}); err == nil {
+		if o, err := dial.Resource(client.NsGVR.GVR()).Get(ctx, e.rootNS(), metav1.GetOptions{}); err == nil {
 			network = o.GetLabels()[networkLabel]
 		}
 	}()

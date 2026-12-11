@@ -8,11 +8,11 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/render"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -42,12 +42,27 @@ func (*Devices) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 	opts := optsFrom(ctx)
 	members := env.Members()
 
-	invs := make([]Inventory, len(members))
-	var wg sync.WaitGroup
+	sessions := make([]*fleet.Session, len(members))
+	bySession := make(map[*fleet.Session]*Member, len(members))
 	for i := range members {
-		wg.Go(func() { invs[i] = env.Collect(ctx, &members[i]) })
+		s := new(fleet.Session)
+		sessions[i] = s
+		bySession[s] = &members[i]
 	}
-	wg.Wait()
+	summary := fleet.NewCollector[Inventory](0, env.timeout()).Collect(ctx, sessions, func(cctx context.Context, s *fleet.Session) (Inventory, error) {
+		inv := env.Collect(cctx, bySession[s])
+		return inv, inv.Err
+	})
+
+	invs := make([]Inventory, len(summary.Results))
+	for i, r := range summary.Results {
+		inv := r.Value
+		if r.Err != nil && inv.Name == "" {
+			m := &members[i]
+			inv = Inventory{Name: m.Name, Display: orStr(m.Display, m.Name), Err: r.Err, Limits: DefaultLimits()}
+		}
+		invs[i] = inv
+	}
 
 	now := env.now()
 	fleet := len(members) > 1

@@ -24,13 +24,11 @@ type Deploy struct {
 func NewDeploy(gvr *client.GVR) ResourceViewer {
 	var d Deploy
 	d.ResourceViewer = NewPortForwardExtender(
-		NewVulnerabilityExtender(
-			NewRestartExtender(
-				NewScaleExtender(
-					NewImageExtender(
-						NewOwnerExtender(
-							NewLogsExtender(NewBrowser(gvr), d.logOptions),
-						),
+		NewRestartExtender(
+			NewScaleExtender(
+				NewImageExtender(
+					NewOwnerExtender(
+						NewLogsExtender(NewBrowser(gvr), d.logOptions),
 					),
 				),
 			),

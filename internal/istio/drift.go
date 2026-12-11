@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
@@ -145,38 +144,26 @@ func failedErrs(failed map[string]error) []error {
 // returns the objects of the clusters it could read, and the failures of the
 // ones it could not.
 func (e *Env) listWorkloads(ctx context.Context, members []Member, kinds []string, ns string) (objs map[string][]*unstructured.Unstructured, failed map[string]error) {
-	var (
-		mx sync.Mutex
-		wg sync.WaitGroup
-	)
-	objs, failed = make(map[string][]*unstructured.Unstructured, len(members)), make(map[string]error)
-	for i := range members {
-		m := &members[i]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			oo, err := e.listCluster(ctx, m, kinds, ns)
-			mx.Lock()
-			defer mx.Unlock()
-			if err != nil {
-				failed[m.Name] = err
-				return
-			}
-			objs[m.Name] = oo
-		}()
+	summary := collectMembers(ctx, e.timeout(), members, func(cctx context.Context, m *Member) ([]*unstructured.Unstructured, error) {
+		return e.listCluster(cctx, m, kinds, ns)
+	})
+	objs = make(map[string][]*unstructured.Unstructured, len(members))
+	failed = make(map[string]error, len(summary.Failures))
+	for i, r := range summary.Results {
+		if r.Err != nil {
+			failed[members[i].Name] = r.Err
+			continue
+		}
+		objs[members[i].Name] = r.Value
 	}
-	wg.Wait()
 
 	return objs, failed
 }
 
 // listCluster lists the workloads of the kinds, the namespaces they live in
-// and the autoscalers that target them, within the timeout. A listing that
-// outlives the deadline is left to finish on its own and its result dropped.
+// and the autoscalers that target them, within the context deadline. A listing
+// that outlives the deadline is left to finish on its own and its result dropped.
 func (e *Env) listCluster(ctx context.Context, m *Member, kinds []string, ns string) ([]*unstructured.Unstructured, error) {
-	cctx, cancel := context.WithTimeout(ctx, e.timeout())
-	defer cancel()
-
 	type result struct {
 		oo  []*unstructured.Unstructured
 		err error
@@ -184,15 +171,15 @@ func (e *Env) listCluster(ctx context.Context, m *Member, kinds []string, ns str
 	done := make(chan result, 1)
 	go func() {
 		var r result
-		r.oo, r.err = listFrom(cctx, m.Factory, kinds, ns)
+		r.oo, r.err = listFrom(ctx, m.Factory, kinds, ns)
 		done <- r
 	}()
 
 	select {
 	case r := <-done:
 		return r.oo, r.err
-	case <-cctx.Done():
-		return nil, fmt.Errorf("listing timed out: %w", cctx.Err())
+	case <-ctx.Done():
+		return nil, fmt.Errorf("listing timed out: %w", ctx.Err())
 	}
 }
 
@@ -279,33 +266,27 @@ func DiffOf(ctx context.Context, e *Env, gvr *client.GVR, fqn string) (string, e
 		return "", ErrNeedsFleet
 	}
 
+	summary := collectMembers(ctx, e.timeout(), ready, func(cctx context.Context, m *Member) (*unstructured.Unstructured, error) {
+		return e.getFrom(cctx, m, gvr, fqn)
+	})
+
 	var (
-		mx    sync.Mutex
-		wg    sync.WaitGroup
 		objs  = make(map[string]*unstructured.Unstructured, len(ready))
 		names = make(map[string]string, len(ready))
 		order = make([]string, 0, len(ready))
 		errs  []error
 	)
-	for i := range ready {
+	for i, r := range summary.Results {
 		m := &ready[i]
 		order = append(order, m.Name)
 		names[m.Name] = m.Display
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			o, err := e.getFrom(ctx, m, gvr, fqn)
-			mx.Lock()
-			defer mx.Unlock()
-			switch {
-			case err != nil:
-				errs = append(errs, fmt.Errorf("%s: %w", m.Display, err))
-			case o != nil:
-				objs[m.Name] = o
-			}
-		}()
+		switch {
+		case r.Err != nil:
+			errs = append(errs, fmt.Errorf("%s: %w", m.Display, r.Err))
+		case r.Value != nil:
+			objs[m.Name] = r.Value
+		}
 	}
-	wg.Wait()
 
 	if len(objs) == 0 {
 		return "", errors.Join(append(errs, fmt.Errorf("%s not found in any cluster", fqn))...)
@@ -322,12 +303,9 @@ func DiffOf(ctx context.Context, e *Env, gvr *client.GVR, fqn string) (string, e
 	return out, nil
 }
 
-// getFrom reads a workload of a cluster, within the timeout. A workload the
-// cluster does not hold is no error: it yields nil.
+// getFrom reads a workload of a cluster, within the context deadline. A workload
+// the cluster does not hold is no error: it yields nil.
 func (e *Env) getFrom(ctx context.Context, m *Member, gvr *client.GVR, fqn string) (*unstructured.Unstructured, error) {
-	cctx, cancel := context.WithTimeout(ctx, e.timeout())
-	defer cancel()
-
 	type result struct {
 		o   *unstructured.Unstructured
 		err error
@@ -352,8 +330,8 @@ func (e *Env) getFrom(ctx context.Context, m *Member, gvr *client.GVR, fqn strin
 	select {
 	case r := <-done:
 		return r.o, r.err
-	case <-cctx.Done():
-		return nil, fmt.Errorf("reading timed out: %w", cctx.Err())
+	case <-ctx.Done():
+		return nil, fmt.Errorf("reading timed out: %w", ctx.Err())
 	}
 }
 

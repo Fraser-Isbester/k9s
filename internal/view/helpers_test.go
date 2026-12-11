@@ -11,7 +11,6 @@ import (
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
-	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/config/mock"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
@@ -202,46 +201,6 @@ func TestFQN(t *testing.T) {
 		u := uu[k]
 		t.Run(k, func(t *testing.T) {
 			assert.Equal(t, u.e, fqn(u.ns, u.n))
-		})
-	}
-}
-
-func TestUrlFor(t *testing.T) {
-	uu := map[string]struct {
-		cfg      config.BenchConfig
-		co, port string
-		e        string
-	}{
-		"empty": {
-			config.BenchConfig{}, "c1", "9000", "http://localhost:9000/",
-		},
-		"path": {
-			config.BenchConfig{
-				HTTP: config.HTTP{
-					Path: "/fred/blee",
-				},
-			},
-			"c1",
-			"9000",
-			"http://localhost:9000/fred/blee",
-		},
-		"host/path": {
-			config.BenchConfig{
-				HTTP: config.HTTP{
-					Host: "zorg",
-					Path: "/fred/blee",
-				},
-			},
-			"c1",
-			"9000",
-			"http://zorg:9000/fred/blee",
-		},
-	}
-
-	for k := range uu {
-		u := uu[k]
-		t.Run(k, func(t *testing.T) {
-			assert.Equal(t, u.e, urlFor(&u.cfg, u.port))
 		})
 	}
 }

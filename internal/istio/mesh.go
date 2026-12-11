@@ -33,18 +33,31 @@ func (*Mesh) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 	}
 	members := env.Members()
 
+	type meshResult struct {
+		entry *render.MeshEntry
+		peers int
+		known bool
+	}
+	summary := collectMembers(ctx, env.timeout(), members, func(cctx context.Context, m *Member) (meshResult, error) {
+		entry, peers, known := env.meshEntry(cctx, m)
+		return meshResult{entry: entry, peers: peers, known: known}, nil
+	})
+
 	entries := make([]*render.MeshEntry, len(members))
 	counts := make([]int, len(members))
 	known := make([]bool, len(members))
-	var wg sync.WaitGroup
-	for i := range members {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			entries[i], counts[i], known[i] = env.meshEntry(ctx, &members[i])
-		}()
+	for i, r := range summary.Results {
+		if r.Value.entry != nil {
+			entries[i], counts[i], known[i] = r.Value.entry, r.Value.peers, r.Value.known
+			continue
+		}
+		m := &members[i]
+		entry := &render.MeshEntry{Name: m.Name, Cluster: m.Display, Context: m.Context, Health: m.Health}
+		if entry.Cluster == "" {
+			entry.Cluster = m.Name
+		}
+		entries[i] = entry
 	}
-	wg.Wait()
 	flagPeerDisagreement(entries, counts, known)
 
 	oo := make([]runtime.Object, len(entries))
@@ -66,9 +79,6 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 		return entry, 0, false
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, e.timeout())
-	defer cancel()
-
 	type result struct {
 		id       Identity
 		peers    []Peer
@@ -86,18 +96,18 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 		go func() {
 			defer wg.Done()
 			if e.Cache != nil {
-				r.id, _ = e.Cache.Identify(cctx, m.Name, m.Factory, e.rootNS())
+				r.id, _ = e.Cache.Identify(ctx, m.Name, m.Factory, e.rootNS())
 			} else {
-				r.id, _ = Identify(cctx, m.Factory, e.rootNS())
+				r.id, _ = Identify(ctx, m.Factory, e.rootNS())
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			r.peers, r.peersErr = Peers(cctx, m.Factory, e.rootNS())
+			r.peers, r.peersErr = Peers(ctx, m.Factory, e.rootNS())
 		}()
 		go func() {
 			defer wg.Done()
-			r.ew, r.ewErr = EastWest(cctx, m.Factory, e.rootNS())
+			r.ew, r.ewErr = EastWest(ctx, m.Factory, e.rootNS())
 		}()
 		wg.Wait()
 		done <- r
@@ -120,7 +130,7 @@ func (e *Env) meshEntry(ctx context.Context, m *Member) (entry *render.MeshEntry
 		case errors.Is(r.peersErr, ErrNoPeers):
 			entry.Peers, known = "0", true
 		}
-	case <-cctx.Done():
+	case <-ctx.Done():
 	}
 
 	return entry, peers, known

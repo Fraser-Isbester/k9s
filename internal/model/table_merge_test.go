@@ -109,3 +109,18 @@ func TestMergeKeepsUnchangedPartsRows(t *testing.T) {
 	assert.Equal(t, r1[len(r1)-4:], r2[na:])
 	assert.Same(t, &r1[len(r1)-1].Fields[0], &r2[len(r2)-1].Fields[0], "b is not qualified again")
 }
+
+func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.Rows) {
+	hdr, dst, pos := mergeHeaders(parts, clusterPos)
+
+	var total int
+	for _, p := range parts {
+		total += len(p.rows)
+	}
+	rows := make(model1.Rows, 0, total)
+	for k, p := range parts {
+		rows = append(rows, qualify(p, dst[k], pos, len(hdr))...)
+	}
+
+	return hdr, rows
+}

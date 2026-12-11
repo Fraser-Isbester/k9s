@@ -4,7 +4,6 @@
 package render
 
 import (
-	"context"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/slogs"
-	"github.com/derailed/k9s/internal/vul"
 	"github.com/derailed/tview"
 	"github.com/mattn/go-runewidth"
 	"golang.org/x/text/language"
@@ -35,15 +33,8 @@ func ExtractImages(spec *v1.PodSpec) []string {
 	return ii
 }
 
-func computeVulScore(ns string, lbls map[string]string, spec *v1.PodSpec) string {
-	if vul.ImgScanner == nil || !vul.ImgScanner.IsInitialized() || vul.ImgScanner.ShouldExcludes(ns, lbls) {
-		return NAValue
-	}
-	ii := ExtractImages(spec)
-	vul.ImgScanner.Enqueue(context.Background(), ii...)
-	sc := vul.ImgScanner.Score(ii...)
-
-	return sc
+func computeVulScore(_ string, _ map[string]string, _ *v1.PodSpec) string {
+	return NAValue
 }
 
 func runesToNum(rr []rune) int64 {

@@ -106,7 +106,6 @@ type clusterRender struct {
 	busy  sync.Mutex
 	rc    *model1.RenderCache
 	epoch string
-	src   listSource
 }
 
 // fanState tracks the state of a table merged across a fleet.
@@ -295,12 +294,11 @@ func (t *Table) fanoutTimings() (timeout, ttl time.Duration) {
 
 // fetched is the outcome of listing one cluster.
 type fetched struct {
-	header   model1.Header
-	rows     model1.Rows
-	err      error
-	skipped  bool
-	denied   bool
-	notReady bool
+	header  model1.Header
+	rows    model1.Rows
+	err     error
+	skipped bool
+	denied  bool
 }
 
 // reconcileFleet merges what the feeds of the clusters hold behind a cluster
@@ -598,7 +596,7 @@ func (t *Table) fetchCluster(
 		if err == nil {
 			err = errNotReady
 		}
-		return fetched{notReady: true, err: err}
+		return fetched{err: err}
 	}
 	if _, err := s.Meta().MetaFor(t.gvr); err != nil {
 		return fetched{skipped: true, err: errNoResource}
@@ -658,7 +656,7 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	}
 	meta.Renderer.SetViewSetting(vs)
 
-	oo, err := t.listMemoized(ctx, meta.DAO, &cr.src, includeObj)
+	oo, err := t.list(ctx, meta.DAO)
 	if err != nil {
 		return fetched{err: err, denied: isDenied(err)}
 	}
@@ -708,11 +706,7 @@ func (t *Table) updateStatuses(statuses []ClusterStatus) {
 }
 
 func (t *Table) fireClustersChanged(statuses []ClusterStatus) {
-	t.mx.RLock()
-	ll := t.listeners
-	t.mx.RUnlock()
-
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		if cl, ok := l.(ClusterStatusListener); ok {
 			cl.TableClustersChanged(statuses)
 		}
@@ -727,23 +721,6 @@ type clusterPart struct {
 	name   string
 	header model1.Header
 	rows   model1.Rows
-}
-
-// mergeClusters merges per cluster tables into one: see mergeHeaders and
-// qualify.
-func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.Rows) {
-	hdr, dst, pos := mergeHeaders(parts, clusterPos)
-
-	var total int
-	for _, p := range parts {
-		total += len(p.rows)
-	}
-	rows := make(model1.Rows, 0, total)
-	for k, p := range parts {
-		rows = append(rows, qualify(p, dst[k], pos, len(hdr))...)
-	}
-
-	return hdr, rows
 }
 
 // mergeHeaders returns the header of a merged table, and where each column of

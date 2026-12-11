@@ -226,21 +226,6 @@ func containerID(path, co string) string {
 	return ns + "/" + po + ":" + co
 }
 
-// UrlFor computes fq url for a given benchmark configuration.
-func urlFor(cfg *config.BenchConfig, port string) string {
-	host := "localhost"
-	if cfg.HTTP.Host != "" {
-		host = cfg.HTTP.Host
-	}
-
-	path := "/"
-	if cfg.HTTP.Path != "" {
-		path = cfg.HTTP.Path
-	}
-
-	return "http://" + host + ":" + port + path
-}
-
 func fqn(ns, n string) string {
 	if ns == "" {
 		return n

@@ -7,16 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
-	"time"
 
-	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
-	"github.com/derailed/k9s/internal/model"
-	"github.com/derailed/k9s/internal/perf"
-	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/ui/dialog"
 	"github.com/derailed/tcell/v2"
@@ -25,8 +19,6 @@ import (
 // PortForward presents active portforward viewer.
 type PortForward struct {
 	ResourceViewer
-
-	bench *perf.Benchmark
 }
 
 // NewPortForward returns a new viewer. Port forwards are local to this k9s,
@@ -39,135 +31,17 @@ func NewPortForward(gvr *client.GVR) ResourceViewer {
 	p.GetTable().SetBorderFocusColor(tcell.ColorDodgerBlue)
 	p.GetTable().SetSelectedStyle(tcell.StyleDefault.Foreground(tcell.ColorWhite).Background(tcell.ColorDodgerBlue).Attributes(tcell.AttrNone))
 	p.GetTable().SetSortCol(ageCol, true)
-	p.SetContextFn(p.portForwardContext)
 	p.AddBindKeysFn(p.bindKeys)
 
 	return &p
 }
 
-func (p *PortForward) portForwardContext(ctx context.Context) context.Context {
-	if bc := p.App().BenchFile; bc != "" {
-		return context.WithValue(ctx, internal.KeyBenchCfg, p.App().BenchFile)
-	}
-
-	return ctx
-}
-
 func (p *PortForward) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftS)
 	aa.Bulk(ui.KeyMap{
-		tcell.KeyEnter: ui.NewKeyAction("View Benchmarks", p.showBenchCmd, true),
-		ui.KeyB:        ui.NewKeyAction("Benchmark Run/Stop", p.toggleBenchCmd, true),
 		tcell.KeyCtrlD: ui.NewKeyAction("Delete", p.deleteCmd, true),
 		ui.KeyShiftP:   ui.NewKeyAction("Sort Ports", p.GetTable().SortColCmd("PORTS", true), false),
 		ui.KeyShiftU:   ui.NewKeyAction("Sort URL", p.GetTable().SortColCmd("URL", true), false),
-	})
-}
-
-func (p *PortForward) showBenchCmd(*tcell.EventKey) *tcell.EventKey {
-	b := NewBenchmark(client.BeGVR)
-	cluster, _ := clusterOf(p.GetTable().GetSelectedItem())
-	b.SetContextFn(pinned(cluster, p.getContext))
-	if err := p.App().inject(b, false); err != nil {
-		p.App().Flash().Err(err)
-	}
-
-	return nil
-}
-
-func (p *PortForward) getContext(ctx context.Context) context.Context {
-	path := p.GetTable().GetSelectedItem()
-	bs, err := p.App().benchFor(path)
-	if err != nil {
-		return unavailable(ctx, err)
-	}
-	ctx = context.WithValue(ctx, internal.KeyDir, bs.Dir)
-	if path == "" {
-		return ctx
-	}
-
-	return context.WithValue(ctx, internal.KeyPath, client.PlainPath(path))
-}
-
-func (p *PortForward) toggleBenchCmd(*tcell.EventKey) *tcell.EventKey {
-	if p.bench != nil {
-		p.App().Status(model.FlashErr, "Benchmark Canceled!")
-		p.bench.Cancel()
-		p.App().ClearStatus(true)
-		return nil
-	}
-
-	path := p.GetTable().GetSelectedItem()
-	if path == "" {
-		return nil
-	}
-	bs, err := p.App().benchFor(path)
-	if err != nil {
-		p.App().Flash().Err(err)
-		return nil
-	}
-	plain := client.PlainPath(path)
-	cfg := dao.BenchConfigFor(bs.File, plain)
-	cfg.Name = plain
-
-	slog.Debug("Port forward namespace", slogs.Namespace, p.GetTable().GetModel().GetNamespace())
-	base, err := p.urlOf(path)
-	if err != nil {
-		p.App().Flash().Err(err)
-		return nil
-	}
-	p.bench, err = perf.NewBenchmark(base, p.App().version, &cfg)
-	if err != nil {
-		p.App().Flash().Errf("Bench failed %v", err)
-		p.App().ClearStatus(false)
-		return nil
-	}
-
-	p.App().Status(model.FlashWarn, "Benchmark in progress...")
-	go func() {
-		p.runBenchmark(&bs)
-	}()
-
-	return nil
-}
-
-// urlOf returns the URL a forward serves, as the view shows it.
-func (p *PortForward) urlOf(path string) (string, error) {
-	data := p.GetTable().GetModel().Peek()
-	idx, ok := data.IndexOfHeader("URL")
-	if !ok {
-		return "", errors.New("no URL column in the port-forwards")
-	}
-	row, ok := data.FindRow(path)
-	if !ok {
-		row, ok = data.FindRow(client.PlainPath(path))
-	}
-	if !ok || idx >= len(row.Row.Fields) {
-		return "", fmt.Errorf("port-forward %s is gone", p.App().displayPath(path))
-	}
-
-	return row.Row.Fields[idx], nil
-}
-
-func (p *PortForward) runBenchmark(bs *benchSet) {
-	slog.Debug("Bench starting...")
-
-	name := bs.Context
-	p.bench.Run(bs.Cluster, name, func() {
-		slog.Debug("Benchmark Completed!", slogs.Name, name)
-		p.App().QueueUpdate(func() {
-			if p.bench.Canceled() {
-				p.App().Status(model.FlashInfo, "Benchmark canceled")
-			} else {
-				p.App().Status(model.FlashInfo, "Benchmark Completed!")
-				p.bench.Cancel()
-			}
-			p.bench = nil
-			go func() {
-				<-time.After(2 * time.Second)
-				p.App().QueueUpdate(func() { p.App().ClearStatus(true) })
-			}()
-		})
 	})
 }
 
