@@ -33,15 +33,29 @@ type feedListener struct {
 	statuses []model.ClusterStatus
 	seenAt   map[string]time.Duration
 	noData   atomic.Int32
+	once     sync.Once
+	first    chan struct{}
+}
+
+// painted waits for the table to be published once: Watch returns before.
+func (l *feedListener) painted(t testing.TB) {
+	t.Helper()
+
+	select {
+	case <-l.first:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the table was never painted")
+	}
 }
 
 func newFeedListener() *feedListener {
-	return &feedListener{snapListener: *newSnapListener(), began: time.Now(), seenAt: make(map[string]time.Duration)}
+	return &feedListener{snapListener: *newSnapListener(), began: time.Now(), seenAt: make(map[string]time.Duration), first: make(chan struct{})}
 }
 
 func (l *feedListener) TableNoData(d *model1.TableData) {
 	l.noData.Add(1)
 	l.publish(d)
+	l.once.Do(func() { close(l.first) })
 }
 
 func (l *feedListener) TableDataChanged(d *model1.TableData) {
@@ -54,6 +68,7 @@ func (l *feedListener) TableDataChanged(d *model1.TableData) {
 	})
 	l.mx.Unlock()
 	l.publish(d)
+	l.once.Do(func() { close(l.first) })
 }
 
 func (l *feedListener) TableClustersChanged(ss []model.ClusterStatus) {
@@ -112,6 +127,7 @@ func watched(t *testing.T, e *fanEnv, ctx context.Context, rate time.Duration) (
 	l := newFeedListener()
 	ta.AddListener(l)
 	require.NoError(t, ta.Watch(ctx))
+	l.painted(t)
 
 	return ta, l
 }
@@ -131,6 +147,7 @@ func TestFleetProgressiveFirstPaint(t *testing.T) {
 	defer cancel()
 
 	require.NoError(t, ta.Watch(ctx))
+	l.painted(t)
 	assert.Less(t, time.Since(l.began), 1500*time.Millisecond, "the slow cluster holds nobody up")
 	assert.True(t, l.has(client.ClusterFQN("east", "default/web-east")))
 	assert.True(t, l.has(client.ClusterFQN("west", "default/web-west")))
@@ -164,6 +181,15 @@ func TestFleetFirstPaintWithNothingToShowIsNotEmpty(t *testing.T) {
 	defer cancel()
 
 	require.NoError(t, ta.Watch(ctx))
+	// East answers with nothing while slow is still out: nothing is painted.
+	eventually(t, func() bool {
+		for _, s := range ta.ClusterStatuses() {
+			if s.Cluster == "east" && s.State == model.ClusterOK {
+				return true
+			}
+		}
+		return false
+	}, "east answered")
 	assert.Equal(t, model.ClusterPending, status(t, ta, "slow").State)
 	assert.Zero(t, l.noData.Load(), "east has no pods but slow has not answered")
 	eventually(t, func() bool { return l.has(client.ClusterFQN("slow", "default/web-slow")) }, "slow cluster shown")
@@ -227,6 +253,7 @@ func TestFleetDeadClusterDelaysNobody(t *testing.T) {
 	ctx, cancel := context.WithCancel(e.ctx())
 	defer cancel()
 	require.NoError(t, ta.Watch(ctx))
+	l.painted(t)
 	require.Equal(t, 2, l.rows())
 
 	// West hangs: east keeps being listed on time, and west keeps its rows.
@@ -262,6 +289,7 @@ func TestFleetStaleThenFailedWithInformers(t *testing.T) {
 	ctx, cancel := context.WithCancel(e.ctx())
 	defer cancel()
 	require.NoError(t, ta.Watch(ctx))
+	l.painted(t)
 	eventually(t, func() bool { return l.rows() == 2 }, "2 rows")
 
 	// Informer caches never error: the health of the session tells.
@@ -291,6 +319,7 @@ func TestFleetForbiddenOnOneCluster(t *testing.T) {
 	ctx, cancel := context.WithCancel(e.ctx())
 	defer cancel()
 	require.NoError(t, ta.Watch(ctx))
+	l.painted(t)
 
 	assert.Equal(t, 1, l.rows())
 	west := status(t, ta, "west")
@@ -501,6 +530,7 @@ func TestFleetSmoke(t *testing.T) {
 			l := newFeedListener()
 			ta.AddListener(l)
 			require.NoError(t, ta.Watch(ctx))
+			l.painted(t)
 			first := time.Since(l.began)
 			assert.Less(t, first, 2*time.Second, "first paint")
 			assert.Positive(t, l.rows())

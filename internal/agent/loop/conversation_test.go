@@ -289,8 +289,10 @@ func TestCancelWhileToolRuns(t *testing.T) {
 		),
 		agenttest.TextStep("later", 0, agent.StopEnd),
 	)
+	// Read-only calls run together: either of them tells the test it started.
+	var once sync.Once
 	ts := toolSet(func(ctx context.Context, _ agent.ToolCall) agent.ToolResult {
-		close(started)
+		once.Do(func() { close(started) })
 		<-ctx.Done()
 		return agent.ToolResult{Text: "interrupted", IsError: true}
 	}, "slow")

@@ -68,7 +68,7 @@ func TestListClusters(t *testing.T) {
 	for _, c := range got {
 		byName[c["cluster"].(string)] = c
 	}
-	assert.Equal(t, "ready", byName["east"]["health"])
+	assert.Equal(t, "live", byName["east"]["health"])
 	assert.Equal(t, "prod-e", byName["east"]["alias"])
 	assert.Equal(t, true, byName["east"]["primary"])
 	assert.Equal(t, "v1.30.0", byName["east"]["serverVersion"])

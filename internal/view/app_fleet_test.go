@@ -316,11 +316,12 @@ func TestSlowMemberDoesNotDelayPrimary(t *testing.T) {
 	a := e.app
 	a.checkTimeout = 100 * time.Millisecond
 
-	// The primary is down, which keeps refreshCluster off its alias reloading.
+	// The primary is down, but a member that was live answers for the fleet:
+	// the app as a whole is not unreachable.
 	e.clusters["alpha"].SetReachable(false)
 	e.clusters["beta"].SetLatency(2 * time.Second)
 	start := time.Now()
-	require.Error(t, a.refreshCluster(t.Context()))
+	require.NoError(t, a.refreshCluster(t.Context()))
 	assert.Less(t, time.Since(start), time.Second)
 	assert.Equal(t, fleet.Degraded, a.primarySession().Health(), "primary was checked")
 

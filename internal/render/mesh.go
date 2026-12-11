@@ -54,7 +54,7 @@ type Mesh struct {
 func (Mesh) ColorerFunc() model1.ColorerFunc {
 	return func(ns string, h model1.Header, re *model1.RowEvent) tcell.Color {
 		if i, ok := h.IndexOf("HEALTH", true); ok && i < len(re.Row.Fields) {
-			if strings.TrimSpace(re.Row.Fields[i]) != "ready" {
+			if strings.TrimSpace(re.Row.Fields[i]) != "live" {
 				return model1.ErrColor
 			}
 		}

@@ -631,7 +631,7 @@ func TestTitleTallyAndFaultFlash(t *testing.T) {
 	assert.Equal(t, 2, ok2)
 	assert.Equal(t, 2, total)
 	b.UpdateTitle()
-	assert.Contains(t, b.GetTitle(), "⎈2/2")
+	assert.Contains(t, b.GetTitle(), "live · 2/2")
 	assert.Empty(t, e.flashes.matching("Cluster "))
 
 	// The health checker owns the outage: the table says nothing of its own.
@@ -650,7 +650,7 @@ func TestTitleTallyAndFaultFlash(t *testing.T) {
 		e.app.checkFleet(t.Context())
 	}
 	b.UpdateTitle()
-	assert.Contains(t, b.GetTitle(), "⎈1/2")
+	assert.Contains(t, b.GetTitle(), "1/2 · 1 stale")
 	ff := e.flashes.matching(cB)
 	require.Len(t, ff, 1, "one warning for one outage: %v", ff)
 	assert.Equal(t, model.FlashWarn, ff[0].level)

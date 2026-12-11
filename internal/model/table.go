@@ -407,10 +407,15 @@ func (t *Table) updater(ctx context.Context) {
 		}
 
 		began := time.Now()
-		force := first
+		// The first refresh waits, here and not in Watch, for the first of
+		// the clusters to answer: a table that is loading is not an empty one.
+		force, rctx := first, ctx
+		if first {
+			rctx = firstPaint(ctx)
+		}
 		first = false
 		err := backoff.Retry(func() error {
-			if err := t.refresh(ctx, force); err != nil {
+			if err := t.refresh(rctx, force); err != nil {
 				slog.Error("Refresh failed", slogs.GVR, t.gvr)
 				return err
 			}

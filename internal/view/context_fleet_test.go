@@ -78,9 +78,9 @@ func TestContextViewFleetColumns(t *testing.T) {
 	rows := contextRows(t, c)
 	require.Len(t, rows, 4)
 	// NAME, CLUSTER, AUTHINFO, NAMESPACE, FLEET, HEALTH
-	assert.Equal(t, []string{"primary", "ready"}, []string(rows["alpha"][4:]))
-	assert.Equal(t, []string{"member", "ready"}, []string(rows["beta"][4:]))
-	assert.Equal(t, []string{"member", "ready"}, []string(rows["gamma"][4:]))
+	assert.Equal(t, []string{"primary", "live"}, []string(rows["alpha"][4:]))
+	assert.Equal(t, []string{"member", "live"}, []string(rows["beta"][4:]))
+	assert.Equal(t, []string{"member", "live"}, []string(rows["gamma"][4:]))
 	assert.Equal(t, []string{"", ""}, []string(rows["delta"][4:]), "not a member")
 
 	// The columns follow the health of the sessions.
@@ -90,7 +90,7 @@ func TestContextViewFleetColumns(t *testing.T) {
 	}
 	rows = contextRows(t, c)
 	assert.Equal(t, []string{"member", "failed"}, []string(rows["beta"][4:]))
-	assert.Equal(t, []string{"member", "ready"}, []string(rows["gamma"][4:]))
+	assert.Equal(t, []string{"member", "live"}, []string(rows["gamma"][4:]))
 
 	e.clusters["beta"].SetReachable(true)
 	a.checkFleet(t.Context())
@@ -113,7 +113,7 @@ func TestContextViewColumnsOfMemberNotYetDialed(t *testing.T) {
 	c := newContextView(t, e)
 
 	rows := contextRows(t, c)
-	assert.Equal(t, []string{"primary", "ready"}, []string(rows["alpha"][4:]))
+	assert.Equal(t, []string{"primary", "live"}, []string(rows["alpha"][4:]))
 	assert.Equal(t, []string{"member", "connecting"}, []string(rows["beta"][4:]))
 }
 

@@ -224,7 +224,7 @@ func (f *Factory) WaitForCacheSyncContext(ctx context.Context, ns string) bool {
 		ns = client.BlankNamespace
 	}
 
-	f.mx.RLock()
+	f.mx.Lock()
 	fac, ok := f.factories[ns]
 	actualNS := ns
 	if !ok && ns != client.BlankNamespace {
@@ -235,7 +235,7 @@ func (f *Factory) WaitForCacheSyncContext(ctx context.Context, ns string) bool {
 	if ok {
 		stopCh = f.stopChanForLocked(actualNS)
 	}
-	f.mx.RUnlock()
+	f.mx.Unlock()
 
 	if !ok || fac == nil {
 		return false
@@ -278,7 +278,7 @@ func (f *Factory) WaitForCacheSync() {
 		fac    di.DynamicSharedInformerFactory
 		stopCh chan struct{}
 	}
-	f.mx.RLock()
+	f.mx.Lock()
 	entries := make([]entry, 0, len(f.factories))
 	for ns, fac := range f.factories {
 		entries = append(entries, entry{
@@ -287,7 +287,7 @@ func (f *Factory) WaitForCacheSync() {
 			stopCh: f.stopChanForLocked(ns),
 		})
 	}
-	f.mx.RUnlock()
+	f.mx.Unlock()
 
 	for _, e := range entries {
 		m := e.fac.WaitForCacheSync(e.stopCh)
@@ -418,11 +418,17 @@ func (f *Factory) ForResource(ns string, gvr *client.GVR) (informers.GenericInfo
 	return inf, nil
 }
 
+// stopChanForLocked returns the channel that stops the informers of ns. The
+// caller holds f.mx for writing: a factory read before Start still gets a
+// channel, so that its informers run and Terminate can stop them.
 func (f *Factory) stopChanForLocked(ns string) chan struct{} {
 	if ns != client.BlankNamespace {
 		if ch, ok := f.nsStops[ns]; ok {
 			return ch
 		}
+	}
+	if f.stopChan == nil {
+		f.stopChan = make(chan struct{})
 	}
 	return f.stopChan
 }
@@ -454,7 +460,7 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 	}
 	if ns != client.BlankNamespace {
 		if fac, ok := f.factories[client.BlankNamespace]; ok {
-			stopCh := f.stopChan
+			stopCh := f.stopChanForLocked(client.BlankNamespace)
 			f.mx.Unlock()
 			return fac, stopCh, nil
 		}
@@ -476,7 +482,7 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 	}
 	if ns != client.BlankNamespace {
 		if fac, ok := f.factories[client.BlankNamespace]; ok {
-			return fac, f.stopChan, nil
+			return fac, f.stopChanForLocked(client.BlankNamespace), nil
 		}
 		if f.maxNS > 0 && len(f.nsLRU) >= f.maxNS {
 			evict := f.nsLRU[0]
