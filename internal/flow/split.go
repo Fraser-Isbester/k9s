@@ -70,8 +70,8 @@ func (b *Band) at(c, n int) Measure {
 
 // Columns resamples the split to n columns of equal length, all bands aligned.
 // Each column is the mean of the readings that fall in it, and one with no
-// reading in it stays missing. With fewer readings than columns they are
-// repeated. End stays, and Step becomes the time each new column spans.
+// reading in it stays missing. The newest column is the newest reading alone.
+// With fewer readings than columns they are repeated. End stays, and Step becomes the time each new column spans.
 func (s *Split) Columns(n int) *Split {
 	n = max(n, 0)
 	l := s.Len()
@@ -83,6 +83,12 @@ func (s *Split) Columns(n int) *Split {
 		b := &s.Bands[i]
 		vals := make([]Measure, n)
 		for j := range vals {
+			if j == n-1 && l > 0 {
+				// Now is not averaged with what was before it: a band that
+				// just stopped being read must not show a figure there.
+				vals[j] = b.at(l-1, l)
+				continue
+			}
 			lo := j * l / n
 			hi := max((j+1)*l/n, lo+1)
 			var sum float64

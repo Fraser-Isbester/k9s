@@ -41,13 +41,13 @@ func TestColumns(t *testing.T) {
 		want []any
 	}{
 		"same":            {series(1, 2, 3), 3, []any{1.0, 2.0, 3.0}},
-		"mean":            {series(1, 3, 5, 7), 2, []any{2.0, 6.0}},
-		"mean of present": {series(1, -1, 5, 7), 2, []any{1.0, 6.0}},
+		"mean, but now":   {series(1, 3, 5, 7), 2, []any{2.0, 7.0}},
+		"mean of present": {series(1, -1, 5, 7), 2, []any{1.0, 7.0}},
 		"all missing":     {series(1, 2, -1, -1), 2, []any{1.5, nil}},
 		"zero is a zero":  {series(0, 0, 4, 4), 2, []any{0.0, 4.0}},
 		"repeat":          {series(1, 2), 4, []any{1.0, 1.0, 2.0, 2.0}},
 		"repeat gap":      {series(-1, 2), 4, []any{nil, nil, 2.0, 2.0}},
-		"uneven":          {series(1, 2, 3, 4, 5), 2, []any{1.5, 4.0}},
+		"uneven":          {series(1, 2, 3, 4, 5), 2, []any{1.5, 5.0}},
 		"none":            {nil, 3, []any{nil, nil, nil}},
 		"no columns":      {series(1, 2), 0, []any{}},
 	}
@@ -71,7 +71,7 @@ func TestColumnsKeepsTheTimeAndTheBands(t *testing.T) {
 	assert.Equal(t, 20*time.Second, got.Step)
 	assert.Equal(t, "why", got.Bands[0].Unread)
 	assert.Equal(t, "A", got.Bands[0].Label)
-	assert.Equal(t, []any{nil, 5.5}, readings(got.Bands[1].Values), "short bands are aligned at the newest column")
+	assert.Equal(t, []any{nil, 6.0}, readings(got.Bands[1].Values), "short bands are aligned at the newest column")
 	assert.Equal(t, 4, s.Len())
 }
 
@@ -173,4 +173,15 @@ func TestStatus(t *testing.T) {
 			require.Equal(t, tt.want, b.Status())
 		})
 	}
+}
+
+func TestColumnsKeepNowAsItWasRead(t *testing.T) {
+	unread := Band{Key: "a", Values: []Measure{Some(10), Some(10), Some(10), {}}}
+	zero := Band{Key: "b", Values: []Measure{Some(10), Some(10), Some(10), Some(0)}}
+	got := (&Split{Step: time.Second, Bands: []Band{unread, zero}}).Columns(2)
+
+	assert.False(t, got.Bands[0].Latest().Known(), "a band that is not read now shows no figure for now")
+	v, ok := got.Bands[1].Latest().Get()
+	assert.True(t, ok)
+	assert.Zero(t, v, "and one that carries nothing now is not lifted by what it carried before")
 }
