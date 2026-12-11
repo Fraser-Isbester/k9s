@@ -170,7 +170,7 @@ func (r *renderer) body() {
 	total := 0
 	for i := range r.s.Lanes {
 		plans[i] = r.planPods(i)
-		heights[i] = 1 + plans[i].rows
+		heights[i] = 1 + plans[i].rows + max(len(r.reasonLines(i))-1, 0)
 		total += heights[i]
 	}
 

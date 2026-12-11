@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -384,8 +385,12 @@ func TestPromProxyErrors(t *testing.T) {
 			"forbidden: get services/proxy in monitoring",
 		},
 		"no endpoints": {
-			func(*promEnv) {},
+			func(e *promEnv) { e.cluster.HandleProxy(promNS, promSvc, noEndpoints) },
 			"service monitoring/prometheus-operated has no ready endpoints",
+		},
+		"no service": {
+			func(*promEnv) {},
+			"service monitoring/prometheus-operated not found",
 		},
 		"bad data": {
 			func(e *promEnv) {
@@ -785,3 +790,26 @@ func TestPromDiscoveryCombinedWithService(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "discover can't be combined")
 }
+
+func TestPromDiscoveryNamesAServiceWithNothingReady(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.Service, s.Discover, s.Fallback = nil, true, false
+	})
+	// The Service is there, with no endpoint behind it: the API server says 503.
+	e.cluster.HandleProxy("monitoring", "http:prometheus-k8s:9090", noEndpoints)
+
+	_, err := e.mx.FetchPodsMetrics(context.Background(), "team-a")
+
+	var de *client.DiscoveryError
+	require.ErrorAs(t, err, &de)
+	assert.Contains(t, de.Error(), "no ready endpoints: monitoring/prometheus-k8s", "it is named, not counted as absent")
+	assert.Contains(t, de.Error(), "10 not found")
+}
+
+// noEndpoints answers as the API server does for a Service that is there with
+// no ready endpoint behind it.
+var noEndpoints = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"ServiceUnavailable","code":503}`))
+})

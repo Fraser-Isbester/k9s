@@ -120,6 +120,9 @@ func causeOf(err error) string {
 		return "forbidden"
 	case errors.As(err, &st) && st.Status == http.StatusForbidden:
 		return "forbidden"
+	case errors.As(err, &st) && st.Status == http.StatusServiceUnavailable:
+		// The Service is there, and nothing behind it is ready.
+		return "no ready endpoints"
 	case errors.As(err, &st):
 		return fmt.Sprintf("http status %d", st.Status)
 	case errors.Is(err, context.DeadlineExceeded):
@@ -284,7 +287,7 @@ func (d *discoverer) probe(ctx context.Context, ref ServiceRef) (ok bool, cause 
 		return true, ""
 	case err == nil:
 		return false, "answered nothing"
-	case errors.As(err, &st) && (st.Status == http.StatusNotFound || st.Status == http.StatusServiceUnavailable):
+	case errors.As(err, &st) && st.Status == http.StatusNotFound:
 		return false, ""
 	}
 

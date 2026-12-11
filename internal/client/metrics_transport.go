@@ -60,6 +60,8 @@ func (d *serviceDoer) Get(ctx context.Context, path string, params url.Values) (
 	switch code {
 	case http.StatusForbidden:
 		msg = "forbidden: get services/proxy in " + d.ref.Namespace
+	case http.StatusNotFound:
+		msg = fmt.Sprintf("service %s/%s not found", d.ref.Namespace, d.ref.Name)
 	case http.StatusServiceUnavailable:
 		msg = fmt.Sprintf("service %s/%s has no ready endpoints", d.ref.Namespace, d.ref.Name)
 	}

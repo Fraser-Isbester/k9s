@@ -13,7 +13,7 @@ import (
 // HandleProxy serves what the API server would proxy to a service; service is the
 // URL segment, e.g. "http:prometheus-operated:9090". The handler sees the path
 // that follows /proxy. Denied "get services/proxy" answers 403, and a service
-// nobody handles answers 503, as one without ready endpoints does.
+// nobody handles answers 404, as one that is not there does.
 func (c *Cluster) HandleProxy(ns, service string, h http.Handler) {
 	c.mx.Lock()
 	defer c.mx.Unlock()
@@ -49,7 +49,7 @@ func (c *Cluster) serveProxy(w http.ResponseWriter, r *http.Request, segs []stri
 	case denied:
 		status(w, http.StatusForbidden, metav1.StatusReasonForbidden, "services/proxy is forbidden in namespace "+ns)
 	case h == nil:
-		status(w, http.StatusServiceUnavailable, metav1.StatusReasonServiceUnavailable, "no endpoints available for service "+svc)
+		status(w, http.StatusNotFound, metav1.StatusReasonNotFound, "services \""+svc+"\" not found")
 	default:
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/" + strings.Join(segs[7:], "/")
