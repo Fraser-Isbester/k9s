@@ -110,6 +110,10 @@ func (c *Cluster) Metrics(ctx context.Context, mx *client.ClusterMetrics) error 
 	}
 	if len(nn.Items) > 0 {
 		c.cache.Add(clusterNodesKey, nn, clusterCacheExpiry)
+	} else if c.nodesPending() {
+		// No nodes from a cache that is still filling is not a cluster of no
+		// nodes: its load is on its way, and must not be summed as zero.
+		return client.ErrMetricsPending
 	}
 	var nmx *mv1beta1.NodeMetricsList
 	// The source is the connection's own, which may change with its configuration.
@@ -119,4 +123,17 @@ func (c *Cluster) Metrics(ctx context.Context, mx *client.ClusterMetrics) error 
 	}
 
 	return mxs.ClusterLoad(nn, nmx, mx)
+}
+
+// nodesPending tells if the nodes of the cluster are yet to be read whole.
+func (c *Cluster) nodesPending() bool {
+	f, ok := c.factory.(interface {
+		HasSynced(gvr *client.GVR, ns string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	synced, err := f.HasSynced(client.NodeGVR, client.ClusterScope)
+
+	return err == nil && !synced
 }
