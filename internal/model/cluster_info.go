@@ -167,7 +167,7 @@ func (f *FleetMeta) Ready() int {
 func (f *FleetMeta) Status() string {
 	total := len(f.Members)
 	if total == 0 {
-		return "offline"
+		return offlineWord
 	}
 	ready := f.Ready()
 	if ready > 0 {
@@ -179,7 +179,7 @@ func (f *FleetMeta) Status() string {
 		}
 	}
 
-	return "offline"
+	return offlineWord
 }
 
 // Label is the name of the fleet.

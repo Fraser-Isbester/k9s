@@ -129,15 +129,15 @@ func (r *renderer) splitBody(scale SplitScale) {
 func (r *renderer) splitStat(x, y, w int, l *flow.Lane) {
 	dim := r.fg(r.p.Dim)
 	if !l.State.HasData() {
-		word := "pending"
+		word := pendingWord
 		st := dim
 		switch l.State {
 		case flow.LaneDown:
-			word, st = "down", r.fg(r.p.Err)
+			word, st = downWord, r.fg(r.p.Err)
 		case flow.LaneFailed:
-			word, st = "failed", r.fg(r.p.Err)
+			word, st = failedWord, r.fg(r.p.Err)
 		case flow.LaneNoData:
-			word = "no data"
+			word = noDataWord
 		default:
 		}
 		r.fit(x, y, w, word, st)

@@ -23,7 +23,7 @@ type stubConn struct {
 
 func (s *stubConn) ActiveContext() string { return s.ctxName }
 func (s *stubConn) ConnectionOK() bool    { return s.ok }
-func (s *stubConn) Config() *client.Config {
+func (*stubConn) Config() *client.Config {
 	return nil
 }
 

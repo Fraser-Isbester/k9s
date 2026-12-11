@@ -219,7 +219,7 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 
 // WaitForCacheSyncContext waits for the informer cache for ns (or the
 // cluster-wide cache backing it) to sync, returning early when ctx is
-// cancelled or the factory is terminated. It never holds f.mx while waiting.
+// canceled or the factory is terminated. It never holds f.mx while waiting.
 func (f *Factory) WaitForCacheSyncContext(ctx context.Context, ns string) bool {
 	if client.IsClusterWide(ns) {
 		ns = client.BlankNamespace

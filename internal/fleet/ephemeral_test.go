@@ -59,11 +59,11 @@ func TestCollectorBoundedConcurrencyAndPartialFailures(t *testing.T) {
 	assert.Len(t, sum.OK(), 18)
 
 	assert.Equal(t, "c-03", string(sum.Results[3].Cluster))
-	assert.Error(t, sum.Results[3].Err)
+	require.Error(t, sum.Results[3].Err)
 	assert.False(t, sum.Results[3].TimedOut)
 
 	assert.Equal(t, "c-07", string(sum.Results[7].Cluster))
-	assert.Error(t, sum.Results[7].Err)
+	require.Error(t, sum.Results[7].Err)
 	assert.True(t, sum.Results[7].TimedOut)
 }
 

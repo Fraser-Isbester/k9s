@@ -59,7 +59,7 @@ func NewGMPQuerier(cluster GKECluster) *GMPQuerier {
 func (g *GMPQuerier) Matchers() string { return g.cluster.Matchers() }
 
 // Status reports the metrics status for GMP.
-func (g *GMPQuerier) Status() MetricsStatus {
+func (*GMPQuerier) Status() MetricsStatus {
 	return MetricsStatus{Source: "gmp", Kind: PrometheusKind}
 }
 

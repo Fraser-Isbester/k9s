@@ -137,7 +137,7 @@ func (f *Fleet) Subscribe(fn EventListener) func() {
 	}
 }
 
-func (f *Fleet) emit(ev Event) {
+func (f *Fleet) emit(ev *Event) {
 	if ev.At.IsZero() {
 		ev.At = time.Now()
 	}
@@ -153,12 +153,12 @@ func (f *Fleet) emit(ev Event) {
 	f.subMx.RUnlock()
 
 	for _, fn := range listeners {
-		fn(ev)
+		fn(*ev)
 	}
 }
 
 func (f *Fleet) onSessionStateChange(s *Session, prev, next Health, err error) {
-	f.emit(Event{
+	f.emit(&Event{
 		Kind:    EventStateChanged,
 		Cluster: s.name,
 		Session: s,
@@ -279,7 +279,7 @@ func (f *Fleet) Reconcile(ctx context.Context, desired []string) error {
 
 func (f *Fleet) emitAdded(pending []*Session) {
 	for _, s := range pending {
-		f.emit(Event{
+		f.emit(&Event{
 			Kind:    EventAdded,
 			Cluster: s.name,
 			Session: s,
@@ -532,7 +532,7 @@ func (f *Fleet) Adopt(conn client.Connection, factory *watch.Factory) (*Session,
 	}
 	f.mx.Unlock()
 
-	f.emit(Event{
+	f.emit(&Event{
 		Kind:    EventAdded,
 		Cluster: name,
 		Session: s,
@@ -621,7 +621,7 @@ func (f *Fleet) Remove(name ClusterName) {
 
 	if ok {
 		s.Close()
-		f.emit(Event{
+		f.emit(&Event{
 			Kind:    EventRemoved,
 			Cluster: name,
 			Session: s,

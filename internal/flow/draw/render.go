@@ -289,8 +289,8 @@ func (r *renderer) coverage() string {
 		n    int
 		what string
 	}{
-		{c.Stale, staleWord}, {c.OtherBasis, "other basis"}, {c.NoData, "no data"},
-		{c.Failed, "failed"}, {c.Down, "down"}, {c.Pending, "pending"},
+		{c.Stale, staleWord}, {c.OtherBasis, "other basis"}, {c.NoData, noDataWord},
+		{c.Failed, failedWord}, {c.Down, downWord}, {c.Pending, pendingWord},
 	} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))

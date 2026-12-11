@@ -153,10 +153,8 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 	s, err := fl.Adopt(conn, nil)
 	if err != nil {
 		slog.Error("Unable to adopt the current context's connection", slogs.Error, err)
-	} else {
-		if s.Health() == fleet.Ready {
-			s.Activate(cfg.ActiveNamespace())
-		}
+	} else if s.Health() == fleet.Ready {
+		s.Activate(cfg.ActiveNamespace())
 	}
 	others := slices.DeleteFunc(slices.Clone(sel.Contexts), func(c string) bool { return c == conn.ActiveContext() })
 	if derr := fl.Dial(ctx, others...); derr != nil {

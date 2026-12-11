@@ -130,9 +130,9 @@ func (r *Registry) queryClusterProm(
 	defer cancel()
 
 	if r.o.PromClient != nil {
-		pc, err := r.o.PromClient(sess)
-		if err != nil {
-			res.Error = err.Error()
+		pc, perr := r.o.PromClient(sess)
+		if perr != nil {
+			res.Error = perr.Error()
 			return res
 		}
 		if isRange {
@@ -338,7 +338,7 @@ func (r *Registry) summarizeClusterMetrics(ctx context.Context, sess *fleet.Sess
 	if r.o.PromClient != nil {
 		pc, err := r.o.PromClient(sess)
 		if err != nil {
-			sum.MetricsSource = "none"
+			sum.MetricsSource = noneWord
 			sum.Error = err.Error()
 			return sum
 		}
