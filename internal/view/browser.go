@@ -253,6 +253,9 @@ func (b *Browser) Start() {
 	b.GetModel().AddListener(b)
 	b.Table.Start()
 	b.CmdBuff().AddListener(b)
+	// The table appears before its first rows do: its menu is the one of
+	// its rows from the start, not the one of the filter until they come.
+	b.refreshActions()
 	ctx := b.prepareContext()
 	if _, ok := ctx.Value(internal.KeyUnavailable).(error); ok {
 		// Nothing of the cluster is left to show, nor to act on.

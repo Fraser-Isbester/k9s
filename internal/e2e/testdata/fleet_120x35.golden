@@ -5,7 +5,7 @@
  MEM:     n/a                                                    <?>       Help               |____|\__ \/____//____  /
                                                                  <shift-j> Jump Owner                  \/           \/
 
-┌─────────────────────────────────────────────── pods(default)[9] ⎈3/3 ────────────────────────────────────────────────┐
+┌──────────────────────────────────────────── pods(default)[9] live · 3/3 ─────────────────────────────────────────────┐
 │ NAME↑              PF     READY     STATUS             RESTARTS IP             NODE         CLUSTER       AGE        │
 │ web-alpha-1        ●      1/1       Running                   0 10.0.0.1       node-1       alpha         ~age       │
 │ web-alpha-2        ●      1/1       Running                   0 10.0.0.1       node-1       alpha         ~age       │

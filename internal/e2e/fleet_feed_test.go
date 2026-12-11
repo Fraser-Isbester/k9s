@@ -27,7 +27,7 @@ func TestProgressiveFirstPaint(t *testing.T) {
 	// The pods it leaves have the same names, and the title and the rows of
 	// a frame may be caught apart.
 	s := h.WaitUntil("the clusters that answered", func(s string) bool {
-		for _, want := range []string{"deployments(", "⎈2/2 +1…", "web-alpha-1", "web-bravo-1"} {
+		for _, want := range []string{"deployments(", "syncing 2/3…", "web-alpha-1", "web-bravo-1"} {
 			if !strings.Contains(s, want) {
 				return false
 			}
@@ -40,5 +40,5 @@ func TestProgressiveFirstPaint(t *testing.T) {
 
 	s = h.WaitFor("web-charlie-1", 15*time.Second)
 	assert.NotContains(t, s, "…")
-	h.WaitFor("⎈3/3")
+	h.WaitFor("live · 3/3")
 }

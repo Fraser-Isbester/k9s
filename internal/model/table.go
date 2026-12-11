@@ -294,9 +294,9 @@ func (t *Table) publishInitialSyncing(ctx context.Context) {
 		for i, s := range ss {
 			statuses[i] = ClusterStatus{Cluster: string(s.Name()), State: ClusterPending}
 		}
-	} else {
-		statuses = []ClusterStatus{{Cluster: "", State: ClusterPending}}
 	}
+	// A table that is not merged across clusters has no clusters to count:
+	// it is only told to be syncing.
 	t.publishSnapshot(t.version.Load(), t.Peek(), statuses, true)
 }
 
@@ -321,11 +321,9 @@ func (t *Table) publishSnapshot(ver uint64, data *model1.TableData, statuses []C
 	if len(statuses) > 0 {
 		syncSt, staleSet = syncStatusFromClusters(statuses, now)
 	} else {
-		syncSt = SyncStatus{
-			TotalClusters: 1,
-			LiveClusters:  1,
-			LastDeltaAt:   now,
-		}
+		// Not merged across clusters: there is no tally of clusters to tell,
+		// not even 1/1, which would read as one cluster on a fleet-wide view.
+		syncSt = SyncStatus{LastDeltaAt: now}
 	}
 	if forceSyncing {
 		syncSt.Syncing = true
@@ -448,7 +446,7 @@ func (t *Table) updater(ctx context.Context) {
 		first = false
 		err := backoff.Retry(func() error {
 			if err := t.refresh(rctx, force); err != nil {
-				slog.Error("Refresh failed", slogs.GVR, t.gvr)
+				slog.Error("Refresh failed", slogs.GVR, t.gvr, slogs.Error, err)
 				return err
 			}
 			return nil

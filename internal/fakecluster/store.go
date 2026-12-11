@@ -218,7 +218,11 @@ func (c *Cluster) upsertLocked(gvr schema.GroupVersionResource, o *unstructured.
 		if ok {
 			o.SetCreationTimestamp(prev.GetCreationTimestamp())
 		} else {
-			o.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-time.Minute)))
+			// Old enough for its age to keep its width for a long while:
+			// 30m reads as 30m to 99m, where a minute old object reads 60s,
+			// then 100s, then 2m0s, and moves the columns of a screen as
+			// the seconds go by.
+			o.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-createdAgo)))
 		}
 	}
 	c.rv++
@@ -226,6 +230,10 @@ func (c *Cluster) upsertLocked(gvr schema.GroupVersionResource, o *unstructured.
 	c.store[gvr][k] = o
 	c.emitLocked(typ, gvr, o)
 }
+
+// createdAgo is how long before it was added an object that tells no creation
+// time was created.
+const createdAgo = 30 * time.Minute
 
 func (c *Cluster) deleteLocked(gvr schema.GroupVersionResource, ns, name string) {
 	k := key(ns, name)

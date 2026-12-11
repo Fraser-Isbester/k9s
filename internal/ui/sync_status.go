@@ -104,6 +104,10 @@ func (t *Table) isClusterStale(cluster string) bool {
 func (t *Table) syncTitle(styles *config.Frame) string {
 	s := t.SyncStatus()
 	if s.TotalClusters <= 0 {
+		// A table that is not merged across clusters counts none.
+		if s.Syncing {
+			return SkinTitle("[fg:bg:-]syncing…[fg:bg:-] ", styles)
+		}
 		return ""
 	}
 

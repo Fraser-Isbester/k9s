@@ -5,7 +5,7 @@
  MEM:     25% (2/3)                                              <?>       Help         <shift-f> Port-Forward    <w> Warp To Namespace                                       |____|\__ \/____//____  /
  Metrics: prom 1 · ms 1 · failed 1 (charlie)                     <shift-j> Jump Owner   <z>       Sanitize        <y> YAML                                                             \/           \/
 
-┌─────────────────────────────────────────────────────────────────────────────────────── pods(default)[9] ⎈3/3 ────────────────────────────────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────────────────── pods(default)[9] live · 3/3 ─────────────────────────────────────────────────────────────────────────────────────┐
 │ NAME↑               PF      READY      STATUS              RESTARTS       CPU       %CPU/R       %CPU/L       MEM       %MEM/R       %MEM/L IP              NODE          CLUSTER        AGE         │
 │ web-alpha-1         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        alpha          ~age        │
 │ web-alpha-2         ●       1/1        Running                    0       n/a          n/a          n/a       n/a          n/a          n/a 10.0.0.1        node-1        alpha          ~age        │

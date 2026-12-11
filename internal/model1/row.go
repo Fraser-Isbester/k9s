@@ -3,7 +3,11 @@
 
 package model1
 
-import "time"
+import (
+	"time"
+
+	"k8s.io/apimachinery/pkg/util/duration"
+)
 
 // Row represents a collection of columns.
 type Row struct {
@@ -90,71 +94,16 @@ func (r Row) FormatAge(now time.Time) string {
 	return FormatDuration(d)
 }
 
-// FormatDuration formats a duration in compact Kubernetes human-readable form
-// (e.g., "0s", "45s", "3m10s", "2h5m", "4d", "2y") for paint-time AGE cells.
+// FormatDuration formats a duration for paint-time AGE cells as the renderers
+// do when they render a row (e.g., "0s", "45s", "90s", "3m10s", "125m", "4d"),
+// so that an age reads the same whether it was rendered or painted, and fits
+// the column the rendered ages measured.
 func FormatDuration(d time.Duration) string {
 	if d < 0 {
 		d = 0
 	}
-	secs := int64(d / time.Second)
-	if secs < 0 {
-		return "0s"
-	}
-	if secs < 60 {
-		return itoa(secs) + "s"
-	}
-	mins := secs / 60
-	if mins < 10 {
-		if rem := secs % 60; rem > 0 {
-			return itoa(mins) + "m" + itoa(rem) + "s"
-		}
-		return itoa(mins) + "m"
-	}
-	if mins < 60 {
-		return itoa(mins) + "m"
-	}
-	hours := mins / 60
-	if hours < 8 {
-		if rem := mins % 60; rem > 0 {
-			return itoa(hours) + "h" + itoa(rem) + "m"
-		}
-		return itoa(hours) + "h"
-	}
-	if hours < 48 {
-		return itoa(hours) + "h"
-	}
-	days := hours / 24
-	if days < 8 {
-		if rem := hours % 24; rem > 0 {
-			return itoa(days) + "d" + itoa(rem) + "h"
-		}
-		return itoa(days) + "d"
-	}
-	if days < 365*2 {
-		return itoa(days) + "d"
-	}
-	years := days / 365
-	if years < 8 {
-		if rem := days % 365; rem > 0 {
-			return itoa(years) + "y" + itoa(rem) + "d"
-		}
-		return itoa(years) + "y"
-	}
-	return itoa(years) + "y"
-}
 
-func itoa(n int64) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
+	return duration.HumanDuration(d)
 }
 
 // ----------------------------------------------------------------------------

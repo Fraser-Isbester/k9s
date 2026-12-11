@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -120,13 +121,14 @@ func TestClusterOutage(t *testing.T) {
 
 	bravo.SetReachable(false)
 	h.WaitFor("(2/3 ready)", time.Minute)
-	s := h.WaitFor("⎈2/3", time.Minute)
+	// The title names how many are down and how.
+	s := h.WaitFor(regexp.MustCompile(`2/3 · 1 (?:stale|offline)`), time.Minute)
 	assert.Contains(t, s, "web-alpha-1", "the healthy clusters keep their rows")
 	assert.Contains(t, s, "web-charlie-3")
 
 	bravo.SetReachable(true)
 	h.WaitFor("(3/3 ready)", time.Minute)
-	h.WaitFor("⎈3/3")
+	h.WaitFor("live · 3/3")
 	h.WaitFor("web-bravo-1")
 }
 
