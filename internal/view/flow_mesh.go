@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
@@ -110,8 +112,39 @@ func (c *meshFlowCluster) Watch(svc flow.ServiceRef, fn func()) (cancel func(), 
 		}
 		cancels = append(cancels, cn)
 	}
+	// The last object of a first list is told of before its cache says it is
+	// synced: who reads the members then is told there are none yet, and
+	// nothing tells it again. It is woken once more when the caches are in.
+	if s, has := c.member.Factory.(flowSynced); has {
+		done := make(chan struct{})
+		cancels = append(cancels, sync.OnceFunc(func() { close(done) }))
+		go wakeWhenSynced(s, svc.Namespace, done, fn)
+	}
 
 	return undo, nil
+}
+
+// wakeWhenSynced calls fn once the caches of the pods and the services of a
+// namespace are synced, unless done closes first.
+func wakeWhenSynced(s flowSynced, ns string, done <-chan struct{}, fn func()) {
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		pods, perr := s.HasSynced(client.PodGVR, ns)
+		svcs, serr := s.HasSynced(client.SvcGVR, ns)
+		if perr != nil || serr != nil {
+			return
+		}
+		if pods && svcs {
+			fn()
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // Membership implements model.FlowCluster. It reads the caches only, and says
