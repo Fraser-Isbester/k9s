@@ -23,7 +23,7 @@ k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @
 - The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
 - A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
 - A row whose cluster can't be resolved is never acted on through another cluster: the action is refused.
-- Read-only is per context. Port-forwards, node shell, benchmarks, image scans, sanitize, ServiceAccount policies and Helm work on the cluster of the row they are run on. `:pf` and `:helm` list every cluster of the fleet; a forward holds its local port for the whole host, so the same port can't be forwarded from two clusters (the message names the holder). A node shell needs the `nodeShell` feature gate of the row's own context. Pulse and XRay show the current context's cluster and say so.
+- Read-only is per context. Port-forwards, node shell, ServiceAccount policies and Helm work on the cluster of the row they are run on. `:pf` and `:helm` list every cluster of the fleet; a forward holds its local port for the whole host, so the same port can't be forwarded from two clusters (the message names the holder). A node shell needs the `nodeShell` feature gate of the row's own context.
 - With Istio, `@istio` finds the clusters of the mesh, `:mesh` shows what each is to it and `:drift` what differs between them: see [Istio multi-cluster](#istio-multi-cluster).
 
 Install from this repository's [releases](https://github.com/Fraser-Isbester/k9s/releases), or run the image:
@@ -72,13 +72,11 @@ Your donations will go a long way in keeping our servers lights on and beers in 
 * [K9s v0.40.0 -Column Blow- Sneak peek](https://youtu.be/iy6RDozAM4A)
 * [K9s v0.31.0 Configs+Sneak peek](https://youtu.be/X3444KfjguE)
 * [K9s v0.30.0 Sneak peek](https://youtu.be/mVBc1XneRJ4)
-* [Vulnerability Scans](https://youtu.be/ULkl0MsaidU)
 * [K9s v0.29.0](https://youtu.be/oiU3wmoAkBo)
 * [K9s v0.21.3](https://youtu.be/wG8KCwDAhnw)
 * [K9s v0.19.X](https://youtu.be/kj-WverKZ24)
 * [K9s v0.18.0](https://www.youtube.com/watch?v=zMnD5e53yRw)
 * [K9s v0.17.0](https://www.youtube.com/watch?v=7S33CNLAofk&feature=youtu.be)
-* [K9s Pulses](https://asciinema.org/a/UbXKPal6IWpTaVAjBBFmizcGN)
 * [K9s v0.15.1](https://youtu.be/7Fx4XQ2ftpM)
 * [K9s v0.13.0](https://www.youtube.com/watch?v=qaeR2iK7U0o&t=15s)
 * [K9s v0.9.0](https://www.youtube.com/watch?v=bxKfqumjW4I)
@@ -375,8 +373,6 @@ k9s info
 Version:           vX.Y.Z
 Config:            /Users/fernand/.config/k9s/config.yaml
 Logs:              /Users/fernand/.local/state/k9s/k9s.log
-Dumps dir:         /Users/fernand/.local/state/k9s/screen-dumps
-Benchmarks dir:    /Users/fernand/.local/state/k9s/benchmarks
 Skins dir:         /Users/fernand/.local/share/k9s/skins
 Contexts dir:      /Users/fernand/.local/share/k9s/clusters
 Custom views file: /Users/fernand/.local/share/k9s/views.yaml
@@ -439,12 +435,8 @@ K9s uses aliases to navigate most K8s resources.
 | To view and switch to another Kubernetes namespace                              | `:`ns⏎                        |                                                                        |
 | To switch back to the last active command (like how "cd -" works)               | `-`                           | Navigation that adds breadcrumbs to the bottom are not commands        |
 | To go back and forward through the command history                              | back: `[`, forward: `]`       | Same as above                                                          |
-| To view all saved resources                                                     | `:`screendump or sd⏎          |                                                                        |
 | To delete a resource (TAB and ENTER to confirm)                                 | `ctrl-d`                      |                                                                        |
 | To kill a resource (no confirmation dialog, equivalent to kubectl delete --now) | `ctrl-k`                      |                                                                        |
-| Launch pulses view                                                              | `:`pulses or pu⏎              |                                                                        |
-| Launch XRay view                                                                | `:`xray RESOURCE [NAMESPACE]⏎  | RESOURCE can be one of po, svc, dp, rs, sts, ds, NAMESPACE is optional |
-| Launch Popeye view                                                              | `:`popeye or pop⏎              | See [popeye](#popeye)                                                  |
 | Mark resource                                                                   | `space`                        |                                                                        |
 | Mark range of resources                                                         | `ctrl-space`                   |                                                                        |
 | Clear all marks                                                                 | `ctrl-\`                       |                                                                        |
@@ -474,8 +466,6 @@ K9s uses aliases to navigate most K8s resources.
 | Warp to namespace                                                               | `w`                            | When namespace column is available                                     |
 | Jump to owner                                                                   | `shift-j`                      | When resource has an owner                                             |
 | Use/switch namespace                                                            | `u`                            | Namespace view                                                         |
-| UsedBy (show resources using this)                                              | `u`                            | ServiceAccounts/PVCs/Secrets/ConfigMaps                                |
-| Benchmark (run/stop)                                                            | `b`                            | Services/Port-forwards                                                 |
 | Toggle text wrap                                                                | `w`                            | Log view                                                               |
 | Toggle timestamp                                                                | `t`                            | Log view                                                               |
 | Toggle fullscreen                                                               | `f`                            | Log/YAML/Details view                                                  |
@@ -559,11 +549,9 @@ In a fleet:
 | Save the fleet / list / delete           | `:fleet save <name>` `:fleet` `:fleet rm <name>` |                                    |
 | Logs of a workload from every cluster    | `Shift-M`       | Pods and workloads                                  |
 | What differs between clusters            | `Shift-D`       | Deployments/StatefulSets/DaemonSets, or `:drift`    |
-| Health of the fleet                      | `:pulse`        | Sums of every cluster; `c` cycles fleet, each member |
-| Health of one member                     | `:pulse @<name>`| `enter` on a gauge lists that member alone          |
 | Back to one cluster                      | `:ctx <name>`   |                                                     |
 
-Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2|+1…`): they are not failures. The Pulse title does the same and names the clusters left out of its sums (`Pulses(fleet prod) ⎈2/3 ✗ euw1`); CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
+Table titles count the clusters that answered (`⎈2/3`). A fleet table is painted as soon as a cluster has answered, and clusters still to be listed are counted apart (`⎈2/2|+1…`): they are not failures. CPU and MEM are the fleet's total usage over its total capacity, over the clusters that report metrics (a `⎈2/3` after them says when some do not). A plugin or hotkey receives the context of the row it runs on in `$CONTEXT`.
 
 A deployment, stateful set, daemon set, service or namespace that lives on several clusters is one row, with a `CLUSTERS` column that tells which and how each fares. `Shift-G` toggles it for the session, and `:fleet mode on|off` keeps the choice in the config. A row of several clusters reads across them as one big cluster:
 
@@ -610,8 +598,6 @@ Clipboard behavior can also be controlled via environment variables:
 	  # intel: gpu.intel.com/i915
     gpuVendors:
       bozo: bozo/gpu  # extends the gpu vendor and add "bozo"
-    # The path to screen dump. Default: '%temp_dir%/k9s-screens-%username%' (k9s info)
-    screenDumpDir: /tmp/dumps
     # Represents ui poll intervals in seconds. Default 2.0 secs. Minimum value is 2.0 - values below will be capped to the minimum.
     # Resources k9s watches (pods, nodes, deployments...) show changes within a fraction of a second, and are refreshed
     # at this rate only to move what depends on time (ages, highlights) and as a safety net. Resources k9s can't
@@ -705,12 +691,10 @@ Clipboard behavior can also be controlled via environment variables:
 
 ### Flow
 
-`:flow <ns>/<svc>` shows the traffic a service of an Istio mesh serves, cluster by cluster, side by side. It works with
-no configuration at all on a mesh of sidecars: it reads the stats the sidecars of the service's pods serve themselves,
-through the API server, with your own credentials. A Prometheus bound to a cluster (see
-[Metrics sources](#metrics-sources)) is read instead whenever it has the service, as it is cheaper and survives the
-churn of pods; a cluster whose Prometheus has no series for the service falls back to the sidecars. Which one a lane
-read is in its `SRC` column and in the status corner (`▶ alpha · sidecars`, `▶ alpha · prom`).
+`:flow <ns>/<svc>` shows the traffic a service of an Istio mesh serves, cluster by cluster, side by side. It reads
+from a Prometheus-compatible source (such as Prometheus, Thanos, Mimir, or Google Managed Prometheus) bound to each
+cluster (see [Metrics sources](#metrics-sources)). The source for each lane is shown in its `SRC` column and in the
+status corner (`▶ alpha · prom`).
 
 - `up`/`down` or `j`/`k` move between clusters, `left`/`right` or `h`/`l` between pods.
 - `enter` on a pod shows it in the pods view, on a cluster shows the pods of the service there.
@@ -721,7 +705,7 @@ read is in its `SRC` column and in the status corner (`▶ alpha · sidecars`, `
 listed in the hints of the services of a fleet, and works, unlisted, in `:traffic`; with one context it says so.
 
 A cluster that cannot be read says so by name and why, and is never shown as zero, nor as another cluster's figures:
-`no data` (no sidecars and no Prometheus source, or the service is not there), `failed` (the query or the pods could not be read, with
+`no data` (no Prometheus source, or the service is not there), `failed` (the query or the pods could not be read, with
 the cause), `down`, `slow` or pending. A cluster whose source stops answering shows its last figures marked `stale` and
 without a share, for as long as the source allows (`staleAfter`); after that it says why it has no data. Shares are of
 the clusters that answered now, and the footer names the split: `share of 1/3 clusters · 1 stale · 1 no data`. A flow
@@ -758,36 +742,7 @@ k9s:
         pod: [pod, kubernetes_pod_name, pod_name]   # the first a series has wins
 ```
 
-Reading the sidecars needs `get` on `pods/proxy` in the namespace of the service, on each cluster (k9s asks the API
-server for `GET /api/v1/namespaces/<ns>/pods/<pod>:15090/proxy/stats/prometheus`, the Envoy stats in Prometheus text
-format, of the ready pods of that service and of no other, and only through the connection of the cluster that has
-them). For instance:
-
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: k9s-flow-sidecars}
-rules:
-  - apiGroups: [""]
-    resources: ["pods/proxy"]
-    verbs: ["get"]
-```
-
-Bind it with a `RoleBinding` in the namespaces you want to follow, or with a `ClusterRoleBinding` for all. A cluster
-where it is not allowed says `failed · sidecars: forbidden: needs get on pods/proxy`. It is a read, so a read-only
-context allows it too. Its limits:
-
-- Rates are made by k9s from reads of the counters over `window`, so the first sample of a service says `measuring`,
-  and the figure of the second is that of the one interval there is. A pod whose proxy restarted starts over from its
-  restart. When every pod fails in a round, the last figures stay as `stale` for as long as Prometheus ones would, and
-  then the lane `failed`s with the cause.
-- Every sample reads every ready pod of the service (8 at a time, per cluster). Past 40 pods it reads the first 40 by name, scales
-  the totals to all of them and says so in the source: `sidecars ~40/212` (`~40/1k` for a thousand pods). Pods that did not answer are scaled for
-  the same way: `sidecars 37/40`. A pod's own figure is never scaled.
-- Only sidecars: in ambient mode there is nothing to read (`no sidecars`), and a Prometheus is needed.
-- Latency is the median and 99th percentile of the buckets of all the pods read, as Prometheus would interpolate them.
-
-What it assumes of your Prometheus, when you bind one:
+What it assumes of your Prometheus source:
 
 - The series are those of the Istio sidecars, read as `reporter="destination"`, so that a request is counted once.
 - Istio does not label the pod that served a request: it comes from your scrape configuration, as one of the pod
@@ -798,7 +753,7 @@ What it assumes of your Prometheus, when you bind one:
 
 ### Metrics sources
 
-By default the CPU and MEM columns, the pulses and the header read the in cluster `metrics-server`. A context can read
+By default the CPU and MEM columns and the header read the in cluster `metrics-server`. A context can read
 them from Prometheus (or Thanos, Mimir, VictoriaMetrics, Google Managed Prometheus...) instead. With nothing
 configured, k9s behaves exactly as before.
 
@@ -961,12 +916,6 @@ named in the title, as `!name`.
 
 ---
 
-## <a id="popeye"></a>Popeye Configuration
-
-K9s has integration with [Popeye](https://popeyecli.io/), which is a Kubernetes cluster sanitizer.  Popeye itself uses a configuration called `spinach.yml`, but when integrating with K9s the cluster-specific file should be name `$XDG_CONFIG_HOME/share/k9s/clusters/clusterX/contextY/spinach.yml`.  This allows you to have a different spinach config per cluster.
-
----
-
 ## Node Shell
 
 By enabling the nodeShell feature gate on a given cluster, K9s allows you to shell into your cluster nodes. Once enabled, you will have a new `s` for `shell` menu option while in node view. K9s will launch a pod on the selected node using a special k9s_shell pod. Furthermore, you can refine your shell pod by using a custom docker image preloaded with the shell tools you love. By default k9s uses a BusyBox image, but you can configure it as follows:
@@ -1064,11 +1013,6 @@ In order to surface hotkeys globally please follow these steps:
           shortCut:    Shift-1
           description: View deployments
           command:     dp
-        # Hitting Shift-2 navigates to your xray deployments
-        shift-2:
-          shortCut:    Shift-2
-          description: Xray Deployments
-          command:     xray deploy
         # Hitting Shift-S view the resources in the namespace of your current selection
         shift-s:
           shortCut:    Shift-S
@@ -1636,72 +1580,6 @@ command: bozo
 
 ---
 
-## Benchmark Your Applications
-
-K9s integrates [Hey](https://github.com/rakyll/hey) from the brilliant and super talented [Jaana Dogan](https://github.com/rakyll). `Hey` is a CLI tool to benchmark HTTP endpoints similar to AB bench. This preliminary feature currently supports benchmarking port-forwards and services (Read the paint on this is way fresh!).
-
-To setup a port-forward, you will need to navigate to the PodView, select a pod and a container that exposes a given port. Using `SHIFT-F` a dialog comes up to allow you to specify a local port to forward. Once acknowledged, you can navigate to the PortForward view (alias `pf`) listing out your active port-forwards. Selecting a port-forward and using `CTRL-B` will run a benchmark on that HTTP endpoint. To view the results of your benchmark runs, go to the Benchmarks view (alias `be`). You should now be able to select a benchmark and view the run stats details by pressing `<ENTER>`. NOTE: Port-forwards only last for the duration of the K9s session and will be terminated upon exit.
-
-Initially, the benchmarks will run with the following defaults:
-
-* Concurrency Level: 1
-* Number of Requests: 200
-* HTTP Verb: GET
-* Path: /
-
-The PortForward view is backed by a new K9s config file namely: `$XDG_DATA_HOME/k9s/clusters/clusterX/contextY/benchmarks.yaml`. Each cluster you connect to will have its own bench config file, containing the name of the K8s context for the cluster. Changes to this file should automatically update the PortForward view to indicate how you want to run your benchmarks.
-
-Benchmarks result reports are stored in `$XDG_STATE_HOME/k9s/clusters/clusterX/contextY`
-
-Here is a sample benchmarks.yaml configuration. Please keep in mind this file will likely change in subsequent releases!
-
-```yaml
-# This file resides in  $XDG_DATA_HOME/k9s/clusters/clusterX/contextY/benchmarks.yaml
-benchmarks:
-  # Indicates the default concurrency and number of requests setting if a container or service rule does not match.
-  defaults:
-    # One concurrent connection
-    concurrency: 1
-    # Number of requests that will be sent to an endpoint
-    requests: 500
-  containers:
-    # Containers section allows you to configure your http container's endpoints and benchmarking settings.
-    # NOTE: the container ID syntax uses namespace/pod-name:container-name
-    default/nginx:nginx:
-      # Benchmark a container named nginx using POST HTTP verb using http://localhost:port/bozo URL and headers.
-      concurrency: 1
-      requests: 10000
-      http:
-        path: /bozo
-        method: POST
-        body:
-          {"fred":"blee"}
-        header:
-          Accept:
-            - text/html
-          Content-Type:
-            - application/json
-  services:
-    # Similarly you can Benchmark an HTTP service exposed either via NodePort, LoadBalancer types.
-    # Service ID is ns/svc-name
-    default/nginx:
-      # Set the concurrency level
-      concurrency: 5
-      # Number of requests to be sent
-      requests: 500
-      http:
-        method: GET
-        # This setting will depend on whether service is NodePort or LoadBalancer. NodePort may require vendor port tunneling setting.
-        # Set this to a node if NodePort or LB if applicable. IP or dns name.
-        host: A.B.C.D
-        path: /bumblebeetuna
-      auth:
-        user: jean-baptiste-emmanuel
-        password: Zorg!
-```
-
----
-
 ## K9s RBAC FU
 
 On RBAC enabled clusters, you would need to give your users/groups capabilities so that they can use K9s to explore their Kubernetes cluster. K9s needs minimally read privileges at both the cluster and namespace level to display resources and metrics.
@@ -1854,7 +1732,6 @@ You can also specify a default skin for all contexts in the root k9s config file
 #  $XDG_CONFIG_HOME/k9s/config.yaml
 k9s:
   liveViewAutoRefresh: false
-  screenDumpDir: /tmp/dumps
   refreshRate: 2
   maxConnRetry: 5
   readOnly: false
@@ -1884,11 +1761,6 @@ k9s:
     limits:
       cpu: 100m
       memory: 100Mi
-  imageScans:
-    enable: false
-    exclusions:
-      namespaces: []
-      labels: {}
   logger:
     tail: 100
     buffer: 5000

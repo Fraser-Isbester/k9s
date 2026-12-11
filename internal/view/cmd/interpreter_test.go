@@ -448,58 +448,6 @@ func TestXRayCmd(t *testing.T) {
 	}
 }
 
-func TestDirCmd(t *testing.T) {
-	uu := map[string]struct {
-		cmd string
-		ok  bool
-		dir string
-	}{
-		"empty": {},
-
-		"happy": {
-			cmd: "dir dir1",
-			ok:  true,
-			dir: "dir1",
-		},
-
-		"extra-ns": {
-			cmd: "dir dir1 ns1",
-			ok:  true,
-			dir: "dir1",
-		},
-
-		"toast": {
-			cmd: "dirdel dir1",
-		},
-
-		"toast-nodir": {
-			cmd: "dir",
-		},
-
-		"caps": {
-			cmd: "dir DirName",
-			ok:  true,
-			dir: "DirName",
-		},
-
-		"abs": {
-			cmd: "dir /tmp",
-			ok:  true,
-			dir: "/tmp",
-		},
-	}
-
-	for k := range uu {
-		u := uu[k]
-		t.Run(k, func(t *testing.T) {
-			p := cmd.NewInterpreter(u.cmd)
-			dir, ok := p.DirArg()
-			assert.Equal(t, u.ok, ok)
-			assert.Equal(t, u.dir, dir)
-		})
-	}
-}
-
 func TestRBACCmd(t *testing.T) {
 	uu := map[string]struct {
 		cmd      string

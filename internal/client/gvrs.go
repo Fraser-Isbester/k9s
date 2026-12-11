@@ -10,8 +10,7 @@ var (
 	RsGVR  = NewGVR("apps/v1/replicasets")
 
 	// Core...
-	RcGVR   = NewGVR("v1/replicationcontrollers")
-	SaGVR   = NewGVR("v1/serviceaccounts")
+	SaGVR = NewGVR("v1/serviceaccounts")
 	PvcGVR  = NewGVR("v1/persistentvolumeclaims")
 	PvGVR   = NewGVR("v1/persistentvolumes")
 	CmGVR   = NewGVR("v1/configmaps")
@@ -56,8 +55,6 @@ var (
 	CoGVR  = NewGVR("containers")
 	CtGVR  = NewGVR("contexts")
 	FlGVR  = NewGVR("fleets")
-	RefGVR = NewGVR("references")
-	DirGVR = NewGVR("dirs")
 	PfGVR  = NewGVR("portforwards")
 	AliGVR = NewGVR("aliases")
 	HlpGVR = NewGVR("help")
@@ -94,8 +91,6 @@ var reservedGVRs = sets.New(
 	CoGVR,
 	CtGVR,
 	FlGVR,
-	RefGVR,
-	DirGVR,
 	PfGVR,
 	AliGVR,
 	MeshGVR,

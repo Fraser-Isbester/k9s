@@ -22,14 +22,6 @@ var registry = map[*client.GVR]resourceCtors{
 		DAO:      newDAO[dao.Workload],
 		Renderer: newRenderer[render.Workload],
 	},
-	client.RefGVR: {
-		DAO:      newDAO[dao.Reference],
-		Renderer: newRenderer[render.Reference],
-	},
-	client.DirGVR: {
-		DAO:      newDAO[dao.Dir],
-		Renderer: newRenderer[render.Dir],
-	},
 	client.HmGVR: {
 		DAO:      newDAO[dao.HelmChart],
 		Renderer: newRenderer[helm.Chart],
@@ -93,12 +85,12 @@ var registry = map[*client.GVR]resourceCtors{
 
 	// Discovery...
 	client.EpsGVR: {
-		Renderer: newRenderer[render.EndpointSlice],
+		Renderer: render.NewSpecRendererFunc("eps"),
 	},
 
 	// Core...
 	client.EpGVR: {
-		Renderer: newRenderer[render.Endpoints],
+		Renderer: render.NewSpecRendererFunc("ep"),
 	},
 	client.PodGVR: {
 		DAO:      newDAO[dao.Pod],
@@ -114,7 +106,7 @@ var registry = map[*client.GVR]resourceCtors{
 	},
 	client.CmGVR: {
 		DAO:      newDAO[dao.ConfigMap],
-		Renderer: newRenderer[render.ConfigMap],
+		Renderer: render.NewSpecRendererFunc("cm"),
 	},
 	client.NodeGVR: {
 		DAO:      newDAO[dao.Node],
@@ -125,7 +117,7 @@ var registry = map[*client.GVR]resourceCtors{
 		Renderer: newRenderer[render.Service],
 	},
 	client.SaGVR: {
-		Renderer: newRenderer[render.ServiceAccount],
+		Renderer: render.NewSpecRendererFunc("sa"),
 	},
 	client.PvGVR: {
 		Renderer: newRenderer[render.PersistentVolume],
@@ -178,27 +170,27 @@ var registry = map[*client.GVR]resourceCtors{
 
 	// Storage...
 	client.ScGVR: {
-		Renderer: newRenderer[render.StorageClass],
+		Renderer: render.NewSpecRendererFunc("sc"),
 	},
 
 	// Policy...
 	client.PdbGVR: {
-		Renderer: newRenderer[render.PodDisruptionBudget],
+		Renderer: render.NewSpecRendererFunc("pdb"),
 	},
 
 	// RBAC...
 	client.CrGVR: {
 		DAO:      newDAO[dao.Rbac],
-		Renderer: newRenderer[render.ClusterRole],
+		Renderer: render.NewSpecRendererFunc("cr"),
 	},
 	client.CrbGVR: {
-		Renderer: newRenderer[render.ClusterRoleBinding],
+		Renderer: render.NewSpecRendererFunc("crb"),
 	},
 	client.RoGVR: {
-		Renderer: newRenderer[render.Role],
+		Renderer: render.NewSpecRendererFunc("ro"),
 	},
 	client.RobGVR: {
-		Renderer: newRenderer[render.RoleBinding],
+		Renderer: render.NewSpecRendererFunc("rob"),
 	},
 }
 

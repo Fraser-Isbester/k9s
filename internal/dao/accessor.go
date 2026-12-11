@@ -14,7 +14,6 @@ var accessors = Accessors{
 	client.CtGVR:  newAccessor[Context],
 	client.CoGVR:  newAccessor[Container],
 	client.PfGVR:  newAccessor[PortForward],
-	client.DirGVR: newAccessor[Dir],
 
 	client.SvcGVR:  newAccessor[Service],
 	client.PodGVR:  newAccessor[Pod],

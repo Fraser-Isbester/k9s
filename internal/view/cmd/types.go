@@ -49,12 +49,6 @@ var (
 		"namespace",
 		"namespaces",
 	)
-	dirCmd = sets.New(
-		"dir",
-		"dirs",
-		"d",
-		"ls",
-	)
 	bailCmd = sets.New(
 		"q",
 		"q!",
