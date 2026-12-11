@@ -72,20 +72,36 @@ func (p *PortForwardExtender) portFwdCmd(evt *tcell.EventKey) *tcell.EventKey {
 }
 
 // forwardedMember returns the first cluster of a group that forwards a port of
-// the object, by the path of the object on it.
-func (p *PortForwardExtender) forwardedMember(g groupTarget) (string, bool) {
+// the object, and the pod that is forwarded there.
+func (p *PortForwardExtender) forwardedMember(g groupTarget) (rowRef, string, bool) {
 	for _, m := range g.have() {
 		r, err := p.App().ref(m.Path)
 		if err != nil {
 			continue
 		}
-		pod, err := p.fetchPodName(&r)
-		if err == nil && r.Factory.Forwarders().IsPodForwarded(pod) {
-			return m.Path, true
+		if pod, ok, err := p.forwardedPod(&r); err == nil && ok {
+			return r, pod, true
 		}
 	}
 
-	return "", false
+	return rowRef{}, "", false
+}
+
+// forwardedPod returns the first pod of a row that has a forward: any replica
+// of a workload may hold it, not only the one a new forward would go to.
+func (p *PortForwardExtender) forwardedPod(r *rowRef) (string, bool, error) {
+	pods, err := p.fetchPodNames(r)
+	if err != nil {
+		return "", false, err
+	}
+	ff := r.Factory.Forwarders()
+	for _, pod := range pods {
+		if ff.IsPodForwarded(pod) {
+			return pod, true, nil
+		}
+	}
+
+	return "", false, nil
 }
 
 func (p *PortForwardExtender) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -93,41 +109,61 @@ func (p *PortForwardExtender) showPFCmd(evt *tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return evt
 	}
-	if client.IsGroupFQN(path) {
-		g, ok := p.App().groupOf(p.GetTable().GetModel(), path)
-		if !ok {
-			return nil
-		}
-		if path, ok = p.forwardedMember(g); !ok {
-			p.App().Flash().Errf("no port-forward defined")
-
-			return nil
-		}
-	}
-	r, err := p.App().ref(path)
+	r, podName, ok, err := p.forwarded(path)
 	if err != nil {
 		p.App().Flash().Err(err)
 		return nil
 	}
-
-	podName, err := p.fetchPodName(&r)
-	if err != nil {
-		p.App().Flash().Err(err)
-		return nil
-	}
-
-	if !r.Factory.Forwarders().IsPodForwarded(podName) {
+	if !ok {
 		p.App().Flash().Errf("no port-forward defined")
 		return nil
 	}
 
+	// Forwards are kept by pod: the path of a service or a workload names none.
 	pf := NewPortForward(client.PfGVR)
-	pf.SetContextFn(pinned(r.Cluster, p.portForwardContext(r.Path)))
+	pf.SetContextFn(pinned(r.Cluster, p.portForwardContext(podName+"|")))
 	if err := p.App().inject(pf, false); err != nil {
 		p.App().Flash().Err(err)
 	}
 
 	return nil
+}
+
+// forwarded returns the cluster and the pod that hold a forward of the row at
+// path, which may stand for several clusters.
+func (p *PortForwardExtender) forwarded(path string) (r rowRef, pod string, ok bool, err error) {
+	if client.IsGroupFQN(path) {
+		g, found := p.App().groupOf(p.GetTable().GetModel(), path)
+		if !found {
+			return rowRef{}, "", false, nil
+		}
+		r, pod, ok = p.forwardedMember(g)
+
+		return r, pod, ok, nil
+	}
+	if r, err = p.App().ref(path); err != nil {
+		return rowRef{}, "", false, err
+	}
+	pod, ok, err = p.forwardedPod(&r)
+
+	return r, pod, ok, err
+}
+
+// fetchPodNames returns every pod a row of the cluster stands for.
+func (p *PortForwardExtender) fetchPodNames(r *rowRef) ([]string, error) {
+	res, err := dao.AccessorFor(r.Factory, p.GVR())
+	if err != nil {
+		return nil, err
+	}
+	if pl, ok := res.(dao.PodLister); ok {
+		return pl.Pods(r.Path)
+	}
+	pod, err := p.fetchPodName(r)
+	if err != nil {
+		return nil, err
+	}
+
+	return []string{pod}, nil
 }
 
 // fetchPodName returns the pod a row of the cluster stands for.

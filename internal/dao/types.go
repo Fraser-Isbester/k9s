@@ -130,6 +130,12 @@ type Controller interface {
 	Pod(path string) (string, error)
 }
 
+// PodLister represents a resource that can name every pod it selects.
+type PodLister interface {
+	// Pods returns the pods matching the selector.
+	Pods(path string) ([]string, error)
+}
+
 // Nuker represents a resource deleter.
 type Nuker interface {
 	// Delete removes a resource from the api server.

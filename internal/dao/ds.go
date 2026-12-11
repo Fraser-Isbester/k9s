@@ -122,6 +122,16 @@ func (d *DaemonSet) Pod(fqn string) (string, error) {
 	return podFromSelector(d.Factory, ds.Namespace, ds.Spec.Selector.MatchLabels)
 }
 
+// Pods returns every pod the daemonset selects.
+func (d *DaemonSet) Pods(fqn string) ([]string, error) {
+	ds, err := d.GetInstance(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromSelector(d.Factory, ds.Namespace, ds.Spec.Selector.MatchLabels)
+}
+
 // GetInstance returns a daemonset instance.
 func (d *DaemonSet) GetInstance(fqn string) (*appsv1.DaemonSet, error) {
 	o, err := d.getFactory().Get(d.gvr, fqn, true, labels.Everything())

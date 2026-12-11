@@ -86,6 +86,16 @@ func (d *Deployment) Pod(fqn string) (string, error) {
 	return podFromSelector(d.Factory, dp.Namespace, dp.Spec.Selector.MatchLabels)
 }
 
+// Pods returns every pod the deployment selects.
+func (d *Deployment) Pods(fqn string) ([]string, error) {
+	dp, err := d.GetInstance(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromSelector(d.Factory, dp.Namespace, dp.Spec.Selector.MatchLabels)
+}
+
 // GetInstance fetch a matching deployment.
 func (d *Deployment) GetInstance(fqn string) (*appsv1.Deployment, error) {
 	o, err := d.Factory.Get(d.gvr, fqn, true, labels.Everything())

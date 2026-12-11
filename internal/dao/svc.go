@@ -52,6 +52,16 @@ func (s *Service) Pod(fqn string) (string, error) {
 	return podFromSelector(s.Factory, svc.Namespace, svc.Spec.Selector)
 }
 
+// Pods returns every pod the service selects.
+func (s *Service) Pods(fqn string) ([]string, error) {
+	svc, err := s.GetInstance(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromSelector(s.Factory, svc.Namespace, svc.Spec.Selector)
+}
+
 // GetInstance returns a service instance.
 func (s *Service) GetInstance(fqn string) (*v1.Service, error) {
 	o, err := s.getFactory().Get(s.gvr, fqn, true, labels.Everything())
@@ -72,20 +82,32 @@ func (s *Service) GetInstance(fqn string) (*v1.Service, error) {
 // Helpers...
 
 func podFromSelector(f Factory, ns string, sel map[string]string) (string, error) {
+	pp, err := podsFromSelector(f, ns, sel)
+	if err != nil {
+		return "", err
+	}
+
+	return pp[0], nil
+}
+
+// podsFromSelector returns the pods a selector matches: one at least, or an error.
+func podsFromSelector(f Factory, ns string, sel map[string]string) ([]string, error) {
 	oo, err := f.List(client.PodGVR, ns, true, labels.Set(sel).AsSelector())
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
 	if len(oo) == 0 {
-		return "", fmt.Errorf("no matching pods for %v", sel)
+		return nil, fmt.Errorf("no matching pods for %v", sel)
 	}
 
-	var pod v1.Pod
-	err = runtime.DefaultUnstructuredConverter.FromUnstructured(oo[0].(*unstructured.Unstructured).Object, &pod)
-	if err != nil {
-		return "", err
+	pp := make([]string, 0, len(oo))
+	for _, o := range oo {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return nil, fmt.Errorf("expected unstructured got %T", o)
+		}
+		pp = append(pp, client.FQN(u.GetNamespace(), u.GetName()))
 	}
 
-	return client.FQN(pod.Namespace, pod.Name), nil
+	return pp, nil
 }

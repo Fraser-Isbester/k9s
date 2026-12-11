@@ -100,6 +100,16 @@ func (s *StatefulSet) Pod(fqn string) (string, error) {
 	return podFromSelector(s.Factory, sts.Namespace, sts.Spec.Selector.MatchLabels)
 }
 
+// Pods returns every pod the statefulset selects.
+func (s *StatefulSet) Pods(fqn string) ([]string, error) {
+	sts, err := s.getStatefulSet(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromSelector(s.Factory, sts.Namespace, sts.Spec.Selector.MatchLabels)
+}
+
 func (s *StatefulSet) getStatefulSet(fqn string) (*appsv1.StatefulSet, error) {
 	o, err := s.getFactory().Get(s.gvr, fqn, true, labels.Everything())
 	if err != nil {
