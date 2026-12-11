@@ -166,3 +166,32 @@ func TestDialAsyncCloseNoGoroutineLeak(t *testing.T) {
 		return runtime.NumGoroutine() <= baseGoroutines+4
 	}, 2*time.Second, 20*time.Millisecond, "goroutines should not leak after Fleet.Close()")
 }
+
+func TestReconcileUnknownContextKeepsFleet(t *testing.T) {
+	f, _ := setup(t, fleet.Options{}, "a", "b")
+	require.NoError(t, f.Dial(context.Background(), "a", "b"))
+
+	err := f.Reconcile(context.Background(), []string{"typo"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "typo")
+	assert.Len(t, f.Sessions(), 2, "a bad desired set must not evict working sessions")
+}
+
+func TestAsyncAfterCloseStartsNothing(t *testing.T) {
+	var dials atomic.Int32
+	f, _ := setup(t, fleet.Options{
+		Dialer: func(_ context.Context, _ *client.Config) (client.Connection, error) {
+			dials.Add(1)
+			return nil, errors.New("must not dial")
+		},
+	}, "a")
+	f.Close()
+
+	err := f.DialAsync(context.Background(), "a")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "closed")
+	err = f.RedialAsync(context.Background(), "a")
+	require.Error(t, err)
+	time.Sleep(20 * time.Millisecond)
+	assert.Zero(t, dials.Load())
+}

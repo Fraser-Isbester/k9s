@@ -210,11 +210,32 @@ func (f *Fleet) DialAsync(ctx context.Context, contexts ...string) error {
 	}
 
 	bctx, cancel := f.bindFleet(ctx)
-	f.bgWG.Add(1)
-	go func() {
-		defer f.bgWG.Done()
+	if err := f.goBackground(func() {
 		defer cancel()
 		f.dialBatch(bctx, pending)
+	}); err != nil {
+		cancel()
+		return err
+	}
+
+	return nil
+}
+
+// goBackground runs fn on a goroutine tracked by Close. The closed check and
+// the WaitGroup registration share f.mx with Close, so work is either refused
+// or guaranteed to be waited for.
+func (f *Fleet) goBackground(fn func()) error {
+	f.mx.Lock()
+	if f.closed {
+		f.mx.Unlock()
+		return errors.New("fleet is closed")
+	}
+	f.bgWG.Add(1)
+	f.mx.Unlock()
+
+	go func() {
+		defer f.bgWG.Done()
+		fn()
 	}()
 
 	return nil
@@ -224,6 +245,10 @@ func (f *Fleet) DialAsync(ctx context.Context, contexts ...string) error {
 // contexts: missing contexts are dialed asynchronously via DialAsync, and
 // contexts no longer in desired are evicted without disturbing unchanged sessions.
 func (f *Fleet) Reconcile(ctx context.Context, desired []string) error {
+	// Validate before evicting: a typo must not destroy a working fleet.
+	if _, err := f.resolveServers(desired); err != nil {
+		return err
+	}
 	want := make(map[ClusterName]struct{}, len(desired))
 	for _, n := range desired {
 		want[ClusterName(n)] = struct{}{}
@@ -551,14 +576,15 @@ func (f *Fleet) RedialAsync(ctx context.Context, name ClusterName) error {
 		return fmt.Errorf("unknown cluster %q", name)
 	}
 	bctx, cancel := f.bindFleet(ctx)
-	f.bgWG.Add(1)
-	go func() {
-		defer f.bgWG.Done()
+	if err := f.goBackground(func() {
 		defer cancel()
 		if err := f.Redial(bctx, name); err != nil {
 			slog.Warn("Unable to redial cluster", slogs.Context, string(name), slogs.Error, err)
 		}
-	}()
+	}); err != nil {
+		cancel()
+		return err
+	}
 
 	return nil
 }
