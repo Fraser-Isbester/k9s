@@ -15,7 +15,12 @@ type Split struct {
 	Basis Basis
 	End   time.Time     // time of the last column
 	Step  time.Duration // time between columns
-	Bands []Band        // in the order they are shown, the first on top
+	// Cap is the columns the split has when it is full, when it is still
+	// filling up and has fewer: a chart gives the columns the part of its width
+	// that they are of Cap, so that the time of a column does not change as
+	// they come. Zero or no more than Len is a full one.
+	Cap   int
+	Bands []Band // in the order they are shown, the first on top
 }
 
 // Band is one part of a Split.

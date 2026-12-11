@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/derailed/k9s/internal/flow"
-	"github.com/derailed/tcell/v2"
 )
 
 // Cursor says what is selected: a lane, and a pod of it unless Pod is -1.
@@ -33,6 +32,10 @@ type renderer struct {
 	spark SparkFunc
 	// reasonMax is the rows the reason of the selected lane may take, see body.
 	reasonMax int
+	// through says the body is the chart of the lanes: see RenderThrough. Then
+	// unread is why each lane has no reading now, "" for one that has.
+	through bool
+	unread  []string
 }
 
 // Render paints s into a w x h canvas and returns what each cell shows, for
@@ -48,8 +51,7 @@ func Render(s *flow.Snapshot, c Cursor, w, h int, p Palette) (*Canvas, map[image
 //
 //nolint:gocritic // the palette is passed by value so RenderAs is a pure function of its arguments
 func RenderAs(s *flow.Snapshot, c Cursor, w, h int, p Palette, mode Mode) (*Canvas, map[image.Point]Hit) {
-	base := tcell.StyleDefault.Background(p.Bg).Foreground(p.Fg)
-	pn := newPen(w, h, base)
+	pn := newPen(w, h, p.baseStyle())
 	if pn.c.W < 3 || pn.c.H < 3 {
 		return pn.c, pn.hits
 	}
@@ -335,6 +337,10 @@ func (r *renderer) selection() string {
 	}
 	l := &r.s.Lanes[r.cur.Lane]
 	who := "▶ " + r.name(l.Cluster.Name)
+	if r.through && r.unread[r.cur.Lane] != "" {
+		// The chart cuts what a lane can't tell to the room it has: here it is whole.
+		return who + " · " + r.unread[r.cur.Lane]
+	}
 	if r.cur.Pod < 0 {
 		if l.Source == "" {
 			return who

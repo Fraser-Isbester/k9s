@@ -23,6 +23,11 @@ type Palette struct {
 
 const heatSteps = len(Palette{}.Heat)
 
+// baseStyle is what a cell is painted with before anything is.
+func (p *Palette) baseStyle() tcell.Style {
+	return tcell.StyleDefault.Background(p.Bg).Foreground(p.Fg)
+}
+
 func (p *Palette) lane(name string) tcell.Color {
 	if c, ok := p.Lanes[name]; ok {
 		return c

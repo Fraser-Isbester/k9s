@@ -19,6 +19,12 @@ type SplitOptions struct {
 	// PerLane scales each lane to its own largest value, to see the shape of a
 	// small one. Without it all lanes share one scale, and heights compare.
 	PerLane bool
+	// Selected is the key of a band to mark as the one that is selected: a
+	// pointer before its label, and the label bold. It always has a lane, and
+	// room is kept for the pointer while it is set. Blank selects none.
+	Selected string
+	// MaxRows is the most rows of a lane, of splitMaxLane if not above 1.
+	MaxRows int
 }
 
 const (
@@ -27,6 +33,7 @@ const (
 	splitStatus  = 8  // columns of the status word: draining
 	splitLabel   = 16 // widest label
 	splitMinName = 4  // narrowest label
+	splitMark    = 2  // columns of the pointer to the selected lane
 )
 
 // lowerBlocks are the glyphs that fill n eighths of a cell from the bottom.
@@ -67,7 +74,10 @@ func (p *pen) split(r image.Rectangle, s *flow.Split, o SplitOptions, pal *Palet
 // splitGeom is the columns of the chart.
 type splitGeom struct {
 	label, plot, value, share, status image.Rectangle // empty for one that is dropped
-	right                             int             // where the last column ends
+	// area is where the plot may be. It is the plot, unless the columns are
+	// fewer than its cells: the plot is then the end of it that they fill.
+	area  image.Rectangle
+	right int // where the last column ends
 }
 
 // lane is a row of the chart.
@@ -112,6 +122,11 @@ func (p *pen) newSplitView(r image.Rectangle, s *flow.Split, o SplitOptions, pal
 	if !sv.place(r) {
 		return nil, false
 	}
+	// A split still filling up takes the part of the plot that it is of its
+	// full size, from the right.
+	if n, w := s.Len(), sv.g.plot.Dx(); n > 0 && s.Cap > n && n*w/s.Cap < w {
+		sv.g.plot.Min.X = sv.g.plot.Max.X - max(n*w/s.Cap, 1)
+	}
 	sv.cols = s.Columns(sv.g.plot.Dx())
 	// The total is resampled from the totals of the readings, not added up
 	// from the resampled bands: bands read at different times of a column
@@ -150,8 +165,13 @@ func interesting(b *flow.Band) bool {
 	return false
 }
 
+// selected says that the band is the one marked as selected.
+func (sv *splitView) selected(band int) bool {
+	return sv.opt.Selected != "" && sv.src.Bands[band].Key == sv.opt.Selected
+}
+
 // pick chooses the bands that get a lane when there are room for n of them:
-// the interesting ones first, then the largest now. They keep their order.
+// the selected one, the interesting ones, then the largest now. They keep their order.
 func (sv *splitView) pick(n int) []int {
 	idx := make([]int, len(sv.src.Bands))
 	for i := range idx {
@@ -168,6 +188,9 @@ func (sv *splitView) pick(n int) []int {
 		return -1
 	}
 	sort.SliceStable(idx, func(a, b int) bool {
+		if sa, sb := sv.selected(idx[a]), sv.selected(idx[b]); sa != sb {
+			return sa
+		}
 		ia, ib := interesting(&sv.src.Bands[idx[a]]), interesting(&sv.src.Bands[idx[b]])
 		if ia != ib {
 			return ia
@@ -202,7 +225,7 @@ func (sv *splitView) place(r image.Rectangle) bool {
 	// with it, else with one between the bands and the total, else none.
 	items := shown + 1
 	var between, sep int
-	for sv.k = splitMaxLane; sv.k > 1; sv.k-- {
+	for sv.k = sv.maxRows(); sv.k > 1; sv.k-- {
 		need := items*sv.k + extra
 		if shown > 0 && need+shown <= avail {
 			between, sep = 1, 1
@@ -253,7 +276,7 @@ func (sv *splitView) columns(r image.Rectangle) bool {
 	label = min(max(label, 5), splitLabel) // the total is called total
 	sw := width(sv.shareHead())
 
-	x0, x1 := r.Min.X, r.Max.X
+	x0, x1 := r.Min.X+sv.markW(), r.Max.X
 	for _, drop := range []struct{ status, share bool }{{false, false}, {true, false}, {true, true}} {
 		right := 1 + vw
 		if !drop.share {
@@ -270,6 +293,7 @@ func (sv *splitView) columns(r image.Rectangle) bool {
 			g := splitGeom{right: x1}
 			g.label = image.Rect(x0, 0, x0+lw, 1)
 			g.plot = image.Rect(x0+lw+1, r.Min.Y, x0+lw+1+plot, r.Max.Y)
+			g.area = g.plot
 			x := g.plot.Max.X + 1
 			g.value = image.Rect(x, 0, x+vw, 1)
 			x += vw + 1
@@ -287,6 +311,23 @@ func (sv *splitView) columns(r image.Rectangle) bool {
 	}
 
 	return false
+}
+
+func (sv *splitView) maxRows() int {
+	if sv.opt.MaxRows > 1 {
+		return sv.opt.MaxRows
+	}
+
+	return splitMaxLane
+}
+
+// markW is the columns kept before the labels.
+func (sv *splitView) markW() int {
+	if sv.opt.Selected != "" {
+		return splitMark
+	}
+
+	return 0
 }
 
 func bandName(b *flow.Band) string {
@@ -341,7 +382,7 @@ func (sv *splitView) header() {
 	g := sv.g
 	st := sv.fg(sv.pal.Header)
 	y := sv.clip.Min.Y
-	sv.fit(g.plot.Min.X, y, g.plot.Dx(), sv.scaleNote(), sv.fg(sv.pal.Dim))
+	sv.fit(g.area.Min.X, y, g.area.Dx(), sv.scaleNote(), sv.fg(sv.pal.Dim))
 	sv.right(g.value.Min.X, y, g.value.Dx(), sv.unit(), st)
 	if !g.share.Empty() {
 		sv.right(g.share.Min.X, y, g.share.Dx(), sv.shareHead(), st)
@@ -393,6 +434,11 @@ func (sv *splitView) lane(l lane) {
 	name, nameSt := "total", sv.fg(sv.pal.Fg)
 	if l.band >= 0 {
 		name, nameSt = bandName(b), sv.fg(color)
+		sv.mark(image.Rect(sv.clip.Min.X, l.y, sv.clip.Max.X, l.y+sv.k), Hit{Lane: l.band, Pod: -1})
+		if sv.selected(l.band) {
+			sv.put(sv.clip.Min.X, y, '▶', sv.fg(sv.pal.Title).Bold(true))
+			nameSt = nameSt.Bold(true)
+		}
 	}
 	sv.fit(g.label.Min.X, y, g.label.Dx(), name, nameSt)
 

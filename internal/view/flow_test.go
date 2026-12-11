@@ -849,3 +849,172 @@ func assertFlowRefused(t *testing.T, a *App, flashes func() []model.LevelMessage
 	_, isFlow := a.Content.Top().(*Flow)
 	assert.False(t, isFlow)
 }
+
+// screenText is what a view paints on a screen of w x h.
+func screenText(t *testing.T, f *Flow) string {
+	const w, h = 120, 40
+	t.Helper()
+
+	scr := tcell.NewSimulationScreen("")
+	require.NoError(t, scr.Init())
+	defer scr.Fini()
+	scr.SetSize(w, h)
+	f.SetRect(0, 0, w, h)
+	f.Draw(scr)
+	scr.Show()
+
+	cells, _, _ := scr.GetContents()
+	var sb strings.Builder
+	for y := range h {
+		for x := range w {
+			if r := cells[y*w+x].Runes; len(r) > 0 && r[0] != 0 {
+				sb.WriteRune(r[0])
+			}
+		}
+		sb.WriteByte('\n')
+	}
+
+	return sb.String()
+}
+
+// throughView is a flow view that is told of a snapshot, whose flashes are read
+// as they come.
+func throughView(t *testing.T, e *fleetEnv) *Flow {
+	t.Helper()
+
+	f := flowView(t, e)
+	f.setSnapshot(snapshotOf())
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		for {
+			select {
+			case <-f.app.Flash().Channel():
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	return f
+}
+
+func TestFlowHintsTheChartKeys(t *testing.T) {
+	f := flowView(t, flowApp(t))
+
+	var hints []string
+	for _, h := range f.Hints() {
+		hints = append(hints, h.Mnemonic+" "+h.Description)
+	}
+
+	assert.Contains(t, hints, "t Through Time")
+	assert.Contains(t, hints, "s Scale Per Lane")
+	assert.Contains(t, hints, "b Bars Only")
+	for _, k := range []tcell.Key{ui.KeyT, ui.KeyS} {
+		_, ok := f.Actions().Get(k)
+		assert.True(t, ok)
+	}
+}
+
+func TestFlowThroughTimeKeysToggleTheModeAndTheScale(t *testing.T) {
+	f := throughView(t, flowApp(t))
+
+	assert.False(t, f.through)
+	f.keyboard(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	assert.True(t, f.through)
+	assert.False(t, f.perLane)
+	f.keyboard(tcell.NewEventKey(tcell.KeyRune, 's', tcell.ModNone))
+	assert.True(t, f.perLane)
+	f.keyboard(tcell.NewEventKey(tcell.KeyRune, 's', tcell.ModNone))
+	assert.False(t, f.perLane)
+	f.keyboard(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	assert.False(t, f.through)
+}
+
+func TestFlowThroughTimeDrawsTheChartInTheFrame(t *testing.T) {
+	f := throughView(t, flowApp(t))
+
+	now := screenText(t, f)
+	assert.Contains(t, now, "TREND")
+
+	f.throughCmd(nil)
+	chart := screenText(t, f)
+	assert.Contains(t, chart, "flow(shop/web)[3 clusters", "the title stays")
+	assert.Contains(t, chart, "share of 2/3 clusters", "and the bottom line")
+	assert.Contains(t, chart, "scale: lanes 0 to", "the body is the chart")
+	assert.NotContains(t, chart, "TREND")
+	for _, n := range []string{"alpha", "beta", "gamma"} {
+		assert.Contains(t, chart, n)
+	}
+	assert.Contains(t, chart, "no data · no prometheus", "a cluster that can't be read says why")
+	assert.Contains(t, chart, "▶ alpha")
+
+	f.scaleCmd(nil)
+	assert.Contains(t, screenText(t, f), "scale: each lane to its own max")
+
+	f.throughCmd(nil)
+	assert.Contains(t, screenText(t, f), "TREND", "the picture of now is back")
+}
+
+func TestFlowThroughTimeMovesTheClusterCursorAndIgnoresPods(t *testing.T) {
+	f := throughView(t, flowApp(t))
+	f.SetRect(0, 0, 120, 40)
+	f.cur = draw.Cursor{Lane: 0, Pod: 1}
+
+	f.throughCmd(nil)
+	assert.Equal(t, draw.Cursor{Lane: 0, Pod: -1}, f.cur, "there are no pods in the chart")
+	f.podCmd(1)(nil)
+	f.podCmd(1)(nil)
+	assert.Equal(t, -1, f.cur.Pod)
+
+	f.laneCmd(1)(nil)
+	assert.Equal(t, draw.Cursor{Lane: 1, Pod: -1}, f.cur)
+	assert.Contains(t, screenText(t, f), "▶ beta")
+	assert.NotContains(t, screenText(t, f), "▶ alpha")
+	f.laneCmd(1)(nil)
+	f.laneCmd(1)(nil)
+	assert.Equal(t, 2, f.cur.Lane)
+	f.laneCmd(-1)(nil)
+	assert.Equal(t, 1, f.cur.Lane)
+}
+
+func TestFlowThroughTimeEnterActsOnTheSelectedCluster(t *testing.T) {
+	e := flowApp(t)
+	a := e.app
+	f := throughView(t, e)
+	f.throughCmd(nil)
+	f.laneCmd(1)(nil)
+
+	require.Nil(t, f.enterCmd(nil))
+
+	top, ok := a.Content.Top().(ResourceViewer)
+	require.True(t, ok, "%T", a.Content.Top())
+	assert.Equal(t, "Pod", top.Name())
+	assert.Equal(t, "beta", top.GetContextFn()(context.Background()).Value(internal.KeyClusterPin))
+}
+
+func TestFlowThroughTimeDShowsTheTrafficOfTheService(t *testing.T) {
+	e := trafficApp(t)
+	a := e.app
+	require.NoError(t, a.command.Init(a.Config.ContextAliasesPath()))
+	f := throughView(t, e)
+	f.throughCmd(nil)
+	f.laneCmd(1)(nil)
+
+	f.trafficCmd(nil)
+
+	top, ok := a.Content.Top().(ResourceViewer)
+	require.True(t, ok, "%T", a.Content.Top())
+	defer top.Stop()
+	assert.Equal(t, client.TrafficGVR, top.GVR())
+}
+
+func TestFlowThroughTimeKeepsPollingAndBack(t *testing.T) {
+	f := throughView(t, flowApp(t))
+	f.throughCmd(nil)
+
+	for _, k := range []tcell.Key{tcell.KeyEscape, tcell.KeyEnter, ui.KeyR, ui.KeyD} {
+		_, ok := f.Actions().Get(k)
+		assert.True(t, ok, "%v", k)
+	}
+}

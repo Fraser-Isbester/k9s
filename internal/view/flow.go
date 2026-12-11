@@ -45,7 +45,10 @@ type Flow struct {
 	cur  draw.Cursor
 	// barsOnly asks for the compact layout on a screen that fits more.
 	barsOnly bool
-	pal      draw.Palette
+	// through shows the lanes through time in place of the picture of now, and
+	// perLane scales each lane of it to its own largest value.
+	through, perLane bool
+	pal              draw.Palette
 	// gen tells the watch the changes come from: what a model that was stopped
 	// had in flight is not for the view that restarted it.
 	gen  int
@@ -107,6 +110,8 @@ func (f *Flow) bindKeys() {
 		ui.KeyH:         ui.NewKeyAction("Left", f.podCmd(-1), false),
 		ui.KeyL:         ui.NewKeyAction("Right", f.podCmd(1), false),
 		ui.KeyB:         ui.NewKeyAction("Bars Only", f.barsCmd, true),
+		ui.KeyT:         ui.NewKeyAction("Through Time", f.throughCmd, true),
+		ui.KeyS:         ui.NewKeyAction("Scale Per Lane", f.scaleCmd, true),
 		ui.KeyR:         ui.NewKeyAction("Poll Now", f.pollCmd, true),
 		ui.KeyD:         ui.NewKeyAction("Traffic", f.trafficCmd, true),
 		ui.KeyShiftD:    ui.NewKeyAction("Drift", f.driftCmd, true),
@@ -142,6 +147,12 @@ func (f *Flow) Draw(screen tcell.Screen) {
 	s := f.snap
 	if s == nil {
 		s = &flow.Snapshot{Service: f.svc}
+	}
+	if f.through {
+		c, _ := draw.RenderThrough(s, f.cur, w, h, f.pal, draw.SplitOptions{PerLane: f.perLane})
+		paintCanvas(screen, x, y, c)
+
+		return
 	}
 	mode := draw.LayoutFor(s, w, h)
 	if f.barsOnly {
@@ -249,7 +260,7 @@ func (f *Flow) laneCmd(d int) ui.ActionHandler {
 
 func (f *Flow) podCmd(d int) ui.ActionHandler {
 	return func(*tcell.EventKey) *tcell.EventKey {
-		if f.snap != nil && !f.compact() {
+		if f.snap != nil && !f.through && !f.compact() {
 			f.cur.Pod += d
 			f.cur = clampCursor(f.cur, f.snap)
 		}
@@ -275,6 +286,38 @@ func (f *Flow) barsCmd(*tcell.EventKey) *tcell.EventKey {
 		f.app.Flash().Info("Showing bars only")
 	} else {
 		f.app.Flash().Info("Showing all columns")
+	}
+
+	return nil
+}
+
+// throughCmd shows the lanes through time, or the picture of now again. The
+// pods are not in the chart, so none is selected in it.
+func (f *Flow) throughCmd(*tcell.EventKey) *tcell.EventKey {
+	f.through = !f.through
+	if f.through {
+		f.cur.Pod = -1
+		f.app.Flash().Info("Showing the clusters through time")
+	} else {
+		f.app.Flash().Info("Showing the clusters now")
+	}
+
+	return nil
+}
+
+// scaleCmd scales each lane of the chart to its own largest value, or all to
+// one scale again. It is a choice of the chart: the picture of now keeps it.
+func (f *Flow) scaleCmd(*tcell.EventKey) *tcell.EventKey {
+	f.perLane = !f.perLane
+	switch {
+	case f.perLane && f.through:
+		f.app.Flash().Info("Each lane to its own scale")
+	case f.through:
+		f.app.Flash().Info("All lanes to one scale")
+	case f.perLane:
+		f.app.Flash().Info("Each lane will be scaled to its own largest value in the chart (t)")
+	default:
+		f.app.Flash().Info("All lanes will share one scale in the chart (t)")
 	}
 
 	return nil

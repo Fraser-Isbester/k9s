@@ -185,3 +185,48 @@ func TestFlowSizes(t *testing.T) {
 		})
 	}
 }
+
+// The lanes through time: one for each cluster, in the frame of the view. A
+// cluster that can't be read says why on its lane, whatever it was before, and
+// one whose source says it holds no series of the service has drained, which
+// is a zero.
+func TestFlowThroughTime(t *testing.T) {
+	// Long enough that what drained stays in the window while it is read.
+	h, f := startFlowFleet(t, 160, 40, strings.Replace(flowConfig, "history: 3", "history: 60", 1))
+
+	h.Type(":flow shop/web\n")
+	h.WaitFor(flowTitle)
+	h.WaitFor(regexp.MustCompile(`alpha\s.*\s150\.0\s`))
+
+	h.Press("t")
+	chart := h.WaitFor("scale: lanes 0 to")
+	assert.Regexp(t, flowTitle, chart, "the frame stays")
+	assert.Regexp(t, `share of 2/3 clusters`, chart, "and the bottom line")
+	for _, n := range []string{"alpha", "bravo", "charlie", "total"} {
+		assert.Contains(t, chart, n)
+	}
+	assert.Contains(t, chart, "▶ alpha", "the first cluster is selected")
+	assert.Regexp(t, `charlie\s.*no data . no Prometheus`, chart, "no source is no reading, not zero")
+
+	// One that answers that it carries nothing of the service has drained.
+	f.exporters["bravo"].Update(func(e *fakecluster.IstioExporter) { e.Inbound = map[string]float64{} })
+	h.WaitFor(regexp.MustCompile(`bravo\s.*drained`))
+
+	// A cluster that fails is named with why, and is not a drained one.
+	f.exporters["bravo"].Update(func(e *fakecluster.IstioExporter) { e.Fail = 503 })
+	h.WaitFor(regexp.MustCompile(`bravo\s.*failed`))
+
+	// The cursor picks the cluster that enter and the other keys act on.
+	h.Press("Down")
+	h.WaitFor("▶ bravo")
+	h.Press("s")
+	h.WaitFor("scale: each lane to its own max")
+	h.Press("Enter")
+	h.WaitFor("web-v1-")
+	h.Press("Escape")
+	h.WaitFor("scale: each lane to its own max")
+
+	// t goes back to the picture of now.
+	h.Press("t")
+	h.WaitFor("TREND")
+}

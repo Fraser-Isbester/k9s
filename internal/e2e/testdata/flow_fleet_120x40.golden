@@ -1,9 +1,9 @@
- Fleet:   ad-hoc [RW] (3/3 ready)                  <b>       Bars Only                         ____  __ ________
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <b>       Bars Only        <d> Traffic      ____  __ ________
  Primary: alpha                                    <shift-d> Drift                            |    |/  /   __   \______
  K9s Rev: ~ver                                     <enter>   Pods                             |       /\____    /  ___/
  CPU:     0% (2/3)                                 <r>       Poll Now                         |    \   \  /    /\___  \
- MEM:     0% (2/3)                                 <d>       Traffic                          |____|\__ \/____//____  /
- Metrics: prom 2 · ms 1                                                                                \/           \/
+ MEM:     0% (2/3)                                 <s>       Scale Per Lane                   |____|\__ \/____//____  /
+ Metrics: prom 2 · ms 1                            <t>       Through Time                              \/           \/
 
 ┌────────────────────────────── flow(shop/web)[3 clusters · rps · ~age window · every ~age ] ───────────────────────────────┐
 │   CLUSTER   SHARE                                   %       RPS    ERR    P50   P99  TREND                           │

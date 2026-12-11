@@ -714,6 +714,13 @@ Clipboard behavior can also be controlled via environment variables:
 - `enter` on a pod shows it in the pods view, on a cluster shows the pods of the service there.
 - `d` goes on to `:traffic` for the service, `Shift-D` to the drift of the workload of the pod under the cursor.
 - `b` shows the bars only, `r` samples now, `esc` goes back.
+- `t` shows the clusters through time: a lane for each, the load of the service over the last `history` samples (10
+  minutes by default), and the total, with the same title and footer. `s` scales each lane to its own largest value to
+  see the shape of a small one. `up`/`down`, `enter`, `d`, `r` and `esc` work on the selected cluster as before; pods are
+  not shown. A lane reads `new` when it was seen carrying nothing and serves now, `draining` when it falls under half its
+  peak, and `drained` when its source answers that it holds no requests of the service any more. A dot is a sample that
+  could not be read, never a zero, and a cluster that cannot be read is named with why on its lane; a cluster on another
+  basis than the shares (the CPU proxy) is not plotted. A view that was just opened fills the chart from the right.
 
 `Shift-I` follows a service across clusters, so it is for a fleet only (k9s started with several contexts): it is
 listed in the hints of the services of a fleet, and works, unlisted, in `:traffic`; with one context it says so.

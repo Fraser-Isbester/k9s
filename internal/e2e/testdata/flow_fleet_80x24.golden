@@ -2,8 +2,8 @@
  Primary: alpha                                    <shift-d> Drift
  K9s Rev: ~ver                                     <enter>   Pods
  CPU:     0% (2/3)                                 <r>       Poll Now
- MEM:     0% (2/3)                                 <d>       Traffic
- Metrics: prom 2 · ms 1
+ MEM:     0% (2/3)                                 <s>       Scale Per Lane
+ Metrics: prom 2 · ms 1                            <t>       Through Time
 
 ┌──────────────────────── flow(shop/web)[3 · rps · ~age ] ────────────────────────┐
 │ ▶ alpha    ███████████████████░░░░░░░░░░░  62%    150.0  1.0%                │
