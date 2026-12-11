@@ -62,8 +62,20 @@ func parallelRender(n int, fn func(i int) error) error {
 
 func Hydrate(ns string, oo []k8sruntime.Object, rr Rows, re Renderer) error {
 	return parallelRender(len(oo), func(i int) error {
-		return handleRenderErr(re.Render(oo[i], ns, &rr[i]))
+		err := handleRenderErr(re.Render(oo[i], ns, &rr[i]))
+		if err == nil && rr[i].Age.IsZero() {
+			populateCreationTimestamp(oo[i], &rr[i])
+		}
+		return err
 	})
+}
+
+func populateCreationTimestamp(o any, r *Row) {
+	if mo, ok := o.(metav1.Object); ok {
+		if ts := mo.GetCreationTimestamp(); !ts.IsZero() {
+			r.Age = ts.Time
+		}
+	}
 }
 
 func GenericHydrate(ns string, table *metav1.Table, rr Rows, re Renderer) error {

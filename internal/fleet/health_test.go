@@ -56,9 +56,13 @@ func TestHealthTracker(t *testing.T) {
 
 func TestHealthString(t *testing.T) {
 	assert.Equal(t, "connecting", fleet.Connecting.String())
-	assert.Equal(t, "ready", fleet.Ready.String())
-	assert.Equal(t, "degraded", fleet.Degraded.String())
-	assert.Equal(t, "failed", fleet.Failed.String())
+	assert.Equal(t, "syncing", fleet.Syncing.String())
+	assert.Equal(t, "live", fleet.Live.String())
+	assert.Equal(t, "live", fleet.Ready.String())
+	assert.Equal(t, "stale", fleet.Stale.String())
+	assert.Equal(t, "stale", fleet.Degraded.String())
+	assert.Equal(t, "offline", fleet.Offline.String())
+	assert.Equal(t, "offline", fleet.Failed.String())
 }
 
 func TestHealthTrackerConcurrent(t *testing.T) {

@@ -260,8 +260,16 @@ func (b *Browser) Start() {
 		b.SelectTable.ClearMarks()
 	}
 	if err := b.GetModel().Watch(ctx); err != nil {
+		if ctx.Err() != nil || b.app.isFleet() {
+			slog.Debug("Watcher start deferred", slogs.GVR, b.GVR(), slogs.Error, err)
+			return
+		}
 		go func() {
-			time.Sleep(500 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
 			b.app.QueueUpdateDraw(func() {
 				b.App().Flash().Errf("Watcher failed for %s -- %s", b.GVR(), err)
 			})
@@ -312,11 +320,19 @@ func (b *Browser) BufferActive(state bool, _ model.BufferKind) {
 	if state {
 		return
 	}
-	if err := b.GetModel().Refresh(b.GetContext()); err != nil {
-		slog.Error("Model refresh failed",
-			slogs.GVR, b.GVR(),
-			slogs.Error, err,
-		)
+	// Never block the UI thread on a synchronous model Refresh. Immediately
+	// re-render the current snapshot; if a label selector was entered, refresh
+	// asynchronously in the background.
+	if internal.IsLabelSelector(b.CmdBuff().GetText()) {
+		ctx := b.GetContext()
+		go func() {
+			if err := b.GetModel().Refresh(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("Model refresh failed",
+					slogs.GVR, b.GVR(),
+					slogs.Error, err,
+				)
+			}
+		}()
 	}
 	mdata := b.GetModel().Peek()
 	b.gfit.invalidate()
@@ -430,6 +446,12 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 	// Skip warning on first view (likely during initialization)
 	if b.firstView.Load() == 0 || mdata.HeaderCount() == 0 {
 		b.firstView.Add(1)
+		return
+	}
+
+	// While clusters are still connecting or syncing, never flash an error or
+	// misleading "no resources found" warning.
+	if b.FleetPending() > 0 || b.SyncStatus().Syncing {
 		return
 	}
 

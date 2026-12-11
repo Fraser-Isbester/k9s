@@ -69,9 +69,11 @@ type Table struct {
 	mx           sync.RWMutex
 	readOnly     bool
 	noIcon       bool
-	fullGVR      bool
-	tally        fleetTally
-	clusterTagFn func() string
+	fullGVR       bool
+	tally         fleetTally
+	syncStatus    SyncStatus
+	staleClusters map[string]bool
+	clusterTagFn  func() string
 	countFn      func(rows int64) string
 	aliases      map[string]string
 	colors       map[string]tcell.Color
@@ -479,16 +481,18 @@ func (t *Table) SortSelectedColumn() {
 // SetViewSetting sets custom view config is present.
 func (t *Table) SetViewSetting(vs *config.ViewSetting) bool {
 	t.mx.Lock()
-	defer t.mx.Unlock()
-
-	if !t.viewSetting.Equals(vs) {
-		t.viewSetting = vs
-		slog.Debug("Updating custom view setting", slogs.GVR, t.gvr, slogs.ViewSetting, vs)
-		t.model.SetViewSetting(t.ctx, vs)
-		return true
+	if t.viewSetting.Equals(vs) {
+		t.mx.Unlock()
+		return false
 	}
+	t.viewSetting = vs
+	ctx := t.ctx
+	t.mx.Unlock()
 
-	return false
+	slog.Debug("Updating custom view setting", slogs.GVR, t.gvr, slogs.ViewSetting, vs)
+	t.model.SetViewSetting(ctx, vs)
+
+	return true
 }
 
 // GetViewSetting return current view settings if any.
@@ -776,6 +780,12 @@ func (t *Table) ShowData(data *model1.TableData, chg model.TableChange) {
 	if t.decorateFn != nil {
 		// What decorates rows does not tell what it changed.
 		changed, deleted = data.ChangesFrom(v.data)
+	}
+	if len(changed) == 0 && len(deleted) == 0 {
+		// Snapshot has no row changes: avoid rebuilding cells or bumping gen.
+		v.data = data
+		t.UpdateTitle()
+		return
 	}
 	t.prepare(data)
 	sel := t.rememberSelection()
@@ -1085,7 +1095,11 @@ func (t *Table) styleTitle() string {
 		title = SkinTitle(fmt.Sprintf(NSTitleFmt, resource, ns, t.countText(rc)), &styles)
 	}
 
-	title += t.tallyTitle(&styles)
+	if st := t.syncTitle(&styles); st != "" {
+		title += st
+	} else {
+		title += t.tallyTitle(&styles)
+	}
 	title += t.clusterTag(&styles)
 
 	buff := t.cmdBuff.GetText()

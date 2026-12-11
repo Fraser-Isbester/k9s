@@ -35,16 +35,20 @@ func namespaced(n string) (ns, res string) {
 // DumpFactory for debug.
 func DumpFactory(f *Factory) {
 	slog.Debug("----------- FACTORIES -------------")
+	f.mx.RLock()
 	for ns := range f.factories {
 		slog.Debug(fmt.Sprintf("  Factory for NS %q", ns))
 	}
+	f.mx.RUnlock()
 	slog.Debug("-----------------------------------")
 }
 
 // DebugFactory for debug.
 func DebugFactory(f *Factory, ns, gvr string) {
 	slog.Debug(fmt.Sprintf("----------- DEBUG FACTORY (%s) -------------", gvr))
+	f.mx.RLock()
 	fac, ok := f.factories[ns]
+	f.mx.RUnlock()
 	if !ok {
 		return
 	}

@@ -71,6 +71,92 @@ func (r Row) Len() int {
 	return len(r.Fields)
 }
 
+// CreationTimestamp returns the raw creation timestamp of the row's object,
+// used by the UI to format AGE at paint time for visible rows only.
+func (r Row) CreationTimestamp() time.Time {
+	return r.Age
+}
+
+// FormatAge formats the row's age relative to now. Returns "" if Age is zero.
+func (r Row) FormatAge(now time.Time) string {
+	if r.Age.IsZero() {
+		return ""
+	}
+	d := now.Sub(r.Age)
+	if d < 0 {
+		d = 0
+	}
+
+	return FormatDuration(d)
+}
+
+// FormatDuration formats a duration in compact Kubernetes human-readable form
+// (e.g., "0s", "45s", "3m10s", "2h5m", "4d", "2y") for paint-time AGE cells.
+func FormatDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	secs := int64(d / time.Second)
+	if secs < 0 {
+		return "0s"
+	}
+	if secs < 60 {
+		return itoa(secs) + "s"
+	}
+	mins := secs / 60
+	if mins < 10 {
+		if rem := secs % 60; rem > 0 {
+			return itoa(mins) + "m" + itoa(rem) + "s"
+		}
+		return itoa(mins) + "m"
+	}
+	if mins < 60 {
+		return itoa(mins) + "m"
+	}
+	hours := mins / 60
+	if hours < 8 {
+		if rem := mins % 60; rem > 0 {
+			return itoa(hours) + "h" + itoa(rem) + "m"
+		}
+		return itoa(hours) + "h"
+	}
+	if hours < 48 {
+		return itoa(hours) + "h"
+	}
+	days := hours / 24
+	if days < 8 {
+		if rem := hours % 24; rem > 0 {
+			return itoa(days) + "d" + itoa(rem) + "h"
+		}
+		return itoa(days) + "d"
+	}
+	if days < 365*2 {
+		return itoa(days) + "d"
+	}
+	years := days / 365
+	if years < 8 {
+		if rem := days % 365; rem > 0 {
+			return itoa(years) + "y" + itoa(rem) + "d"
+		}
+		return itoa(years) + "y"
+	}
+	return itoa(years) + "y"
+}
+
+func itoa(n int64) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
 // ----------------------------------------------------------------------------
 
 // RowSorter sorts rows.
