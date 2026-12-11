@@ -75,7 +75,7 @@ func TestPromQueryInstantAndFanOut(t *testing.T) {
 
 	// Sorted alphabetically: down, east, west.
 	assert.Equal(t, "down", got[0].Cluster)
-	assert.Contains(t, got[0].Error, "failed")
+	assert.Contains(t, got[0].Error, "offline")
 
 	assert.Equal(t, "east", got[1].Cluster)
 	assert.Empty(t, got[1].Error)

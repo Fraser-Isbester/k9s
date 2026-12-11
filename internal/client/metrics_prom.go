@@ -272,6 +272,19 @@ func (b *promBackend) Query(ctx context.Context, q string) (prom.Vector, error) 
 	return aa[0].Vec, nil
 }
 
+// queryRange runs a range query through the backend's transport.
+func (b *promBackend) queryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) (prom.Matrix, []string, error) {
+	if b.err != nil {
+		return nil, nil, b.wrap(b.err)
+	}
+	m, warns, err := b.q.client.Range(ctx, q, start, end, step)
+	if err != nil {
+		return nil, nil, b.wrap(err)
+	}
+
+	return m, warns, nil
+}
+
 // batch runs the queries together and settles the status once for all of
 // them: queries that each settled it would leave it to the last to finish, and
 // a fresh answer could hide a stale or failed one. It never falls back to

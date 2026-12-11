@@ -229,3 +229,34 @@ func TestServiceRefString(t *testing.T) {
 	assert.Equal(t, "ns/svc", client.ServiceRef{Namespace: "ns", Name: "svc"}.String())
 	assert.Equal(t, "ns/svc:80", client.ServiceRef{Namespace: "ns", Name: "svc", Port: "80"}.String())
 }
+
+func TestPromQueryRangeUsesSpecTransport(t *testing.T) {
+	var path atomic.Value
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path.Store(r.URL.Path)
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"a":"b"},"values":[[1700000000,"1"],[1700000060,"2"]]}]}}`))
+	}))
+	defer srv.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
+
+	// Untrusted: the range path honours the spec's TLS settings like the instant path.
+	m := urlMetrics(t, func(s *client.MetricsSpec) { s.URL = srv.URL })
+	now := time.Now()
+	_, _, err := m.QueryRange(context.Background(), "up", now.Add(-time.Hour), now, time.Minute)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "certificate")
+
+	m = urlMetrics(t, func(s *client.MetricsSpec) { s.URL, s.CAFile, s.PathPrefix = srv.URL, ca, "/prom" })
+	mx, _, err := m.QueryRange(context.Background(), "up", now.Add(-time.Hour), now, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, mx, 1)
+	assert.Len(t, mx[0].Points, 2)
+	assert.Equal(t, "/prom/api/v1/query_range", path.Load())
+}
+
+func TestPromQueryRangeNoSource(t *testing.T) {
+	m := client.DialMetrics(client.NewTestAPIClient())
+	_, _, err := m.QueryRange(context.Background(), "up", time.Now().Add(-time.Hour), time.Now(), time.Minute)
+	assert.ErrorIs(t, err, client.ErrNoQuerySource)
+}

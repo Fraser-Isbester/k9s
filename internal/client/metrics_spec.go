@@ -406,6 +406,20 @@ func (m *MetricsServer) QueryBatch(ctx context.Context, o Batch, qq ...string) (
 	return bb.batch(ctx, o, qq...)
 }
 
+// QueryRange runs a PromQL range query on the metrics source, through the
+// transport its spec selects (url, service or discovery). It does not touch the
+// instant query cache or the source status.
+func (m *MetricsServer) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) (prom.Matrix, []string, error) {
+	rb, ok := m.src.(interface {
+		queryRange(context.Context, string, time.Time, time.Time, time.Duration) (prom.Matrix, []string, error)
+	})
+	if !ok {
+		return nil, nil, ErrNoQuerySource
+	}
+
+	return rb.queryRange(ctx, q, start, end, step)
+}
+
 // QueryAnswer runs one query that tells clusters apart itself. See QueryBatch.
 func (m *MetricsServer) QueryAnswer(ctx context.Context, q string, maxAge time.Duration) (Answer, error) {
 	aa, err := m.QueryBatch(ctx, Batch{MaxAge: maxAge, MixedClusters: true}, q)

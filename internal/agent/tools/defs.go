@@ -331,8 +331,8 @@ func readTools() []*tool {
 		},
 		{
 			name: toolFleetMetrics,
-			desc: "Return a fast, concise fleet-wide summary of cluster health, metrics source status, CPU/memory load, " +
-				"and Prometheus telemetry across all clusters or a specified subset.",
+			desc: "Return a fast, concise fleet-wide summary of cluster health, metrics source status " +
+				"and Prometheus target counts across all clusters or a specified subset.",
 			props: props{
 				argClusters: sStrs(`Optional context names of clusters to summarize, or ["*"] for all fleet clusters. Default all.`, 1),
 			},

@@ -8,9 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -164,8 +161,7 @@ func (r *Registry) queryClusterProm(
 	}
 
 	if !isRange {
-		ms := client.NewMetricsServer(sess.Conn())
-		vec, err := ms.Query(qctx, q)
+		vec, err := client.DialMetrics(sess.Conn()).Query(qctx, q)
 		if err != nil {
 			res.Error = err.Error()
 			return res
@@ -174,13 +170,8 @@ func (r *Registry) queryClusterProm(
 		return res
 	}
 
-	// Range query via configured Prometheus spec.
-	pc, err := promClientFromConn(sess.Conn())
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	m, warns, err := pc.Range(qctx, q, start, end, step)
+	// Range query through the transport the metrics spec selects.
+	m, warns, err := client.DialMetrics(sess.Conn()).QueryRange(qctx, q, start, end, step)
 	if err != nil {
 		res.Error = err.Error()
 		return res
@@ -291,73 +282,14 @@ func (r *Registry) resolveTargetSessions(single string, list []string, defaultAl
 	return out, nil
 }
 
-// promClientFromConn builds a prom.Client for range queries from a connection's MetricsSpec.
-func promClientFromConn(conn client.Connection) (*prom.Client, error) {
-	if conn == nil || conn.Config() == nil {
-		return nil, client.ErrNoQuerySource
-	}
-	spec := conn.Config().MetricsSpec()
-	if spec == nil || spec.Kind != client.PrometheusKind {
-		return nil, client.ErrNoQuerySource
-	}
-	timeout := spec.Timeout
-	if timeout <= 0 {
-		timeout = defaultPromTimeout
-	}
-	if spec.URL != "" {
-		return prom.New(&httpPromDoer{
-			baseURL: strings.TrimRight(spec.URL, "/"),
-			prefix:  strings.Trim(spec.PathPrefix, "/"),
-			hc:      &http.Client{Timeout: timeout},
-		}, timeout), nil
-	}
-	return nil, errors.New("range queries require a configured Prometheus URL")
-}
-
-type httpPromDoer struct {
-	baseURL string
-	prefix  string
-	hc      *http.Client
-}
-
-func (d *httpPromDoer) Get(ctx context.Context, path string, params url.Values) ([]byte, error) {
-	u := d.baseURL
-	if d.prefix != "" {
-		u += "/" + d.prefix
-	}
-	u += "/" + strings.TrimLeft(path, "/")
-	if len(params) > 0 {
-		u += "?" + params.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := d.hc.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return body, &prom.StatusError{Status: resp.StatusCode, Msg: resp.Status}
-	}
-	return body, nil
-}
-
 type fleetMetricSummary struct {
-	Cluster       string  `json:"cluster"`
-	Health        string  `json:"health"`
-	MetricsSource string  `json:"metricsSource,omitempty"`
-	MetricsState  string  `json:"metricsState,omitempty"`
-	TargetsUp     *int    `json:"targetsUp,omitempty"`
-	TargetsTotal  *int    `json:"targetsTotal,omitempty"`
-	CPUUsagePct   *float64 `json:"cpuUsagePct,omitempty"`
-	MemUsagePct   *float64 `json:"memUsagePct,omitempty"`
-	Error         string  `json:"error,omitempty"`
+	Cluster       string `json:"cluster"`
+	Health        string `json:"health"`
+	MetricsSource string `json:"metricsSource,omitempty"`
+	MetricsState  string `json:"metricsState,omitempty"`
+	TargetsUp     *int   `json:"targetsUp,omitempty"`
+	TargetsTotal  *int   `json:"targetsTotal,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 func readFleetMetrics(cc *callCtx) (*output, error) {
@@ -431,14 +363,16 @@ func (r *Registry) summarizeClusterMetrics(ctx context.Context, sess *fleet.Sess
 		return sum
 	}
 
-	ms := client.NewMetricsServer(sess.Conn())
+	ms := client.DialMetrics(sess.Conn())
 	st := ms.Status()
 	sum.MetricsSource = st.Short()
 	if st.Err != nil {
 		sum.Error = st.Err.Error()
 	}
 
-	if vec, err := ms.Query(qctx, "up"); err == nil {
+	vec, err := ms.Query(qctx, "up")
+	switch {
+	case err == nil:
 		up, total := 0, len(vec)
 		for _, s := range vec {
 			if s.Value > 0 {
@@ -447,6 +381,10 @@ func (r *Registry) summarizeClusterMetrics(ctx context.Context, sess *fleet.Sess
 		}
 		sum.TargetsUp = &up
 		sum.TargetsTotal = &total
+	case errors.Is(err, client.ErrNoQuerySource):
+		// metrics-server runs no queries: nothing to report.
+	case sum.Error == "":
+		sum.Error = err.Error()
 	}
 
 	return sum
