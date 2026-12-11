@@ -159,9 +159,9 @@ func loadConfiguration() (*config.Config, error) {
 		return nil, fmt.Errorf("fleet selection failed: %w", err)
 	}
 	k9sCfg.SetFleetSelection(sel)
-	if sel.Primary != "" {
-		// Single cluster startup runs unchanged against the primary.
-		k8sFlags.Context = &sel.Primary
+	if sel.Current != "" {
+		// Single cluster startup runs unchanged against the current context.
+		k8sFlags.Context = &sel.Current
 	}
 
 	conn, err := client.InitConnection(k8sCfg, slog.Default())

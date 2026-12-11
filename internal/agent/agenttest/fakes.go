@@ -126,6 +126,14 @@ func (f ViewFunc) Snapshot(ctx context.Context) (agent.ViewSnapshot, error) { re
 // methods of their connection.
 type Fleet struct {
 	*fleet.Fleet
+	current fleet.ClusterName
+}
+
+// Current returns the session of the first context, which is the current one.
+func (f *Fleet) Current() *fleet.Session {
+	s, _ := f.Get(f.current)
+
+	return s
 }
 
 // FleetOption tunes NewFleet.
@@ -140,7 +148,7 @@ func Unreachable(contexts ...string) FleetOption {
 	}
 }
 
-// NewFleet returns a fleet with one session per context. The first one is the primary.
+// NewFleet returns a fleet with one session per context. The first one is the current context.
 func NewFleet(contexts ...string) *Fleet {
 	return NewFleetWith(contexts)
 }
@@ -157,13 +165,12 @@ func NewFleetWith(contexts []string, oo ...FleetOption) *Fleet {
 			panic("agenttest: " + err.Error())
 		}
 	}
+	cur := fleet.ClusterName("")
 	if len(contexts) > 0 {
-		if err := f.SetPrimary(fleet.ClusterName(contexts[0])); err != nil {
-			panic("agenttest: " + err.Error())
-		}
+		cur = fleet.ClusterName(contexts[0])
 	}
 
-	return &Fleet{Fleet: f}
+	return &Fleet{Fleet: f, current: cur}
 }
 
 // fleetConn is the part of a client.Connection a session looks at.

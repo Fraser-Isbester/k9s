@@ -39,7 +39,7 @@ func TestParseGKEName(t *testing.T) {
 func TestGMPQuerierRateLimitAndTokenRedaction(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	calls := 0
-	const secret = "ya29.super-secret-token"
+	const secret = "ya29.super-secret-token" //nolint:gosec // a made-up token.
 
 	g := NewGMPQuerier(GKECluster{Project: "p1", Location: "us-central1", Name: "c1"})
 	g.now = func() time.Time { return now }
@@ -91,7 +91,7 @@ func TestGMPQuerierRateLimitAndTokenRedaction(t *testing.T) {
 func TestGMPQuerierServesNoAnswerPastItsAge(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	calls := map[string]int{}
-	const secret = "ya29.super-secret-token"
+	const secret = "ya29.super-secret-token" //nolint:gosec // a made-up token.
 
 	g := NewGMPQuerier(GKECluster{Project: "p1", Location: "us-central1", Name: "c1"})
 	g.now = func() time.Time { return now }

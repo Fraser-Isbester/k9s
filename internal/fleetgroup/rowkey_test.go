@@ -25,7 +25,7 @@ func TestRowKeyRoundTrip(t *testing.T) {
 
 	plain := ParseRowKey("kube-system/coredns")
 	assert.False(t, plain.IsGroup())
-	assert.Equal(t, "", plain.Cluster)
+	assert.Empty(t, plain.Cluster)
 	assert.Equal(t, "kube-system", plain.NS)
 	assert.Equal(t, "coredns", plain.Name)
 }
@@ -46,7 +46,8 @@ func TestSingleRowDeltaAndStateFlip(t *testing.T) {
 	g.stats = stats{}
 
 	// O(C) single-row upsert on west.
-	out := g.ApplyRowDelta("west", row("d", "shared", "2/2", "ClusterIP", 1))
+	upd := row("d", "shared", "2/2", "ClusterIP", 1)
+	out := g.ApplyRowDelta("west", &upd)
 	assert.False(t, out.Reset)
 	require.Len(t, out.Upserts, 1)
 	assert.Equal(t, 1, g.stats.aggregated, "only the 1 touched group should be aggregated")

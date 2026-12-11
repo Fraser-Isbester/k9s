@@ -132,7 +132,7 @@ func newMxEnv(t *testing.T, specs map[string]*client.MetricsSpec, setup func(map
 
 func (e *mxEnv) ctx() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFleet, e.fl)
-	ctx = context.WithValue(ctx, internal.KeyFactory, e.fl.Primary().Factory())
+	ctx = context.WithValue(ctx, internal.KeyFactory, e.fl.DefaultSession().Factory())
 	ctx = context.WithValue(ctx, internal.KeyFields, "")
 
 	return context.WithValue(ctx, internal.KeyWithMetrics, true)

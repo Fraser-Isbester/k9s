@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all       <a>       Attach              ____  __ ________
- Primary: alpha                                    <1> default   <ctrl-d>  Delete             |    |/  /   __   \______
+ Current: alpha                                    <1> default   <ctrl-d>  Delete             |    |/  /   __   \______
  K9s Rev: ~ver                                                   <d>       Describe           |       /\____    /  ___/
  CPU:     n/a                                                    <e>       Edit               |    \   \  /    /\___  \
  MEM:     n/a                                                    <?>       Help               |____|\__ \/____//____  /

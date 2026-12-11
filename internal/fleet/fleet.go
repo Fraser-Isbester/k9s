@@ -137,7 +137,7 @@ func (f *Fleet) Subscribe(fn EventListener) func() {
 	}
 }
 
-func (f *Fleet) emit(ev Event) {
+func (f *Fleet) emit(ev *Event) {
 	if ev.At.IsZero() {
 		ev.At = time.Now()
 	}
@@ -153,12 +153,12 @@ func (f *Fleet) emit(ev Event) {
 	f.subMx.RUnlock()
 
 	for _, fn := range listeners {
-		fn(ev)
+		fn(*ev)
 	}
 }
 
 func (f *Fleet) onSessionStateChange(s *Session, prev, next Health, err error) {
-	f.emit(Event{
+	f.emit(&Event{
 		Kind:    EventStateChanged,
 		Cluster: s.name,
 		Session: s,
@@ -210,11 +210,32 @@ func (f *Fleet) DialAsync(ctx context.Context, contexts ...string) error {
 	}
 
 	bctx, cancel := f.bindFleet(ctx)
-	f.bgWG.Add(1)
-	go func() {
-		defer f.bgWG.Done()
+	if err := f.goBackground(func() {
 		defer cancel()
 		f.dialBatch(bctx, pending)
+	}); err != nil {
+		cancel()
+		return err
+	}
+
+	return nil
+}
+
+// goBackground runs fn on a goroutine tracked by Close. The closed check and
+// the WaitGroup registration share f.mx with Close, so work is either refused
+// or guaranteed to be waited for.
+func (f *Fleet) goBackground(fn func()) error {
+	f.mx.Lock()
+	if f.closed {
+		f.mx.Unlock()
+		return errors.New("fleet is closed")
+	}
+	f.bgWG.Add(1)
+	f.mx.Unlock()
+
+	go func() {
+		defer f.bgWG.Done()
+		fn()
 	}()
 
 	return nil
@@ -224,6 +245,10 @@ func (f *Fleet) DialAsync(ctx context.Context, contexts ...string) error {
 // contexts: missing contexts are dialed asynchronously via DialAsync, and
 // contexts no longer in desired are evicted without disturbing unchanged sessions.
 func (f *Fleet) Reconcile(ctx context.Context, desired []string) error {
+	// Validate before evicting: a typo must not destroy a working fleet.
+	if _, err := f.resolveServers(desired); err != nil {
+		return err
+	}
 	want := make(map[ClusterName]struct{}, len(desired))
 	for _, n := range desired {
 		want[ClusterName(n)] = struct{}{}
@@ -254,7 +279,7 @@ func (f *Fleet) Reconcile(ctx context.Context, desired []string) error {
 
 func (f *Fleet) emitAdded(pending []*Session) {
 	for _, s := range pending {
-		f.emit(Event{
+		f.emit(&Event{
 			Kind:    EventAdded,
 			Cluster: s.name,
 			Session: s,
@@ -455,7 +480,7 @@ func (f *Fleet) dial(ctx context.Context, name string) (client.Connection, error
 }
 
 // Adopt wraps an already built connection and factory, such as the
-// application's primary one, without dialing again. A nil factory is built from
+// application's own one, without dialing again. A nil factory is built from
 // the connection. The session is named after the connection's context.
 func (f *Fleet) Adopt(conn client.Connection, factory *watch.Factory) (*Session, error) {
 	if conn == nil {
@@ -507,7 +532,7 @@ func (f *Fleet) Adopt(conn client.Connection, factory *watch.Factory) (*Session,
 	}
 	f.mx.Unlock()
 
-	f.emit(Event{
+	f.emit(&Event{
 		Kind:    EventAdded,
 		Cluster: name,
 		Session: s,
@@ -551,14 +576,15 @@ func (f *Fleet) RedialAsync(ctx context.Context, name ClusterName) error {
 		return fmt.Errorf("unknown cluster %q", name)
 	}
 	bctx, cancel := f.bindFleet(ctx)
-	f.bgWG.Add(1)
-	go func() {
-		defer f.bgWG.Done()
+	if err := f.goBackground(func() {
 		defer cancel()
 		if err := f.Redial(bctx, name); err != nil {
 			slog.Warn("Unable to redial cluster", slogs.Context, string(name), slogs.Error, err)
 		}
-	}()
+	}); err != nil {
+		cancel()
+		return err
+	}
 
 	return nil
 }
@@ -595,7 +621,7 @@ func (f *Fleet) Remove(name ClusterName) {
 
 	if ok {
 		s.Close()
-		f.emit(Event{
+		f.emit(&Event{
 			Kind:    EventRemoved,
 			Cluster: name,
 			Session: s,
@@ -707,25 +733,6 @@ func (f *Fleet) DefaultSession() *Session {
 	}
 
 	return f.sessions[f.order[0]]
-}
-
-// Primary returns a dynamically chosen session (any Live session, or else the
-// first session). No cluster is pinned as a special primary.
-func (f *Fleet) Primary() *Session {
-	return f.DefaultSession()
-}
-
-// SetPrimary validates that name is a member of the fleet. Clusters are equal
-// ephemeral members, so no cluster is pinned as primary.
-func (f *Fleet) SetPrimary(name ClusterName) error {
-	f.mx.RLock()
-	defer f.mx.RUnlock()
-
-	if _, ok := f.sessions[name]; !ok {
-		return fmt.Errorf("unknown cluster %q", name)
-	}
-
-	return nil
 }
 
 // Meta lazily unions API resource metadata across all currently Live sessions.

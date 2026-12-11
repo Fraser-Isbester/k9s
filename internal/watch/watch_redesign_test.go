@@ -127,7 +127,7 @@ type countingConn struct {
 	calls atomic.Int64
 }
 
-func (c *countingConn) CanI(ns string, gvr *client.GVR, name string, verbs []string) (bool, error) {
+func (c *countingConn) CanI(_ string, _ *client.GVR, _ string, _ []string) (bool, error) {
 	c.calls.Add(1)
 	return true, nil
 }
@@ -193,8 +193,10 @@ func TestWaitForCacheSyncContextDoesNotHoldLock(t *testing.T) {
 	// Must be able to acquire write lock immediately while WaitForCacheSyncContext is waiting.
 	lockAcquired := make(chan struct{})
 	go func() {
-		f.mx.Lock()
-		f.mx.Unlock()
+		func() {
+			f.mx.Lock()
+			defer f.mx.Unlock()
+		}()
 		close(lockAcquired)
 	}()
 

@@ -73,13 +73,13 @@ func TestAdjustAddDialsOnlyTheNewMember(t *testing.T) {
 
 	assert.Equal(t, []string{"alpha", "beta"}, names(a))
 	assert.Equal(t, []string{"alpha", "beta"}, a.Config.FleetSelection().Contexts)
-	assert.Equal(t, "alpha", a.Config.FleetSelection().Primary)
+	assert.Equal(t, "alpha", a.Config.FleetSelection().Current)
 	assert.True(t, a.isFleet())
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
-	assert.Same(t, sn.factories["alpha"], a.Fleet().Primary().Factory())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession())
+	assert.Same(t, sn.factories["alpha"], a.currentSession().Factory())
 	assert.Same(t, a.factory, sn.factories["alpha"])
 	assert.Zero(t, sn.pfs["alpha"].stops.Load())
-	assert.Equal(t, alpha, requests(e, "alpha"), "the primary is not asked anything more")
+	assert.Equal(t, alpha, requests(e, "alpha"), "the current context is not asked anything more")
 	assert.Zero(t, requests(e, "gamma"), "gamma is not part of it")
 	assert.Positive(t, requests(e, "beta"))
 	assert.Positive(t, restarts.Load(), "the views pick up the member")
@@ -108,7 +108,7 @@ func TestAdjustAddingAMemberIsANoOp(t *testing.T) {
 	direct := captureFlash(t, e.app)
 	a := e.app
 	a.Config.SetFleetSelection(config.FleetSelection{
-		Name: "prod", Contexts: []string{"alpha", "beta"}, Primary: "alpha",
+		Name: "prod", Contexts: []string{"alpha", "beta"}, Current: "alpha",
 		Aliases: map[string]string{"beta": "b"},
 	})
 	before, sn := a.Config.FleetSelection(), takeSnapshot(a)
@@ -169,13 +169,13 @@ func TestAdjustRemoveDownToOneLeavesTheFleet(t *testing.T) {
 	assert.False(t, a.multiCluster())
 	assert.Equal(t, []string{"alpha"}, a.Config.FleetSelection().Contexts)
 	assert.Nil(t, a.fleetView(), "the header goes back to one cluster")
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession())
 	assert.Equal(t, int32(1), sn.pfs["beta"].stops.Load())
 	eventually(t, "the flash", func() bool { return hasFlash(e, direct, "Removed beta | Using alpha alone") })
 	assert.False(t, hasFlash(e, direct, "1/1 clusters ready"))
 }
 
-func TestAdjustRemovingThePrimaryPromotesTheNextMember(t *testing.T) {
+func TestAdjustRemovingTheCurrentContextMovesToTheNextMember(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	e.dial(t)
 	direct := captureFlash(t, e.app)
@@ -187,26 +187,26 @@ func TestAdjustRemovingThePrimaryPromotesTheNextMember(t *testing.T) {
 
 	assert.Equal(t, []string{"beta", "gamma"}, names(a))
 	assert.Equal(t, "beta", a.Config.ActiveContextName())
-	assert.Equal(t, "beta", a.Config.FleetSelection().Primary)
+	assert.Equal(t, "beta", a.Config.FleetSelection().Current)
 	assert.Equal(t, "beta", a.Conn().ActiveContext())
-	assert.Equal(t, fleet.ClusterName("beta"), a.Fleet().Primary().Name())
-	assert.Same(t, sn.sessions["beta"], a.Fleet().Primary(), "the session is the one it was")
+	assert.Equal(t, fleet.ClusterName("beta"), a.currentSession().Name())
+	assert.Same(t, sn.sessions["beta"], a.currentSession(), "the session is the one it was")
 	assert.Same(t, sn.factories["beta"], a.factory)
 	assert.Same(t, sn.sessions["beta"].Conn(), a.Conn())
 	assert.Equal(t, int32(1), sn.pfs["alpha"].stops.Load())
 	assert.Zero(t, sn.pfs["beta"].stops.Load())
 	assert.Equal(t, gamma, requests(e, "gamma"), "the other members are not touched")
 	eventually(t, "the flash", func() bool {
-		return hasFlash(e, direct, "Removed alpha, beta is the new primary | Fleet ad-hoc: 2/2 clusters ready")
+		return hasFlash(e, direct, "Removed alpha, the current context moves to beta | Fleet ad-hoc: 2/2 clusters ready")
 	})
 
-	// The promoted primary is the one views and actions go to.
+	// The next member, now the current context, is the one views and actions go to.
 	f, err := a.sessionFactory("")
 	require.NoError(t, err)
 	assert.Same(t, sn.factories["beta"], f)
 }
 
-func TestAdjustRemovingThePrimaryOfAPairLeavesTheFleet(t *testing.T) {
+func TestAdjustRemovingTheCurrentContextOfAPairLeavesTheFleet(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta")
 	e.dial(t)
 	direct := captureFlash(t, e.app)
@@ -217,16 +217,16 @@ func TestAdjustRemovingThePrimaryOfAPairLeavesTheFleet(t *testing.T) {
 
 	assert.Equal(t, []string{"beta"}, names(a))
 	assert.Equal(t, "beta", a.Config.ActiveContextName())
-	assert.Same(t, sn.sessions["beta"], a.Fleet().Primary())
+	assert.Same(t, sn.sessions["beta"], a.currentSession())
 	assert.False(t, a.multiCluster())
 	eventually(t, "the flash", func() bool { return hasFlash(e, direct, "Removed alpha | Using beta alone") })
 }
 
-func TestAdjustRemovingTheLastListedPrimaryWrapsAround(t *testing.T) {
+func TestAdjustRemovingTheLastListedCurrentContextWrapsAround(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	e.dial(t)
 	a := e.app
-	require.NoError(t, adjust(t, a, "^gamma"))
+	require.NoError(t, a.moveCurrent(config.FleetSelection{Contexts: []string{"alpha", "beta", "gamma"}, Current: "gamma"}))
 	require.Equal(t, "gamma", a.Config.ActiveContextName())
 
 	require.NoError(t, adjust(t, a, "-gamma"))
@@ -251,7 +251,7 @@ func TestAdjustMixedAddAndRemove(t *testing.T) {
 	assert.Zero(t, sn.pfs["alpha"].stops.Load())
 }
 
-func TestAdjustReplacingThePrimaryWithANewMember(t *testing.T) {
+func TestAdjustReplacingTheCurrentContextWithANewMember(t *testing.T) {
 	e := newFleetApp(t, false, "alpha", "beta", "gamma")
 	runApp(t, e)
 	a := e.app
@@ -273,14 +273,12 @@ func TestAdjustIsRefused(t *testing.T) {
 		arg   string
 		err   string
 	}{
-		"remove_all":        {fleet: true, arg: "-alpha,-beta", err: "can't remove every member"},
-		"remove_only_one":   {arg: "-alpha", err: "can't remove every member"},
-		"unknown_add":       {arg: "+nope", err: `unknown context "nope"`},
-		"unknown_remove":    {fleet: true, arg: "-nope", err: `unknown context "nope"`},
-		"unknown_with_good": {arg: "+beta,+nope", err: `unknown context "nope"`},
-		"primary_unknown":   {fleet: true, arg: "^nope", err: `unknown context "nope"`},
-		"primary_stranger":  {fleet: true, arg: "^gamma", err: "it is not in the fleet. Add it first with +gamma"},
-		"primary_single":    {arg: "^beta", err: "it is not in the fleet"},
+		"remove_all":         {fleet: true, arg: "-alpha,-beta", err: "can't remove every member"},
+		"remove_only_one":    {arg: "-alpha", err: "can't remove every member"},
+		"unknown_add":        {arg: "+nope", err: `unknown context "nope"`},
+		"unknown_remove":     {fleet: true, arg: "-nope", err: `unknown context "nope"`},
+		"unknown_with_good":  {arg: "+beta,+nope", err: `unknown context "nope"`},
+		"caret_is_no_syntax": {fleet: true, arg: "^beta", err: `unknown context "^beta"`},
 	}
 
 	for k, u := range uu {
@@ -311,7 +309,7 @@ func TestAdjustResolvesAliases(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	a := e.app
 	a.Config.SetFleetSelection(config.FleetSelection{
-		Contexts: []string{"alpha", "beta", "gamma"}, Primary: "alpha",
+		Contexts: []string{"alpha", "beta", "gamma"}, Current: "alpha",
 		Aliases: map[string]string{"beta": "bee", "gamma": "gam"},
 	})
 	e.dial(t)
@@ -321,17 +319,18 @@ func TestAdjustResolvesAliases(t *testing.T) {
 	assert.Equal(t, []string{"alpha", "gamma"}, names(a))
 	assert.Equal(t, map[string]string{"gamma": "gam"}, a.Config.FleetSelection().Aliases, "the alias of the member that left goes")
 
-	require.NoError(t, adjust(t, a, "^gam"))
-	assert.Equal(t, "gamma", a.Config.ActiveContextName())
+	require.NoError(t, adjust(t, a, "-gam"))
+	assert.Equal(t, []string{"alpha"}, names(a))
+	assert.Empty(t, a.Config.FleetSelection().Aliases)
 }
 
 func TestAdjustMembershipEndsTheNameOfTheFleet(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	a := e.app
-	a.Config.SetFleetSelection(config.FleetSelection{Name: "prod", Contexts: []string{"alpha", "beta", "gamma"}, Primary: "alpha"})
+	a.Config.SetFleetSelection(config.FleetSelection{Name: "prod", Contexts: []string{"alpha", "beta", "gamma"}, Current: "alpha"})
 	e.dial(t)
 
-	require.NoError(t, adjust(t, a, "^beta"))
+	require.NoError(t, adjust(t, a, "+beta"))
 	assert.Equal(t, "prod", a.Config.FleetSelection().Name, "the same members are still the fleet")
 
 	require.NoError(t, adjust(t, a, "-gamma"))
@@ -366,76 +365,21 @@ func TestAdjustCancelsTheDialOfAMemberRemovedMeanwhile(t *testing.T) {
 	assert.Equal(t, fleet.Ready, beta.Health())
 }
 
-func TestMakePrimaryRebuildsNothing(t *testing.T) {
-	e := newFleetApp(t, true, "alpha", "beta", "gamma")
-	e.dial(t)
-	direct := captureFlash(t, e.app)
-	a := e.app
-	var restarts atomic.Int32
-	a.restartFn = func() { restarts.Add(1) }
-	sn := takeSnapshot(a)
-	counts := map[string]int{}
-	for n := range e.clusters {
-		counts[n] = requests(e, n)
-	}
-
-	require.NoError(t, adjust(t, a, "^beta"))
-
-	assert.Equal(t, "beta", a.Config.ActiveContextName())
-	assert.Equal(t, "beta", a.Config.FleetSelection().Primary)
-	assert.Equal(t, []string{"alpha", "beta", "gamma"}, a.Config.FleetSelection().Contexts, "the listed order stays")
-	assert.Equal(t, "beta", a.Conn().ActiveContext())
-	assert.Equal(t, fleet.ClusterName("beta"), a.Fleet().Primary().Name())
-	assert.Same(t, sn.factories["beta"], a.factory)
-	assert.Equal(t, []string{"pod-beta"}, podsOf(t, a.factory, "default"))
-	for n, s := range sn.sessions {
-		got, ok := a.Fleet().Get(n)
-		require.True(t, ok)
-		assert.Same(t, s, got, n)
-		assert.Same(t, sn.factories[n], got.Factory(), n)
-		assert.Zero(t, sn.pfs[n].stops.Load(), n)
-		if n != "beta" {
-			assert.Equal(t, counts[string(n)], requests(e, string(n)), n)
-		}
-	}
-	assert.Positive(t, restarts.Load(), "the views restart on the new primary")
-	eventually(t, "the flash", func() bool { return hasFlash(e, direct, "beta is the new primary") })
-
-	// The header describes the fleet with the new primary first.
-	v := a.fleetView()
-	require.NotNil(t, v)
-	assert.Equal(t, "beta", v.Members[0].Name)
-	assert.Equal(t, "primary", roleOf(a, "beta"))
-	assert.Equal(t, "member", roleOf(a, "alpha"))
-
-	// Making the primary the primary says so and does nothing.
-	restarts.Store(0)
-	require.NoError(t, adjust(t, a, "^beta"))
-	assert.Zero(t, restarts.Load())
-	eventually(t, "the flash", func() bool { return hasFlash(e, direct, "beta is already the primary") })
-}
-
-func roleOf(a *App, ctx string) string {
-	role, _ := a.fleetRole(ctx)
-
-	return role
-}
-
-func TestMakePrimaryRefusesAnUnreachableMember(t *testing.T) {
+func TestAdjustRemovingTheCurrentContextRefusesAnUnreachableNextMember(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta")
 	a := e.app
 	e.clusters["beta"].SetReachable(false)
 	e.dial(t)
 	before := a.Config.FleetSelection()
 
-	err := adjust(t, a, "^beta")
+	err := adjust(t, a, "-alpha")
 
-	require.ErrorContains(t, err, `can't make "beta" the primary`)
+	require.ErrorContains(t, err, `can't move the current context to "beta"`)
 	assert.Equal(t, before, a.Config.FleetSelection())
 	assert.Equal(t, "alpha", a.Config.ActiveContextName())
 }
 
-func TestMakePrimaryRestartsPrimaryOnlyViews(t *testing.T) {
+func TestMovingTheCurrentContextRestartsSingleClusterViews(t *testing.T) {
 	e := newRouteEnv(t)
 	a := e.app
 	var restarts atomic.Int32
@@ -453,14 +397,14 @@ func TestMakePrimaryRestartsPrimaryOnlyViews(t *testing.T) {
 	cb, _ := a.Fleet().Get(cB)
 	ca, _ := a.Fleet().Get(cA)
 	assert.Same(t, ca.Factory(), factoryOf(pf))
-	assert.Equal(t, cA, a.primaryTag())
+	assert.Equal(t, cA, a.currentTag())
 
-	require.NoError(t, adjust(t, a, "^"+cB))
+	require.NoError(t, a.moveCurrent(config.FleetSelection{Contexts: []string{cA, cB}, Current: cB}))
 
 	assert.Positive(t, restarts.Load())
-	assert.Same(t, cb.Factory(), factoryOf(pf), "a restarted primary-only view reads the new primary")
-	assert.Equal(t, cB, a.primaryTag())
-	assert.True(t, a.isPrimaryPath(pathOf(cB, "default/web")))
-	assert.False(t, a.isPrimaryPath(pathOf(cA, "default/web")))
+	assert.Same(t, cb.Factory(), factoryOf(pf), "a restarted single cluster view reads the new current context")
+	assert.Equal(t, cB, a.currentTag())
+	assert.True(t, a.isCurrentPath(pathOf(cB, "default/web")))
+	assert.False(t, a.isCurrentPath(pathOf(cA, "default/web")))
 	assert.Error(t, func() error { _, _, err := a.factoryFor(pathOf("nope", "default/web")); return err }())
 }

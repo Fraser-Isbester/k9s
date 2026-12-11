@@ -22,12 +22,10 @@ const (
 	SelectAll
 	// SelectFleet is a named fleet: `@fleet:name`.
 	SelectFleet
-	// SelectIstio is the clusters of the Istio mesh of the primary: `@istio`.
+	// SelectIstio is the clusters of the Istio mesh of the current context: `@istio`.
 	SelectIstio
 	// SelectAdjust adds and removes members of the current fleet: `@+a,-b`.
 	SelectAdjust
-	// SelectPrimary makes a member the primary: `@^a`.
-	SelectPrimary
 )
 
 const (
@@ -39,8 +37,8 @@ const (
 // ContextSelector is what a context argument asks for.
 type ContextSelector struct {
 	Kind SelectorKind
-	// Contexts lists the contexts of SelectOne, SelectList and SelectPrimary,
-	// and the ones SelectAdjust adds, de-duplicated, in the order given.
+	// Contexts lists the contexts of SelectOne and SelectList, and the ones
+	// SelectAdjust adds, de-duplicated, in the order given.
 	Contexts []string
 	// Fleet is the name of a SelectFleet selector.
 	Fleet string
@@ -49,9 +47,9 @@ type ContextSelector struct {
 }
 
 // ParseContextSelector parses the value of a context argument: `ctx`,
-// `a,b,c`, `*`, `fleet:name`, `+a,-b` or `^a`. Blanks around names and commas,
+// `a,b,c`, `*`, `fleet:name`, or `+a,-b`. Blanks around names and commas,
 // double quotes and trailing commas are ignored. A name that is quoted is a
-// plain context name, even if it starts with `+`, `-` or `^`.
+// plain context name, even if it starts with `+` or `-`.
 func ParseContextSelector(s string) (ContextSelector, error) {
 	raw := strings.TrimSpace(s)
 	s = unquote(raw)
@@ -71,15 +69,15 @@ func ParseContextSelector(s string) (ContextSelector, error) {
 	}
 
 	var (
-		ctxs, add, remove, primary []string
-		plain                      bool
+		ctxs, add, remove []string
+		plain             bool
 	)
 	wrapped := isWrapped(raw)
 	for p := range strings.SplitSeq(raw, ",") {
 		p = strings.TrimSpace(p)
 		quoted := wrapped || strings.HasPrefix(p, `"`)
 		sign := byte(0)
-		if !quoted && p != "" && strings.IndexByte("+-^", p[0]) >= 0 {
+		if !quoted && p != "" && strings.IndexByte("+-", p[0]) >= 0 {
 			sign, p = p[0], p[1:]
 		}
 		p = unquote(p)
@@ -96,22 +94,16 @@ func ParseContextSelector(s string) (ContextSelector, error) {
 			add = appendOnce(add, p)
 		case '-':
 			remove = appendOnce(remove, p)
-		case '^':
-			primary = appendOnce(primary, p)
 		default:
 			plain = true
 			ctxs = appendOnce(ctxs, p)
 		}
 	}
 
-	signed := len(add)+len(remove)+len(primary) > 0
+	signed := len(add)+len(remove) > 0
 	switch {
 	case signed && plain:
 		return ContextSelector{}, fmt.Errorf("can't mix signed and plain context names in %q. Quote a name that starts with a sign", raw)
-	case len(primary) > 0 && (len(primary) > 1 || len(add)+len(remove) > 0):
-		return ContextSelector{}, fmt.Errorf("^ takes a single context and can't be combined with + or - in %q", raw)
-	case len(primary) == 1:
-		return ContextSelector{Kind: SelectPrimary, Contexts: primary}, nil
 	case signed:
 		for _, n := range add {
 			if slices.Contains(remove, n) {

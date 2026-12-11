@@ -33,7 +33,7 @@ func (r *routeEnv) grouped() *routeEnv {
 	return r
 }
 
-func TestGroupRowsAreNeverRoutedToThePrimary(t *testing.T) {
+func TestGroupRowsAreNeverRoutedToTheCurrentContext(t *testing.T) {
 	e := newRouteEnv(t)
 	id := groupIDOf("default/api")
 
@@ -41,7 +41,7 @@ func TestGroupRowsAreNeverRoutedToThePrimary(t *testing.T) {
 		s, plain, err := e.app.resolve(id)
 
 		require.ErrorIs(t, err, client.ErrGroupRow)
-		assert.Nil(t, s, "no session, least of all the primary")
+		assert.Nil(t, s, "no session, least of all the current context")
 		assert.Equal(t, "default/api", plain)
 	})
 
@@ -89,7 +89,7 @@ func TestGroupRowsAreNeverRoutedToThePrimary(t *testing.T) {
 	t.Run("a path that is not one", func(t *testing.T) {
 		s, plain, err := e.app.resolve("default/api")
 		require.NoError(t, err)
-		assert.Equal(t, cA, string(s.Name()), "unqualified paths still go to the primary")
+		assert.Equal(t, cA, string(s.Name()), "unqualified paths still go to the current context")
 		assert.Equal(t, "default/api", plain)
 	})
 }
@@ -299,7 +299,7 @@ func TestGroupedBrowserShowsOneRowPerObject(t *testing.T) {
 }
 
 // Whatever a view binds, with a row that stands for several clusters selected,
-// is refused: nothing is opened, and nothing is made of the row on the primary.
+// is refused: nothing is opened, and nothing is made of the row on the current context.
 func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 	e := newRouteEnv(t).grouped()
 	// Image scans add actions of their own to the views.
@@ -411,7 +411,7 @@ func (f fixedModel) RowCount() int           { return f.td.RowCount() }
 func (f fixedModel) Peek() *model1.TableData { return f.td }
 
 // What runs on a row of a table is told the context, the cluster and the name
-// of it: a row of several clusters has none, and is not given the primary's.
+// of it: a row of several clusters has none, and is not given the current context's.
 func TestGroupRowHasNoEnvForPluginsAndHotkeys(t *testing.T) {
 	e := newRouteEnv(t).grouped()
 	b := NewBrowser(client.DpGVR).(*Browser)
@@ -426,7 +426,7 @@ func TestGroupRowHasNoEnvForPluginsAndHotkeys(t *testing.T) {
 
 	env, err := tbl.defaultEnv()
 	require.ErrorIs(t, err, client.ErrGroupRow)
-	assert.Nil(t, env, "no CONTEXT, CLUSTER or NAME of the primary")
+	assert.Nil(t, env, "no CONTEXT, CLUSTER or NAME of the current context")
 
 	const refused = "acts on one cluster"
 	refusals := func() int { return len(e.flashes.matching(refused)) }
@@ -482,7 +482,7 @@ func TestGroupRowHasNoEnvForPluginsAndHotkeys(t *testing.T) {
 	assert.Equal(t, "api", env["NAME"])
 }
 
-// A row of several clusters is not the primary's object to an agent that asks
+// A row of several clusters is not the current context's object to an agent that asks
 // what the user is looking at: it says which clusters have it.
 func TestSnapshotNamesNoClusterForAGroupRow(t *testing.T) {
 	e := newRouteEnv(t).grouped()
@@ -493,7 +493,7 @@ func TestSnapshotNamesNoClusterForAGroupRow(t *testing.T) {
 	selectPath(t, b, id)
 
 	ref := e.app.rowRefOf(b.GetTable(), id)
-	assert.Empty(t, ref.Cluster, "not the primary's")
+	assert.Empty(t, ref.Cluster, "not the current context's")
 	assert.Equal(t, "default", ref.Namespace)
 	assert.Equal(t, "api", ref.Name)
 	assert.ElementsMatch(t, []string{cA, cB}, ref.Clusters)
@@ -675,8 +675,8 @@ func TestPinnedViewIsNotRefitOnResize(t *testing.T) {
 }
 
 // What a table shows is not left on screen when the clusters it was listed from
-// are all lost, the primary one too: the browser holds back what it paints
-// while the primary is down, but not this.
+// are all lost, the current one too: the browser holds back what it paints
+// while the current context is down, but not this.
 func TestRowsOfLostClustersLeaveTheScreen(t *testing.T) {
 	for name, grouped := range map[string]bool{"grouped": true, "merged": false} {
 		t.Run(name, func(t *testing.T) {
@@ -719,7 +719,7 @@ func TestRowsOfLostClustersLeaveTheScreen(t *testing.T) {
 					s.Check()
 				}
 				return !e.app.ConOK() && b.GetModel().Refresh(ctx) != nil
-			}, 30*time.Second, 100*time.Millisecond, "every cluster is lost, the primary too")
+			}, 30*time.Second, 100*time.Millisecond, "every cluster is lost, the current context too")
 
 			require.Eventually(t, func() bool {
 				rows := make(chan int, 1)

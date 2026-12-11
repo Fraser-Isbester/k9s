@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all       <ctrl-d>  Delete           <shift-j> Jump Owner      <r> Restart                                              ____  __ ________
- Primary: alpha                                    <1> default   <d>       Describe         <l>       Logs            <s> Scale                                               |    |/  /   __   \______
+ Current: alpha                                    <1> default   <d>       Describe         <l>       Logs            <s> Scale                                               |    |/  /   __   \______
  K9s Rev: ~ver                                                   <shift-d> Drift            <shift-m> Logs Fleet      <f> Show PortForward                                    |       /\____    /  ___/
  CPU:     n/a                                                    <e>       Edit             <p>       Logs Previous   <w> Warp To Namespace                                   |    \   \  /    /\___  \
  MEM:     n/a                                                    <shift-g> Group Clusters   <shift-f> Port-Forward    <y> YAML                                                |____|\__ \/____//____  /

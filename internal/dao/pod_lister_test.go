@@ -25,7 +25,7 @@ type podListerFactory struct {
 	pods []*v1.Pod
 }
 
-func (f *podListerFactory) Client() client.Connection { return nil }
+func (*podListerFactory) Client() client.Connection { return nil }
 func (f *podListerFactory) Get(_ *client.GVR, path string, _ bool, _ labels.Selector) (runtime.Object, error) {
 	return f.objs[path], nil
 }
@@ -49,15 +49,15 @@ func (f *podListerFactory) List(gvr *client.GVR, ns string, _ bool, sel labels.S
 	}
 	return out, nil
 }
-func (f *podListerFactory) ForResource(string, *client.GVR) (informers.GenericInformer, error) {
+func (*podListerFactory) ForResource(string, *client.GVR) (informers.GenericInformer, error) {
 	return nil, nil
 }
-func (f *podListerFactory) CanForResource(string, *client.GVR, []string) (informers.GenericInformer, error) {
+func (*podListerFactory) CanForResource(string, *client.GVR, []string) (informers.GenericInformer, error) {
 	return nil, nil
 }
-func (f *podListerFactory) WaitForCacheSync()              {}
-func (f *podListerFactory) DeleteForwarder(string) error   { return nil }
-func (f *podListerFactory) Forwarders() watch.Forwarders   { return nil }
+func (*podListerFactory) WaitForCacheSync()            {}
+func (*podListerFactory) DeleteForwarder(string) error { return nil }
+func (*podListerFactory) Forwarders() watch.Forwarders { return nil }
 
 func toUnstructured(t *testing.T, obj any) *unstructured.Unstructured {
 	t.Helper()
@@ -113,7 +113,7 @@ func TestPodListerWorkloadsAndServices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ns/web-1", "ns/web-2"}, pods)
 	_, err = dp.Pods("ns/empty-dp")
-	assert.Error(t, err)
+	require.Error(t, err)
 
 	var sts dao.StatefulSet
 	sts.Init(fac, client.StsGVR)

@@ -61,7 +61,7 @@ func newFanEnv(t *testing.T, names ...string) *fanEnv {
 
 func (e *fanEnv) ctx() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFleet, e.fl)
-	ctx = context.WithValue(ctx, internal.KeyFactory, e.fl.Primary().Factory())
+	ctx = context.WithValue(ctx, internal.KeyFactory, e.fl.DefaultSession().Factory())
 	ctx = context.WithValue(ctx, internal.KeyFields, "")
 
 	return context.WithValue(ctx, internal.KeyWithMetrics, false)
@@ -196,7 +196,7 @@ func TestFleetOfOneAndNoFleetAreUnchanged(t *testing.T) {
 		require.NoError(t, s.Meta().LoadResources(s.Factory()))
 	}
 
-	base := context.WithValue(context.Background(), internal.KeyFactory, e.fl.Primary().Factory())
+	base := context.WithValue(context.Background(), internal.KeyFactory, e.fl.DefaultSession().Factory())
 	base = context.WithValue(base, internal.KeyFields, "")
 	base = context.WithValue(base, internal.KeyWithMetrics, false)
 
@@ -494,12 +494,12 @@ func TestFleetRoutesQualifiedPaths(t *testing.T) {
 	_, err = ta.Get(ctx, client.ClusterFQN("nope", "default/only-west"))
 	require.Error(t, err)
 
-	// Unqualified paths still use the factory of the context: the primary.
+	// Unqualified paths still use the factory of the context: the current context.
 	_, err = ta.Get(ctx, "default/only-east")
 	require.NoError(t, err)
 
 	// A qualified path with no fleet can't be resolved.
-	_, err = ta.Get(context.WithValue(context.Background(), internal.KeyFactory, e.fl.Primary().Factory()), client.ClusterFQN("west", "default/only-west"))
+	_, err = ta.Get(context.WithValue(context.Background(), internal.KeyFactory, e.fl.DefaultSession().Factory()), client.ClusterFQN("west", "default/only-west"))
 	require.Error(t, err)
 
 	err = e.table(widgetGVR).Delete(ctx, client.ClusterFQN("west", "default/only-west"), nil, 0)

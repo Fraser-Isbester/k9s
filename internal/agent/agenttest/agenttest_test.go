@@ -413,7 +413,7 @@ func TestFleet(t *testing.T) {
 	defer f.Close()
 
 	assert.Len(t, f.Sessions(), 3)
-	assert.Equal(t, "a", f.Primary().Context())
+	assert.Equal(t, "a", f.Current().Context())
 	s, ok := f.Get("c")
 	require.True(t, ok)
 	assert.Equal(t, fleet.Failed, s.Health())

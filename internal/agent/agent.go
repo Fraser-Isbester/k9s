@@ -218,9 +218,10 @@ type Approver interface {
 	Approve(ctx context.Context, a *Approval) (Decision, error)
 }
 
-// RowRef names a row of the current view. Cluster is blank for the primary cluster.
+// RowRef names a row of the current view. Cluster is blank for the current context.
 // A row that stands for the object on several clusters names none: Clusters
-// lists those that have it, and Cluster is blank because it is not the primary's.
+// lists those that have it, and Cluster is blank because it is not the current
+// context's.
 type RowRef struct {
 	Cluster, Namespace, Name string
 	Clusters                 []string
@@ -264,10 +265,9 @@ type ViewSource interface {
 type Fleet interface {
 	Sessions() []*fleet.Session
 	Get(name fleet.ClusterName) (*fleet.Session, bool)
-	Primary() *fleet.Session
+	// Current returns the session of the current context, nil if it is not one.
+	Current() *fleet.Session
 }
-
-var _ Fleet = (*fleet.Fleet)(nil)
 
 // Deps is what a host gives a conversation.
 type Deps struct {

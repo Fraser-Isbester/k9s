@@ -55,28 +55,28 @@ type Table struct {
 	cmdBuff        *model.FishBuff
 	// shownFilter is the filter the rows were last narrowed by, and
 	// filterShown that they were.
-	shownFilter  string
-	filterShown  bool
-	styles       *config.Styles
-	viewSetting  *config.ViewSetting
-	colorerFn    model1.ColorerFunc
-	decorateFn   DecorateFunc
-	fitFn        DecorateFunc
-	wide         bool
-	toast        bool
-	hasMetrics   bool
-	ctx          context.Context
-	mx           sync.RWMutex
-	readOnly     bool
-	noIcon       bool
+	shownFilter   string
+	filterShown   bool
+	styles        *config.Styles
+	viewSetting   *config.ViewSetting
+	colorerFn     model1.ColorerFunc
+	decorateFn    DecorateFunc
+	fitFn         DecorateFunc
+	wide          bool
+	toast         bool
+	hasMetrics    bool
+	ctx           context.Context
+	mx            sync.RWMutex
+	readOnly      bool
+	noIcon        bool
 	fullGVR       bool
 	tally         fleetTally
 	syncStatus    SyncStatus
 	staleClusters map[string]bool
 	clusterTagFn  func() string
-	countFn      func(rows int64) string
-	aliases      map[string]string
-	colors       map[string]tcell.Color
+	countFn       func(rows int64) string
+	aliases       map[string]string
+	colors        map[string]tcell.Color
 	// view is what the table shows, see tableView.
 	view tableView
 }

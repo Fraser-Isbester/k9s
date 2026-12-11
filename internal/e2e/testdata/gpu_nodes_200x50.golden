@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <c>      Cordon     <u> Uncordon                                                                                            ____  __ ________
- Primary: alpha                                    <ctrl-d> Delete     <y> YAML                                                                                               |    |/  /   __   \______
+ Current: alpha                                    <ctrl-d> Delete     <y> YAML                                                                                               |    |/  /   __   \______
  K9s Rev: ~ver                                     <d>      Describe                                                                                                          |       /\____    /  ___/
  CPU:     0% (2/3)                                 <r>      Drain                                                                                                             |    \   \  /    /\___  \
  MEM:     0% (2/3)                                 <e>      Edit                                                                                                              |____|\__ \/____//____  /

@@ -84,7 +84,7 @@ func TestDescribeAndYAMLOnOtherCluster(t *testing.T) {
 	}
 }
 
-// Deleting a pod of a cluster that isn't the primary deletes it there, once,
+// Deleting a pod of a cluster that isn't the current context deletes it there, once,
 // and nowhere else.
 func TestDeleteOnOtherCluster(t *testing.T) {
 	h := startFleet(t, e2e.Options{})

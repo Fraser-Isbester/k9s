@@ -51,7 +51,7 @@ func (c *ClusterInfo) renderFleet(prev, curr *model.ClusterMeta) {
 
 	rows := []struct{ section, value string }{
 		{"Fleet", name},
-		{"Primary", curr.Context},
+		{"Current", curr.Context},
 		{revCol, k9s},
 		{cpuCol, cpu},
 		{memCol, mem},

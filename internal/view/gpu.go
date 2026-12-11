@@ -247,7 +247,7 @@ func (*GPU) enter(app *App, _ ui.Tabular, _ *client.GVR, path string) {
 	}
 	v := NewPod(client.PodGVR)
 	v.SetContextFn(pinned(cluster, nil))
-	// The pod's own namespace: the primary's active one is not this row's.
+	// The pod's own namespace: the current context's active one is not this row's.
 	v.SetOwnNamespace(ns)
 	v.SetFilter(fmt.Sprintf("(^|\\s)%s(\\s|$)", regexp.QuoteMeta(name)), true)
 	if err := app.inject(v, false); err != nil {

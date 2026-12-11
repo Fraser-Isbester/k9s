@@ -59,11 +59,11 @@ func TestCollectorBoundedConcurrencyAndPartialFailures(t *testing.T) {
 	assert.Len(t, sum.OK(), 18)
 
 	assert.Equal(t, "c-03", string(sum.Results[3].Cluster))
-	assert.Error(t, sum.Results[3].Err)
+	require.Error(t, sum.Results[3].Err)
 	assert.False(t, sum.Results[3].TimedOut)
 
 	assert.Equal(t, "c-07", string(sum.Results[7].Cluster))
-	assert.Error(t, sum.Results[7].Err)
+	require.Error(t, sum.Results[7].Err)
 	assert.True(t, sum.Results[7].TimedOut)
 }
 
@@ -165,4 +165,33 @@ func TestDialAsyncCloseNoGoroutineLeak(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return runtime.NumGoroutine() <= baseGoroutines+4
 	}, 2*time.Second, 20*time.Millisecond, "goroutines should not leak after Fleet.Close()")
+}
+
+func TestReconcileUnknownContextKeepsFleet(t *testing.T) {
+	f, _ := setup(t, fleet.Options{}, "a", "b")
+	require.NoError(t, f.Dial(context.Background(), "a", "b"))
+
+	err := f.Reconcile(context.Background(), []string{"typo"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "typo")
+	assert.Len(t, f.Sessions(), 2, "a bad desired set must not evict working sessions")
+}
+
+func TestAsyncAfterCloseStartsNothing(t *testing.T) {
+	var dials atomic.Int32
+	f, _ := setup(t, fleet.Options{
+		Dialer: func(_ context.Context, _ *client.Config) (client.Connection, error) {
+			dials.Add(1)
+			return nil, errors.New("must not dial")
+		},
+	}, "a")
+	f.Close()
+
+	err := f.DialAsync(context.Background(), "a")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "closed")
+	err = f.RedialAsync(context.Background(), "a")
+	require.Error(t, err)
+	time.Sleep(20 * time.Millisecond)
+	assert.Zero(t, dials.Load())
 }

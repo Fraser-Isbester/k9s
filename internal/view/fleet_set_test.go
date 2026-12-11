@@ -30,9 +30,9 @@ func init() {
 	}
 }
 
-// sel builds a selection whose primary is the first context.
+// sel builds a selection whose current context is the first context.
 func sel(ctxs ...string) config.FleetSelection {
-	return config.FleetSelection{Contexts: ctxs, Primary: ctxs[0]}
+	return config.FleetSelection{Contexts: ctxs, Current: ctxs[0]}
 }
 
 // snapshot remembers the sessions of a fleet, their factories and a forwarder on each.
@@ -105,9 +105,9 @@ func TestSetFleetAddsMembers(t *testing.T) {
 	waitReady(t, a, 2)
 
 	assert.Equal(t, []string{"alpha", "beta"}, names(a))
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary(), "the primary is left alone")
-	assert.Same(t, sn.factories["alpha"], a.Fleet().Primary().Factory())
-	assert.Same(t, a.factory, a.Fleet().Primary().Factory())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession(), "the current context is left alone")
+	assert.Same(t, sn.factories["alpha"], a.currentSession().Factory())
+	assert.Same(t, a.factory, a.currentSession().Factory())
 	assert.Equal(t, []string{"alpha", "beta"}, a.Config.FleetSelection().Contexts)
 	assert.True(t, a.isFleet())
 	assert.Positive(t, restarts.Load(), "views pick up the new member")
@@ -167,7 +167,7 @@ func TestSetFleetSingleFleetSingle(t *testing.T) {
 
 	// Setting what is already there changes nothing.
 	require.NoError(t, a.setFleet(sel("alpha")))
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession())
 
 	require.NoError(t, a.setFleet(sel("alpha", "beta", "gamma")))
 	waitReady(t, a, 3)
@@ -181,14 +181,14 @@ func TestSetFleetSingleFleetSingle(t *testing.T) {
 	require.NoError(t, a.setFleet(sel("alpha")))
 
 	assert.Equal(t, []string{"alpha"}, names(a))
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession())
 	assert.Same(t, sn.factories["alpha"], a.factory)
 	assert.Zero(t, sn.pfs["alpha"].stops.Load())
 	assert.Equal(t, int32(1), bpf.stops.Load())
 	assert.Equal(t, int32(1), gpf.stops.Load())
 	assert.False(t, a.Config.FleetSelection().IsFleet())
 	assert.False(t, a.isFleet())
-	assert.Equal(t, fleet.Ready, a.primarySession().Health())
+	assert.Equal(t, fleet.Ready, a.currentSession().Health())
 }
 
 func TestSetFleetInvalidChangesNothing(t *testing.T) {
@@ -202,17 +202,17 @@ func TestSetFleetInvalidChangesNothing(t *testing.T) {
 		sel config.FleetSelection
 		err string
 	}{
-		"empty":     {sel: config.FleetSelection{}, err: "no context"},
-		"unknown":   {sel: sel("alpha", "nope"), err: "not found in kubeconfig"},
-		"duplicate": {sel: config.FleetSelection{Contexts: []string{"alpha", "beta", "alpha"}, Primary: "alpha"}, err: "duplicate"},
-		"primary":   {sel: config.FleetSelection{Contexts: []string{"alpha", "beta"}, Primary: "gamma"}, err: "not a member"},
+		"empty":           {sel: config.FleetSelection{}, err: "no context"},
+		"unknown":         {sel: sel("alpha", "nope"), err: "not found in kubeconfig"},
+		"duplicate":       {sel: config.FleetSelection{Contexts: []string{"alpha", "beta", "alpha"}, Current: "alpha"}, err: "duplicate"},
+		"current context": {sel: config.FleetSelection{Contexts: []string{"alpha", "beta"}, Current: "gamma"}, err: "not a member"},
 		"alias_key": {
-			sel: config.FleetSelection{Contexts: []string{"alpha"}, Primary: "alpha", Aliases: map[string]string{"beta": "b"}},
+			sel: config.FleetSelection{Contexts: []string{"alpha"}, Current: "alpha", Aliases: map[string]string{"beta": "b"}},
 			err: "not a context of the fleet",
 		},
 		"alias_collision": {
 			sel: config.FleetSelection{
-				Contexts: []string{"alpha", "beta"}, Primary: "alpha",
+				Contexts: []string{"alpha", "beta"}, Current: "alpha",
 				Aliases: map[string]string{"alpha": "beta"},
 			},
 			err: "collides",
@@ -235,7 +235,7 @@ func TestSetFleetInvalidChangesNothing(t *testing.T) {
 	}
 }
 
-func TestSetFleetChangePrimary(t *testing.T) {
+func TestSetFleetChangeCurrent(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	e.dial(t)
 	runApp(t, e)
@@ -247,21 +247,21 @@ func TestSetFleetChangePrimary(t *testing.T) {
 
 	assert.Equal(t, "beta", a.Config.ActiveContextName())
 	assert.Equal(t, "beta", a.Conn().ActiveContext())
-	assert.Equal(t, fleet.ClusterName("beta"), a.Fleet().Primary().Name())
-	assert.Same(t, a.factory, a.Fleet().Primary().Factory())
-	assert.True(t, a.Fleet().Primary().Conn().ConnectionOK())
+	assert.Equal(t, fleet.ClusterName("beta"), a.currentSession().Name())
+	assert.Same(t, a.factory, a.currentSession().Factory())
+	assert.True(t, a.currentSession().Conn().ConnectionOK())
 	assert.Equal(t, []string{"pod-beta"}, podsOf(t, a.factory, "default"))
 	assert.Equal(t, []string{"beta", "alpha"}, a.Config.FleetSelection().Contexts)
-	assert.Equal(t, "beta", a.Config.FleetSelection().Primary)
+	assert.Equal(t, "beta", a.Config.FleetSelection().Current)
 
-	// A member in both sets survives, the previous primary included, as is.
+	// A member in both sets survives, the previous current context included, as is.
 	alpha, ok := a.Fleet().Get("alpha")
 	require.True(t, ok)
 	assert.Same(t, sn.sessions["alpha"], alpha)
 	assert.Same(t, sn.factories["alpha"], alpha.Factory())
 	assert.Zero(t, sn.pfs["alpha"].stops.Load())
 
-	// The new primary is built anew, and what is not selected is gone.
+	// The new current context is built anew, and what is not selected is gone.
 	beta, _ := a.Fleet().Get("beta")
 	assert.NotSame(t, sn.sessions["beta"], beta)
 	assert.NotSame(t, sn.factories["beta"], beta.Factory())
@@ -278,7 +278,7 @@ func TestSetFleetChangePrimary(t *testing.T) {
 	assert.False(t, a.isFleet())
 }
 
-func TestSetFleetFailedPrimaryChangeKeepsSet(t *testing.T) {
+func TestSetFleetFailedCurrentChangeKeepsSet(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta", "gamma")
 	e.dial(t)
 	runApp(t, e)
@@ -298,7 +298,7 @@ func TestSetFleetFailedPrimaryChangeKeepsSet(t *testing.T) {
 	}
 	assert.Equal(t, before, a.Config.FleetSelection())
 	assert.Equal(t, "alpha", a.Config.ActiveContextName())
-	assert.Same(t, sn.sessions["alpha"], a.Fleet().Primary())
+	assert.Same(t, sn.sessions["alpha"], a.currentSession())
 }
 
 // blockingDialer dials every context as usual but the blocked one, which waits
@@ -371,7 +371,7 @@ func TestSwitchContextIsASingleSelection(t *testing.T) {
 	runApp(t, e)
 	a := e.app
 
-	// Collapsing onto the primary needs no switch.
+	// Collapsing onto the current context needs no switch.
 	require.NoError(t, a.switchContext(cmd.NewInterpreter("pods @alpha"), false))
 	assert.Equal(t, []string{"alpha"}, names(a))
 	assert.Equal(t, []string{"alpha"}, a.Config.FleetSelection().Contexts)

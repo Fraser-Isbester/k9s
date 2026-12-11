@@ -18,7 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// errNoSession indicates the app has no primary session: it runs without a
+// errNoSession indicates the app has no session to act on: it runs without a
 // usable fleet, as in tests or before any cluster is reachable.
 var errNoSession = errors.New("no cluster is connected")
 
@@ -60,13 +60,15 @@ func (a *App) isFleet() bool {
 }
 
 // resolve maps a possibly cluster qualified row path to the session that owns
-// it and the plain ns/name path. An unqualified path belongs to the primary
-// session. An unknown cluster, or a session that has no connection, is an error,
-// and so is a group row, see client.GroupRowError.
+// it and the plain ns/name path. An unqualified path belongs to the current
+// context's session, or else to the only session there is: it never goes to
+// another cluster because the current one is unhealthy. An unknown cluster, or
+// a session that has no connection, is an error, and so is a group row, see
+// client.GroupRowError.
 func (a *App) resolve(path string) (*fleet.Session, string, error) {
 	if client.IsGroupFQN(path) {
 		// A row standing for several clusters has none to go to: it is never
-		// given to the primary.
+		// given to the current context.
 		return nil, client.GroupPath(path), &client.GroupRowError{ID: path}
 	}
 	cluster, plain := clusterOf(path)
@@ -76,8 +78,13 @@ func (a *App) resolve(path string) (*fleet.Session, string, error) {
 
 	var s *fleet.Session
 	if cluster == "" {
-		if s = a.fleet.Primary(); s == nil {
-			return nil, plain, errNoSession
+		if s = a.currentSession(); s == nil {
+			// A fleet of one has no other cluster this could be mistaken for.
+			if ss := a.fleet.Sessions(); len(ss) == 1 {
+				s = ss[0]
+			} else {
+				return nil, plain, errNoSession
+			}
 		}
 	} else {
 		var ok bool
@@ -165,20 +172,22 @@ func (a *App) accessorFor(gvr *client.GVR, path string) (dao.Accessor, rowRef, e
 	return acc, r, err
 }
 
-// primaryName returns the name of the primary cluster, blank if there is none.
-func (a *App) primaryName() string {
-	if s := a.primarySession(); s != nil {
+// currentName returns the name of the current context's cluster, blank if
+// there is none.
+func (a *App) currentName() string {
+	if s := a.currentSession(); s != nil {
 		return string(s.Name())
 	}
 
 	return ""
 }
 
-// isPrimaryPath returns true if a row path lives on the primary cluster.
-func (a *App) isPrimaryPath(path string) bool {
+// isCurrentPath returns true if a row path lives on the current context's
+// cluster.
+func (a *App) isCurrentPath(path string) bool {
 	cluster, _ := clusterOf(path)
 
-	return !client.IsGroupFQN(path) && (cluster == "" || cluster == a.primaryName())
+	return !client.IsGroupFQN(path) && (cluster == "" || cluster == a.currentName())
 }
 
 // notSupportedMsg is what a blocked action says.
@@ -186,16 +195,17 @@ func notSupportedMsg(action string) string {
 	return action + " is not supported across clusters yet"
 }
 
-// primaryOnly gates an action that can only run against the primary cluster.
+// currentOnly gates an action that can only run against the current context's
+// cluster.
 // It returns true if every path lives there. Otherwise it flashes an error and
 // returns false: the caller must then do nothing.
-func (a *App) primaryOnly(action string, paths ...string) bool {
+func (a *App) currentOnly(action string, paths ...string) bool {
 	if i := slices.IndexFunc(paths, client.IsGroupFQN); i >= 0 {
 		a.Flash().Err(&client.GroupRowError{ID: paths[i], Action: action})
 
 		return false
 	}
-	if !slices.ContainsFunc(paths, func(p string) bool { return !a.isPrimaryPath(p) }) {
+	if !slices.ContainsFunc(paths, func(p string) bool { return !a.isCurrentPath(p) }) {
 		return true
 	}
 	a.Flash().Err(errors.New(notSupportedMsg(action)))
@@ -293,10 +303,10 @@ func (a *App) groupByCluster(paths []string) []*pathGroup {
 		cluster, _ := clusterOf(p)
 		switch {
 		case client.IsGroupFQN(p):
-			// It is on no cluster, least of all on the primary's.
+			// It is on no cluster, least of all on the current context's.
 			cluster = client.GroupSep
 		case cluster == "":
-			cluster = a.primaryName()
+			cluster = a.currentName()
 		}
 		g, ok := idx[cluster]
 		if !ok {
@@ -319,7 +329,7 @@ func (g *pathGroup) label() string {
 	case g.ref.Context != "":
 		return g.ref.Context
 	default:
-		return "primary"
+		return "current context"
 	}
 }
 
@@ -467,7 +477,7 @@ func joinErrs(errs []error) string {
 
 // resMetaOf returns the resource metadata of a cluster, which is the app's if
 // the cluster is blank. A cluster that is not part of the fleet is an error:
-// what it holds is not what the primary knows.
+// what it holds is not what the current context knows.
 func (a *App) resMetaOf(cluster string) (*dao.Meta, error) {
 	if cluster == "" {
 		return a.resMeta(), nil
@@ -482,7 +492,7 @@ func (a *App) resMetaOf(cluster string) (*dao.Meta, error) {
 }
 
 // metaFor returns what a cluster knows of a resource. Without a cluster, the
-// primary has the first word, then the other clusters that are ready: a
+// current context has the first word, then the other clusters that are ready: a
 // resource, a custom one say, may be known to some of them only.
 func (a *App) metaFor(gvr *client.GVR, cluster string) (*metav1.APIResource, error) {
 	if cluster != "" {
@@ -535,9 +545,9 @@ func (a *App) crdGVR(cluster, crd string) (*client.GVR, error) {
 	return nil, fmt.Errorf("custom resource %q not found on cluster %q", crd, cluster)
 }
 
-// primaryTag names the primary cluster in fleet mode, for the title of a view
-// that only ever shows the primary. It is blank with a single cluster.
-func (a *App) primaryTag() string {
+// currentTag names the current context in fleet mode, for the title of a view
+// that only ever shows the current context's cluster. It is blank with a single cluster.
+func (a *App) currentTag() string {
 	if !a.multiCluster() {
 		return ""
 	}
@@ -545,8 +555,8 @@ func (a *App) primaryTag() string {
 	return a.clusterLabel("")
 }
 
-// primaryOnlyGVRs are the views that show the primary cluster only.
-var primaryOnlyGVRs = []*client.GVR{
+// singleClusterGVRs are the views that show the current context's cluster only.
+var singleClusterGVRs = []*client.GVR{
 	client.HmhGVR, client.WkGVR,
 	client.BeGVR, client.PolGVR, client.DirGVR, client.ScnGVR,
 }

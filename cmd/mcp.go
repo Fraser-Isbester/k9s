@@ -122,7 +122,7 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 		slog.Warn("Fail to load global/context configuration", slogs.Error, err)
 	}
 	sel := cfg.FleetSelection()
-	if sel.Primary == "" || len(sel.Contexts) == 0 {
+	if sel.Current == "" || len(sel.Contexts) == 0 {
 		return errors.New("no context to serve: set a current context, or pass --context, --contexts or --fleet")
 	}
 	for _, name := range allowed {
@@ -132,7 +132,7 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 	}
 	conn := cfg.GetConnection()
 	if conn == nil {
-		return fmt.Errorf("no connection for context %q", sel.Primary)
+		return fmt.Errorf("no connection for context %q", sel.Current)
 	}
 
 	auditor, err := tools.NewFileAuditor(f.auditLog)
@@ -152,14 +152,9 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 	defer fl.Close()
 	s, err := fl.Adopt(conn, nil)
 	if err != nil {
-		slog.Error("Unable to adopt the primary connection", slogs.Error, err)
-	} else {
-		if perr := fl.SetPrimary(s.Name()); perr != nil {
-			slog.Error("Unable to set the primary cluster", slogs.Error, perr)
-		}
-		if s.Health() == fleet.Ready {
-			s.Activate(cfg.ActiveNamespace())
-		}
+		slog.Error("Unable to adopt the current context's connection", slogs.Error, err)
+	} else if s.Health() == fleet.Ready {
+		s.Activate(cfg.ActiveNamespace())
 	}
 	others := slices.DeleteFunc(slices.Clone(sel.Contexts), func(c string) bool { return c == conn.ActiveContext() })
 	if derr := fl.Dial(ctx, others...); derr != nil {
@@ -173,7 +168,7 @@ func runMCP(ctx context.Context, f *mcpFlags) error {
 	}()
 
 	reg := tools.New(&tools.Options{
-		Fleet:         fl,
+		Fleet:         currentFleet{fl, fleet.ClusterName(conn.ActiveContext())},
 		ReadOnly:      cfg.IsReadOnlyFor,
 		Aliases:       func() map[string]string { return cfg.FleetSelection().Aliases },
 		RootNS:        cfg.K9s.IstioRootNamespace(),
@@ -247,4 +242,18 @@ func watchFleet(ctx context.Context, fl *fleet.Fleet) {
 			cancel()
 		}
 	}
+}
+
+// currentFleet is the fleet of the server, as the agent sees it: the context
+// the server runs on is its current one.
+type currentFleet struct {
+	*fleet.Fleet
+	current fleet.ClusterName
+}
+
+// Current returns the session of the current context, nil if it is not one.
+func (f currentFleet) Current() *fleet.Session {
+	s, _ := f.Get(f.current)
+
+	return s
 }

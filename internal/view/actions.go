@@ -218,7 +218,7 @@ func pluginAction(r Runner, p *config.Plugin) ui.ActionHandler {
 			return nil
 		}
 		if p.Dangerous {
-			// The menu follows the primary: the row's own context has the last word.
+			// The menu follows the current context: the row's own context has the last word.
 			if err := r.App().dangerousErr(p.Description, r.RowPath(path)); err != nil {
 				r.App().Flash().Err(err)
 				return nil

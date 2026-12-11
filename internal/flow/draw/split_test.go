@@ -21,14 +21,14 @@ func TestRenderWithSplitModesAndDrainedVsGap(t *testing.T) {
 				Basis:   flow.BasisRequests,
 				RPS:     flow.Some(100),
 				Share:   flow.Share{Frac: flow.Some(1.0)},
-				History: []flow.Measure{flow.Some(50), flow.Some(100), flow.Measure{}, flow.Some(0)},
+				History: []flow.Measure{flow.Some(50), flow.Some(100), {}, flow.Some(0)},
 			},
 			{
 				Cluster: flow.ClusterRef{Name: "beta"},
 				State:   flow.LaneLive,
 				Basis:   flow.BasisRequests,
 				RPS:     flow.Some(0),
-				History: []flow.Measure{flow.Some(10), flow.Some(0), flow.Measure{}, flow.Some(0)},
+				History: []flow.Measure{flow.Some(10), flow.Some(0), {}, flow.Some(0)},
 			},
 		},
 	}

@@ -11,9 +11,12 @@ import (
 	"github.com/derailed/k9s/internal/fleet"
 )
 
+// noneWord is what stands in for a list that has nothing in it.
+const noneWord = "none"
+
 // resolve finds the session of a cluster the model named. It is strict: a
 // blank, unknown, unconnected or unhealthy cluster is an error that names it,
-// and there is never a fall back to the primary cluster. A degraded cluster
+// and there is never a fall back to the current context's cluster. A degraded cluster
 // can be read, with a note, but not written.
 func (r *Registry) resolve(name string, write bool) (sess *fleet.Session, notes []string, err error) {
 	if strings.TrimSpace(name) == "" {
@@ -61,7 +64,7 @@ func (r *Registry) sessionOf(name string) (*fleet.Session, error) {
 
 func (r *Registry) known() string {
 	if r.o.Fleet == nil {
-		return "none"
+		return noneWord
 	}
 	var names []string
 	for _, s := range r.o.Fleet.Sessions() {
@@ -69,7 +72,7 @@ func (r *Registry) known() string {
 	}
 	slices.Sort(names)
 	if len(names) == 0 {
-		return "none"
+		return noneWord
 	}
 
 	return strings.Join(names, ", ")

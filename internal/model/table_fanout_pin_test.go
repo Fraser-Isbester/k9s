@@ -70,7 +70,7 @@ func TestFleetPinNeedsAFleet(t *testing.T) {
 
 	e = newFanEnv(t, "east", "west")
 	assert.True(t, e.table(client.PodGVR).FansOut(pinned(e.ctx(), "")), "a blank pin lists the whole fleet")
-	assert.False(t, e.table(client.PodGVR).FansOut(context.WithValue(pinned(context.Background(), "east"), internal.KeyFactory, e.fl.Primary().Factory())),
+	assert.False(t, e.table(client.PodGVR).FansOut(context.WithValue(pinned(context.Background(), "east"), internal.KeyFactory, e.fl.DefaultSession().Factory())),
 		"no fleet in the context")
 }
 
@@ -144,7 +144,7 @@ func TestFleetRoutedDeleteHitsOnlyTheRightCluster(t *testing.T) {
 	e := newFanEnv(t, "east", "west")
 	e.cc["east"].Add(pod("web"))
 	e.cc["west"].Add(pod("web"))
-	ctx := e.ctx() // The primary, east, is the context's factory.
+	ctx := e.ctx() // The current context, east, is the context's factory.
 	eastBefore := len(e.cc["east"].Requests())
 
 	require.NoError(t, e.table(client.PodGVR).Delete(ctx, client.ClusterFQN("west", "default/web"), nil, dao.DefaultGrace))
@@ -170,7 +170,7 @@ func TestFleetRoutedDeleteOfForeignPathNeverReachesAnyCluster(t *testing.T) {
 	before := len(e.cc["east"].Requests()) + len(e.cc["west"].Requests())
 
 	// Not routed: the factory of the context is east's, the path is west's.
-	f := e.fl.Primary().Factory()
+	f := e.fl.DefaultSession().Factory()
 	var p dao.Pod
 	p.Init(f, client.PodGVR)
 	err := p.Delete(context.Background(), client.ClusterFQN("west", "default/web"), nil, dao.DefaultGrace)
@@ -196,7 +196,7 @@ func TestFleetGroupRowNeverReachesAnyCluster(t *testing.T) {
 
 	// Not routed: the DAO is given the ID as it is.
 	var p dao.Pod
-	p.Init(e.fl.Primary().Factory(), client.PodGVR)
+	p.Init(e.fl.DefaultSession().Factory(), client.PodGVR)
 	require.ErrorIs(t, p.Delete(context.Background(), id, nil, dao.DefaultGrace), client.ErrGroupRow)
 
 	assert.Equal(t, before, len(e.cc["east"].Requests())+len(e.cc["west"].Requests()))

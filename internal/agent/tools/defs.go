@@ -150,7 +150,7 @@ func readTools() []*tool {
 	return []*tool{
 		{
 			name: toolListClusters,
-			desc: "List the clusters of this session: context name, alias, whether it is the primary, health, last error, whether it is read-only or writable, " +
+			desc: "List the clusters of this session: context name, alias, whether it is the current context, health, last error, whether it is read-only or writable, " +
 				"whether its changes are auto-approved, and the server version. Start here: every other tool needs a context name from this list.",
 			props:    props{},
 			describe: func(*args) (string, string) { return argClusters, "" },
@@ -310,7 +310,8 @@ func readTools() []*tool {
 			desc: "Run an instant or range PromQL query against one cluster or fan-out across multiple clusters. " +
 				`Pass "cluster" for one cluster, or "clusters" (e.g. ["*"] for all clusters). ` +
 				"Omit start for an instant query; pass start (RFC3339 or relative duration like 1h) for a range query. " +
-				"Clusters without Prometheus configured or reachable are reported cleanly per cluster.",
+				"Clusters without Prometheus configured or reachable are reported cleanly per cluster. " +
+				"A cluster on a metrics source shared with others refuses a query whose selectors lack its matchers, and names them.",
 			required: []string{"query"},
 			props: props{
 				argCluster:  sStr("Context name of one cluster to query. Omit when using clusters."),
@@ -331,8 +332,8 @@ func readTools() []*tool {
 		},
 		{
 			name: toolFleetMetrics,
-			desc: "Return a fast, concise fleet-wide summary of cluster health, metrics source status, CPU/memory load, " +
-				"and Prometheus telemetry across all clusters or a specified subset.",
+			desc: "Return a fast, concise fleet-wide summary of cluster health, metrics source status " +
+				"and Prometheus target counts across all clusters or a specified subset.",
 			props: props{
 				argClusters: sStrs(`Optional context names of clusters to summarize, or ["*"] for all fleet clusters. Default all.`, 1),
 			},

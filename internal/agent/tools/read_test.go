@@ -70,10 +70,10 @@ func TestListClusters(t *testing.T) {
 	}
 	assert.Equal(t, "live", byName["east"]["health"])
 	assert.Equal(t, "prod-e", byName["east"]["alias"])
-	assert.Equal(t, true, byName["east"]["primary"])
+	assert.Equal(t, true, byName["east"]["current"])
 	assert.Equal(t, "v1.30.0", byName["east"]["serverVersion"])
 	assert.Equal(t, false, byName["east"]["writable"], "writes are off")
-	assert.Equal(t, "failed", byName["dead"]["health"])
+	assert.Equal(t, "offline", byName["dead"]["health"])
 	assert.NotEmpty(t, byName["dead"]["error"])
 }
 
@@ -105,7 +105,7 @@ func TestStrictClusterResolution(t *testing.T) {
 		assert.Equal(t, tools.DecisionRefused, last.Decision, tc.name)
 		assert.Equal(t, tools.OutcomeRefused, last.Outcome, tc.name)
 	}
-	assert.Equal(t, before, e.requests("east"), "the primary was never asked: no fall back")
+	assert.Equal(t, before, e.requests("east"), "the current context was never asked: no fall back")
 }
 
 func TestInvalidArguments(t *testing.T) {

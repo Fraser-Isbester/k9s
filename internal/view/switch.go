@@ -26,7 +26,7 @@ func (a *App) swapConnection(name string) (*data.Context, error) {
 }
 
 // swapConnectionTo is swapConnection for a selection: the fleet is not
-// collapsed to the new primary but made to hold the selected contexts (see
+// collapsed to the new current context but made to hold the selected contexts (see
 // replaceFleet).
 func (a *App) swapConnectionTo(name string, sel *config.FleetSelection) (*data.Context, error) {
 	oldConn := a.Conn()

@@ -71,7 +71,7 @@ func TestDial(t *testing.T) {
 	ss := f.Sessions()
 	assert.Equal(t, []fleet.ClusterName{"east", "west", "north"}, sessionNames(ss))
 	assert.Equal(t, sessionNames(ss), sessionNames(f.Ready()))
-	assert.Equal(t, fleet.ClusterName("east"), f.Primary().Name())
+	assert.Equal(t, fleet.ClusterName("east"), f.DefaultSession().Name())
 
 	for i, s := range ss {
 		assert.Equal(t, fleet.Ready, s.Health())
@@ -101,12 +101,12 @@ func TestDial(t *testing.T) {
 func TestDialIsIdempotent(t *testing.T) {
 	f, cc := setup(t, fleet.Options{}, "east")
 	require.NoError(t, f.Dial(context.Background(), "east"))
-	s := f.Primary()
+	s := f.DefaultSession()
 	n := cc["east"].RequestCount("/")
 
 	require.NoError(t, f.Dial(context.Background(), "east", "east"))
 	assert.Equal(t, n, cc["east"].RequestCount("/"), "no second dial")
-	assert.Same(t, s, f.Primary())
+	assert.Same(t, s, f.DefaultSession())
 	assert.Len(t, f.Sessions(), 1)
 }
 
@@ -147,7 +147,7 @@ func TestDialUnknownContext(t *testing.T) {
 	assert.Contains(t, err.Error(), `"nope"`)
 	assert.Contains(t, err.Error(), `"nada"`)
 	assert.Empty(t, f.Sessions())
-	assert.Nil(t, f.Primary())
+	assert.Nil(t, f.DefaultSession())
 	assert.Zero(t, cc["east"].RequestCount("/"), "nothing is dialed on a typo")
 }
 
@@ -351,7 +351,7 @@ func TestAdopt(t *testing.T) {
 	assert.Same(t, conn, s.Conn())
 	assert.Same(t, fac, s.Factory())
 	assert.Equal(t, fleet.Ready, s.Health())
-	assert.Same(t, s, f.Primary())
+	assert.Same(t, s, f.DefaultSession())
 
 	_, err = f.Adopt(conn, fac)
 	require.Error(t, err, "already adopted")
@@ -362,21 +362,6 @@ func TestAdopt(t *testing.T) {
 	assert.Equal(t, n, cc["east"].RequestCount("/"))
 	assert.Equal(t, []fleet.ClusterName{"east", "west"}, sessionNames(f.Sessions()))
 	assert.Same(t, conn, s.Conn())
-}
-
-func TestPrimary(t *testing.T) {
-	f, _ := setup(t, fleet.Options{}, "east", "west")
-	assert.Nil(t, f.Primary())
-	require.NoError(t, f.Dial(context.Background(), "east", "west"))
-	assert.Equal(t, fleet.ClusterName("east"), f.Primary().Name())
-
-	require.NoError(t, f.SetPrimary("west"))
-	assert.Equal(t, fleet.ClusterName("west"), f.Primary().Name())
-	require.Error(t, f.SetPrimary("nope"))
-	assert.Equal(t, fleet.ClusterName("west"), f.Primary().Name())
-
-	f.Remove("west")
-	assert.Equal(t, fleet.ClusterName("east"), f.Primary().Name(), "falls back to the first session")
 }
 
 func TestRemoveAndClose(t *testing.T) {
@@ -420,7 +405,7 @@ func TestRemoveAndClose(t *testing.T) {
 func TestSessionCheck(t *testing.T) {
 	f, cc := setup(t, fleet.Options{FailAfter: 2}, "east")
 	require.NoError(t, f.Dial(context.Background(), "east"))
-	s := f.Primary()
+	s := f.DefaultSession()
 	assert.Equal(t, fleet.Ready, s.Check())
 
 	cc["east"].SetReachable(false)
@@ -463,7 +448,7 @@ func TestConcurrentAccessWhileDialing(t *testing.T) {
 					}
 				}
 				_ = f.Ready()
-				_ = f.Primary()
+				_ = f.DefaultSession()
 			}
 		}()
 	}

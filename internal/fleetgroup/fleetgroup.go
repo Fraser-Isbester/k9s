@@ -504,7 +504,7 @@ func (g *Grouper) markClusterStateChange(ci int, prev, next PartState, dirty map
 
 // ApplyRowDelta performs an O(C) single-row upsert for one cluster without
 // scanning other clusters or rebuilding unrelated groups.
-func (g *Grouper) ApplyRowDelta(cluster string, row model1.Row) Output {
+func (g *Grouper) ApplyRowDelta(cluster string, row *model1.Row) Output {
 	g.mx.Lock()
 	defer g.mx.Unlock()
 
@@ -520,11 +520,11 @@ func (g *Grouper) ApplyRowDelta(cluster string, row model1.Row) Output {
 		c.rows = make(map[string]model1.Row)
 	}
 	c.seen = true
-	if old, exists := c.rows[row.ID]; exists && sameRow(&old, &row) {
+	if old, exists := c.rows[row.ID]; exists && sameRow(&old, row) {
 		return Output{Header: g.lay.out}
 	}
 	dirty := make(map[string]struct{}, 1)
-	g.setRow(ci, &row, dirty)
+	g.setRow(ci, row, dirty)
 	c.ver++
 
 	return g.flush(dirty)
@@ -532,7 +532,7 @@ func (g *Grouper) ApplyRowDelta(cluster string, row model1.Row) Output {
 
 // DeleteRowDelta performs an O(C) single-row deletion for one cluster without
 // scanning other clusters or rebuilding unrelated groups.
-func (g *Grouper) DeleteRowDelta(cluster string, rowID string) Output {
+func (g *Grouper) DeleteRowDelta(cluster, rowID string) Output {
 	g.mx.Lock()
 	defer g.mx.Unlock()
 

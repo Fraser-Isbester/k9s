@@ -71,11 +71,11 @@ func TestResolveFleet(t *testing.T) {
 		err      string
 	}{
 		"single-current": {
-			want: config.FleetSelection{Contexts: []string{"ct-1-1"}, Primary: "ct-1-1"},
+			want: config.FleetSelection{Contexts: []string{"ct-1-1"}, Current: "ct-1-1"},
 		},
 		"single-context-flag": {
 			context: "ct-2-1",
-			want:    config.FleetSelection{Contexts: []string{"ct-2-1"}, Primary: "ct-2-1"},
+			want:    config.FleetSelection{Contexts: []string{"ct-2-1"}, Current: "ct-2-1"},
 		},
 		"both-flags": {
 			contexts: []string{"ct-1-1", "ct-1-2"},
@@ -96,28 +96,28 @@ func TestResolveFleet(t *testing.T) {
 		},
 		"adhoc-dedupe-trim": {
 			contexts: []string{" ct-1-2 ", "", "ct-2-1,ct-1-2", "  "},
-			want:     config.FleetSelection{Contexts: []string{"ct-1-2", "ct-2-1"}, Primary: "ct-1-2"},
+			want:     config.FleetSelection{Contexts: []string{"ct-1-2", "ct-2-1"}, Current: "ct-1-2"},
 			isFleet:  true,
 		},
-		"adhoc-primary-first-not-current": {
+		"adhoc-current-first-not-current": {
 			contexts: []string{"ct-2-1", "ct-1-1"},
-			want:     config.FleetSelection{Contexts: []string{"ct-2-1", "ct-1-1"}, Primary: "ct-2-1"},
+			want:     config.FleetSelection{Contexts: []string{"ct-2-1", "ct-1-1"}, Current: "ct-2-1"},
 			isFleet:  true,
 		},
-		"adhoc-primary-flag": {
+		"adhoc-current-flag": {
 			contexts: []string{"ct-1-1", "ct-2-1"},
 			context:  "ct-2-1",
-			want:     config.FleetSelection{Contexts: []string{"ct-1-1", "ct-2-1"}, Primary: "ct-2-1"},
+			want:     config.FleetSelection{Contexts: []string{"ct-1-1", "ct-2-1"}, Current: "ct-2-1"},
 			isFleet:  true,
 		},
-		"adhoc-primary-not-member": {
+		"adhoc-current-not-member": {
 			contexts: []string{"ct-1-1", "ct-2-1"},
 			context:  "ct-1-2",
 			err:      `--context "ct-1-2" is not a member`,
 		},
 		"adhoc-one": {
 			contexts: []string{"ct-2-1"},
-			want:     config.FleetSelection{Contexts: []string{"ct-2-1"}, Primary: "ct-2-1"},
+			want:     config.FleetSelection{Contexts: []string{"ct-2-1"}, Current: "ct-2-1"},
 		},
 		"adhoc-blank-only": {
 			contexts: []string{" ", ","},
@@ -128,7 +128,7 @@ func TestResolveFleet(t *testing.T) {
 			want: config.FleetSelection{
 				Name:     "prod",
 				Contexts: []string{"ct-1-2", "ct-2-1", "ct-1-1"},
-				Primary:  "ct-1-2",
+				Current:  "ct-1-2",
 				Aliases:  map[string]string{"ct-1-2": "two"},
 				Colors:   map[string]string{"ct-2-1": "orange"},
 			},
@@ -136,12 +136,12 @@ func TestResolveFleet(t *testing.T) {
 		},
 		"fleet-first-when-current-absent": {
 			fleet:   "other",
-			want:    config.FleetSelection{Name: "other", Contexts: []string{"ct-1-2", "ct-2-1"}, Primary: "ct-1-2"},
+			want:    config.FleetSelection{Name: "other", Contexts: []string{"ct-1-2", "ct-2-1"}, Current: "ct-1-2"},
 			isFleet: true,
 		},
 		"fleet-one": {
 			fleet: "solo",
-			want:  config.FleetSelection{Name: "solo", Contexts: []string{"ct-2-1"}, Primary: "ct-2-1"},
+			want:  config.FleetSelection{Name: "solo", Contexts: []string{"ct-2-1"}, Current: "ct-2-1"},
 		},
 		"fleet-empty": {
 			fleet: "empty",
@@ -160,7 +160,7 @@ func TestResolveFleet(t *testing.T) {
 			want: config.FleetSelection{
 				Name:     "selfal",
 				Contexts: []string{"ct-1-1", "ct-1-2"},
-				Primary:  "ct-1-1",
+				Current:  "ct-1-1",
 				Aliases:  map[string]string{"ct-1-1": "ct-1-1"},
 			},
 			isFleet: true,
@@ -182,7 +182,7 @@ func TestResolveFleet(t *testing.T) {
 			want: config.FleetSelection{
 				Name:     "hexhue",
 				Contexts: []string{"ct-1-1", "ct-1-2"},
-				Primary:  "ct-1-1",
+				Current:  "ct-1-1",
 				Colors:   map[string]string{"ct-1-1": "#ff8800", "ct-1-2": "dodgerblue"},
 			},
 			isFleet: true,
@@ -223,16 +223,16 @@ func TestResolveFleetNilFlags(t *testing.T) {
 
 	sel, err := cfg.ResolveFleet(nil, &genericclioptions.ConfigFlags{KubeConfig: &kc})
 	require.NoError(t, err)
-	assert.Equal(t, config.FleetSelection{Contexts: []string{"ct-1-1"}, Primary: "ct-1-1"}, sel)
+	assert.Equal(t, config.FleetSelection{Contexts: []string{"ct-1-1"}, Current: "ct-1-1"}, sel)
 }
 
 func TestFleetSelectionAccessor(t *testing.T) {
 	cfg := mock.NewMockConfig(t)
 	assert.Empty(t, cfg.FleetSelection().Contexts)
 
-	cfg.SetFleetSelection(config.FleetSelection{Contexts: []string{"a", "b"}, Primary: "a"})
+	cfg.SetFleetSelection(config.FleetSelection{Contexts: []string{"a", "b"}, Current: "a"})
 	assert.True(t, cfg.FleetSelection().IsFleet())
-	assert.Equal(t, "a", cfg.FleetSelection().Primary)
+	assert.Equal(t, "a", cfg.FleetSelection().Current)
 }
 
 func TestConfigFleetsRoundTrip(t *testing.T) {

@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <b>       Bars Only
- Primary: alpha                                    <shift-d> Drift
+ Current: alpha                                    <shift-d> Drift
  K9s Rev: ~ver                                     <enter>   Pods
  CPU:     0% (2/3)                                 <r>       Poll Now
  MEM:     0% (2/3)                                 <d>       Traffic

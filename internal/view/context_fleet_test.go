@@ -78,7 +78,7 @@ func TestContextViewFleetColumns(t *testing.T) {
 	rows := contextRows(t, c)
 	require.Len(t, rows, 4)
 	// NAME, CLUSTER, AUTHINFO, NAMESPACE, FLEET, HEALTH
-	assert.Equal(t, []string{"primary", "live"}, []string(rows["alpha"][4:]))
+	assert.Equal(t, []string{"member", "live"}, []string(rows["alpha"][4:]))
 	assert.Equal(t, []string{"member", "live"}, []string(rows["beta"][4:]))
 	assert.Equal(t, []string{"member", "live"}, []string(rows["gamma"][4:]))
 	assert.Equal(t, []string{"", ""}, []string(rows["delta"][4:]), "not a member")
@@ -89,7 +89,7 @@ func TestContextViewFleetColumns(t *testing.T) {
 		a.checkFleet(t.Context())
 	}
 	rows = contextRows(t, c)
-	assert.Equal(t, []string{"member", "failed"}, []string(rows["beta"][4:]))
+	assert.Equal(t, []string{"member", "offline"}, []string(rows["beta"][4:]))
 	assert.Equal(t, []string{"member", "live"}, []string(rows["gamma"][4:]))
 
 	e.clusters["beta"].SetReachable(true)
@@ -113,7 +113,7 @@ func TestContextViewColumnsOfMemberNotYetDialed(t *testing.T) {
 	c := newContextView(t, e)
 
 	rows := contextRows(t, c)
-	assert.Equal(t, []string{"primary", "live"}, []string(rows["alpha"][4:]))
+	assert.Equal(t, []string{"member", "live"}, []string(rows["alpha"][4:]))
 	assert.Equal(t, []string{"member", "connecting"}, []string(rows["beta"][4:]))
 }
 
@@ -165,12 +165,12 @@ func TestContextViewUseMarkedAsFleet(t *testing.T) {
 	uu := map[string]struct {
 		marked  []string
 		cursor  string
-		primary string
+		current string
 		ctxs    []string
 	}{
-		"cursor_is_primary":  {marked: []string{"alpha", "beta", "gamma"}, cursor: "gamma", primary: "gamma", ctxs: []string{"gamma", "alpha", "beta"}},
-		"current_is_primary": {marked: []string{"gamma", "alpha"}, cursor: "beta", primary: "alpha", ctxs: []string{"alpha", "gamma"}},
-		"first_is_primary":   {marked: []string{"gamma", "beta"}, cursor: "alpha", primary: "beta", ctxs: []string{"beta", "gamma"}},
+		"cursor_is_current":     {marked: []string{"alpha", "beta", "gamma"}, cursor: "gamma", current: "gamma", ctxs: []string{"gamma", "alpha", "beta"}},
+		"current_stays_current": {marked: []string{"gamma", "alpha"}, cursor: "beta", current: "alpha", ctxs: []string{"alpha", "gamma"}},
+		"first_is_current":      {marked: []string{"gamma", "beta"}, cursor: "alpha", current: "beta", ctxs: []string{"beta", "gamma"}},
 	}
 
 	for k, u := range uu {
@@ -200,8 +200,8 @@ func TestContextViewUseMarkedAsFleet(t *testing.T) {
 
 			sel := a.Config.FleetSelection()
 			assert.Equal(t, u.ctxs, sel.Contexts)
-			assert.Equal(t, u.primary, sel.Primary)
-			assert.Equal(t, u.primary, a.Config.ActiveContextName())
+			assert.Equal(t, u.current, sel.Current)
+			assert.Equal(t, u.current, a.Config.ActiveContextName())
 			assert.Empty(t, c.GetTable().MarkedItems(), "marks are spent")
 		})
 	}

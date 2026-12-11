@@ -12,7 +12,7 @@ import (
 	"github.com/derailed/k9s/internal/model"
 )
 
-// gpuMembers describes the clusters of the fleet to the GPU view, the primary
+// gpuMembers describes the clusters of the fleet to the GPU view, the current context
 // first. Without a fleet, it is the one cluster the app talks to.
 func (a *App) gpuMembers() []gpu.Member {
 	mm := a.meshMembers()

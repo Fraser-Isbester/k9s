@@ -100,7 +100,7 @@ func (realClock) After(d time.Duration) (c <-chan time.Time, stop func()) {
 
 // FlowEnv is what the flow model needs of the application.
 type FlowEnv struct {
-	// Members lists the clusters of the fleet, the primary first.
+	// Members lists the clusters of the fleet, the current context first.
 	Members func() []FlowCluster
 	// Settings tell how often and from which series to sample.
 	Settings client.TrafficSpec

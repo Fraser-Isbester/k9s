@@ -686,12 +686,12 @@ func TestFlowCommandSelectsTheContextsItNames(t *testing.T) {
 		assert.Equal(t, []string{"alpha", "gamma"}, names(a))
 	})
 
-	// The service is not the namespace to go to on the new primary.
-	t.Run("with another primary", func(t *testing.T) {
+	// The service is not the namespace to go to on the new current context.
+	t.Run("with another current context", func(t *testing.T) {
 		a.gotoResource("flow shop/web @beta,gamma", "", true, true)
 
 		waitReady(t, a, 2)
-		assert.Equal(t, []string{"gamma", "beta"}, names(a), "alpha left: gamma, a member already, is the primary")
+		assert.Equal(t, []string{"gamma", "beta"}, names(a), "alpha left: gamma, a member already, is the current context")
 		assert.NotContains(t, a.Config.ActiveNamespace(), "web")
 		f, ok := a.Content.Top().(*Flow)
 		require.True(t, ok, "%T", a.Content.Top())
@@ -723,7 +723,7 @@ func TestRefusedFlowCommandChangesNothing(t *testing.T) {
 		assert.Equal(t, view, a.Config.ActiveView())
 	})
 
-	t.Run("no namespace on the new primary", func(t *testing.T) {
+	t.Run("no namespace on the new current context", func(t *testing.T) {
 		e := newFleetAppOf(t, false, noKubeconfigNamespace, "alpha", "beta", "gamma")
 		flashes := runApp(t, e)
 		a := e.app
@@ -745,9 +745,9 @@ func TestRefusedFlowCommandChangesNothing(t *testing.T) {
 	})
 }
 
-// A service named alone is of the namespace the new primary is switched to:
+// A service named alone is of the namespace the new current context is switched to:
 // the one saved for it, not the one active before.
-func TestFlowCommandTakesTheNamespaceOfTheNewPrimary(t *testing.T) {
+func TestFlowCommandTakesTheNamespaceOfTheNewCurrentContext(t *testing.T) {
 	e := newFleetAppOf(t, false, noKubeconfigNamespace, "alpha", "beta", "gamma")
 	runApp(t, e)
 	a := e.app
@@ -793,19 +793,19 @@ func TestRefusedFlowCommandTellsNothingOfTheMesh(t *testing.T) {
 	}
 }
 
-// A member that is made the primary keeps the namespace that is active: a
+// A member that becomes the current context keeps the namespace that is active: a
 // service named alone is of that one, not of the one saved for the member.
-func TestFlowCommandKeepsTheNamespaceOfAPromotedMember(t *testing.T) {
+func TestFlowCommandKeepsTheNamespaceWhenTheCurrentContextMoves(t *testing.T) {
 	for _, saved := range []string{client.DefaultNamespace, client.NamespaceAll} {
 		t.Run(saved, func(t *testing.T) {
-			e := newFleetAppOf(t, true, noKubeconfigNamespace, "alpha", "beta")
+			e := newFleetAppOf(t, true, noKubeconfigNamespace, "alpha", "beta", "gamma")
 			e.dial(t)
 			runApp(t, e)
 			a := e.app
 			require.NoError(t, a.Config.SetActiveNamespace("shop"))
 			saveNamespaceOf(t, a, "beta", saved)
 
-			a.gotoResource("flow web @^beta", "", true, true)
+			a.gotoResource("flow web @-alpha", "", true, true)
 
 			assert.Equal(t, "beta", a.Config.ActiveContextName())
 			assert.Equal(t, "shop", a.Config.ActiveNamespace())

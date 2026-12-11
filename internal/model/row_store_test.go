@@ -51,9 +51,9 @@ func (testPodRenderer) Healthy(context.Context, any) error { return nil }
 
 func (testPodRenderer) SetViewSetting(*config.ViewSetting) {}
 
-func makeTestPod(ns, name string, created time.Time) *unstructured.Unstructured {
+func makeTestPod(name string, created time.Time) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{}
-	u.SetNamespace(ns)
+	u.SetNamespace("default")
 	u.SetName(name)
 	u.SetCreationTimestamp(metav1.NewTime(created))
 	return u
@@ -67,7 +67,7 @@ func TestRowStoreSingleClusterCoalescedEvents(t *testing.T) {
 		mu    sync.Mutex
 		snaps []*model.TableSnapshot
 	)
-	rs := model.NewRowStore(model.Scope{
+	rs := model.NewRowStore(&model.Scope{
 		GVR:       client.PodGVR,
 		Namespace: client.NamespaceAll,
 		Clusters:  []string{"c1"},
@@ -87,8 +87,8 @@ func TestRowStoreSingleClusterCoalescedEvents(t *testing.T) {
 	defer rs.Stop()
 
 	now := time.Now().Add(-5 * time.Minute)
-	p1 := makeTestPod("default", "pod-1", now)
-	p2 := makeTestPod("default", "pod-2", now)
+	p1 := makeTestPod("pod-1", now)
+	p2 := makeTestPod("pod-2", now)
 
 	// Push coalesced events + cluster live state.
 	rs.PushBatch([]model.ObjectEvent{
@@ -118,7 +118,7 @@ func TestRowStoreMultiClusterFleetSyncStatusAndStale(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	rs := model.NewRowStore(model.Scope{
+	rs := model.NewRowStore(&model.Scope{
 		GVR:       client.PodGVR,
 		Namespace: client.NamespaceAll,
 		Clusters:  []string{"c1", "c2", "c3"},
@@ -129,8 +129,8 @@ func TestRowStoreMultiClusterFleetSyncStatusAndStale(t *testing.T) {
 
 	now := time.Now().Add(-2 * time.Minute)
 	rs.PushBatch([]model.ObjectEvent{
-		{Cluster: "c1", Key: "default/p1", Kind: model.EventAdd, Object: makeTestPod("default", "p1", now)},
-		{Cluster: "c2", Key: "default/p2", Kind: model.EventAdd, Object: makeTestPod("default", "p2", now)},
+		{Cluster: "c1", Key: "default/p1", Kind: model.EventAdd, Object: makeTestPod("p1", now)},
+		{Cluster: "c2", Key: "default/p2", Kind: model.EventAdd, Object: makeTestPod("p2", now)},
 	})
 	rs.SetClusterState("c1", model.ClusterOK, nil)
 	rs.SetClusterState("c2", model.ClusterStale, errors.New("timeout"))

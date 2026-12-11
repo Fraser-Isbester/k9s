@@ -79,7 +79,7 @@ func TestPortForwardStartsOnRowCluster(t *testing.T) {
 	assert.Zero(t, pfDials(e.a), "alpha was never asked to forward")
 	assert.False(t, forwardedOn(t, e, cA))
 
-	// A pod of the same name on the primary forwards on another port, side by side.
+	// A pod of the same name on the current context forwards on another port, side by side.
 	require.NoError(t, startFwdCB(b, pathOf(cA, "default/web"), tunnel(freePort(t))))
 	eventually(t, "alpha dialed", func() bool { return forwardedOn(t, e, cA) && pfDials(e.a) == 1 })
 	assert.Equal(t, 1, pfDials(e.b))

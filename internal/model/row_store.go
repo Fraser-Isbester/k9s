@@ -46,28 +46,6 @@ type WatchEventSubscriber interface {
 	SubscribeEvents(gvr *client.GVR, ns string, fn func(watch.ObjectEvent)) (cancel func(), err error)
 }
 
-// BindWatchFactory subscribes the RowStore to a watch.Factory's ObjectEvent stream
-// for the given cluster, translating watch.ObjectEvent into coalesced RowStore deltas.
-func (rs *RowStore) BindWatchFactory(cluster string, sub WatchEventSubscriber) (func(), error) {
-	return sub.SubscribeEvents(rs.scope.GVR, rs.scope.Namespace, func(ev watch.ObjectEvent) {
-		var kind EventKind
-		switch ev.Type {
-		case watch.EventAdd:
-			kind = EventAdd
-		case watch.EventUpdate:
-			kind = EventUpdate
-		case watch.EventDelete:
-			kind = EventDelete
-		}
-		rs.Push(ObjectEvent{
-			Cluster: cluster,
-			Key:     ev.Key,
-			Kind:    kind,
-			Object:  ev.Object,
-		})
-	})
-}
-
 // Scope unifies single-cluster and multi-cluster table views:
 // a single cluster is simply a 1-element fleet.
 type Scope struct {
@@ -82,7 +60,7 @@ type Scope struct {
 }
 
 // IsFleet reports whether this scope spans multiple clusters or is explicitly qualified.
-func (s Scope) IsFleet() bool {
+func (s *Scope) IsFleet() bool {
 	return s.Qualified || len(s.Clusters) > 1
 }
 
@@ -125,6 +103,8 @@ type RowStore struct {
 	data         *model1.TableData
 	header       model1.Header
 	clusterState map[string]ClusterStatus
+	// ids is the id each object was rendered with, by its key. Owned by the writer.
+	ids          map[objKey]string
 	clusterOrder []string
 	version      uint64
 	lastDeltaAt  time.Time
@@ -134,7 +114,7 @@ type RowStore struct {
 // NewRowStore creates a RowStore for the given unified Scope and Renderer.
 // An initial snapshot with Syncing: true is published immediately so callers
 // can read Snapshot() / SyncStatus() without blocking.
-func NewRowStore(scope Scope, renderer model1.Renderer, onSnapshot func(*TableSnapshot, TableChange)) *RowStore {
+func NewRowStore(scope *Scope, renderer model1.Renderer, onSnapshot func(*TableSnapshot, TableChange)) *RowStore {
 	td := model1.NewTableData(scope.GVR)
 	td.Reset(scope.Namespace)
 	var hdr model1.Header
@@ -160,7 +140,7 @@ func NewRowStore(scope Scope, renderer model1.Renderer, onSnapshot func(*TableSn
 
 	st, staleSet := syncStatusFromClusters(statuses, time.Time{})
 	rs := &RowStore{
-		scope:        scope,
+		scope:        *scope,
 		renderer:     renderer,
 		hold:         2 * time.Second,
 		queue:        make(map[objKey]ObjectEvent),
@@ -181,6 +161,28 @@ func NewRowStore(scope Scope, renderer model1.Renderer, onSnapshot func(*TableSn
 	})
 
 	return rs
+}
+
+// BindWatchFactory subscribes the RowStore to a watch.Factory's ObjectEvent stream
+// for the given cluster, translating watch.ObjectEvent into coalesced RowStore deltas.
+func (rs *RowStore) BindWatchFactory(cluster string, sub WatchEventSubscriber) (func(), error) {
+	return sub.SubscribeEvents(rs.scope.GVR, rs.scope.Namespace, func(ev watch.ObjectEvent) {
+		var kind EventKind
+		switch ev.Type {
+		case watch.EventAdd:
+			kind = EventAdd
+		case watch.EventUpdate:
+			kind = EventUpdate
+		case watch.EventDelete:
+			kind = EventDelete
+		}
+		rs.Push(ObjectEvent{
+			Cluster: cluster,
+			Key:     ev.Key,
+			Kind:    kind,
+			Object:  ev.Object,
+		})
+	})
 }
 
 // Start launches the single-writer goroutine. It never blocks on network/cache sync.
@@ -309,11 +311,19 @@ func (rs *RowStore) applyBatch(evs []ObjectEvent, sts []clusterStateUpdate) {
 	)
 	for i := range evs {
 		ev := &evs[i]
+		ok := objKey{cluster: ev.Cluster, key: ev.Key}
 		if ev.Kind == EventDelete {
-			id := ev.Key
-			if qualified && ev.Cluster != "" {
-				id = client.ClusterFQN(ev.Cluster, id)
+			// The row is deleted by the id it was rendered with, which is not
+			// always its key: a namespace is "team" to its informer and
+			// "-/team" to its renderer.
+			id, known := rs.ids[ok]
+			if !known {
+				id = ev.Key
+				if qualified && ev.Cluster != "" {
+					id = client.ClusterFQN(ev.Cluster, id)
+				}
 			}
+			delete(rs.ids, ok)
 			deleted = append(deleted, id)
 			continue
 		}
@@ -335,6 +345,10 @@ func (rs *RowStore) applyBatch(evs []ObjectEvent, sts []clusterStateUpdate) {
 			row.ID = client.ClusterFQN(ev.Cluster, row.ID)
 			row.Cluster = ev.Cluster
 		}
+		if rs.ids == nil {
+			rs.ids = make(map[objKey]string)
+		}
+		rs.ids[ok] = row.ID
 		upserts = append(upserts, row)
 	}
 
@@ -353,23 +367,7 @@ func (rs *RowStore) applyBatch(evs []ObjectEvent, sts []clusterStateUpdate) {
 		}
 	}
 
-	stateChanged := false
-	for _, su := range sts {
-		prev, exists := rs.clusterState[su.cluster]
-		if !exists {
-			rs.clusterOrder = append(rs.clusterOrder, su.cluster)
-		}
-		next := ClusterStatus{
-			Cluster:   su.cluster,
-			State:     su.state,
-			Err:       su.err,
-			FetchedAt: now,
-		}
-		if !exists || !prev.same(&next) {
-			rs.clusterState[su.cluster] = next
-			stateChanged = true
-		}
-	}
+	stateChanged := rs.applyClusterStates(sts, now)
 
 	if len(changed) == 0 && len(removed) == 0 && !stateChanged {
 		return
@@ -395,6 +393,30 @@ func (rs *RowStore) applyBatch(evs []ObjectEvent, sts []clusterStateUpdate) {
 	if rs.onSnapshot != nil {
 		rs.onSnapshot(snap, TableChange{Changed: changed, Deleted: removed})
 	}
+}
+
+// applyClusterStates records the cluster states a batch carries and reports
+// whether any of them differs from what was known.
+func (rs *RowStore) applyClusterStates(sts []clusterStateUpdate, now time.Time) bool {
+	changed := false
+	for _, su := range sts {
+		prev, exists := rs.clusterState[su.cluster]
+		if !exists {
+			rs.clusterOrder = append(rs.clusterOrder, su.cluster)
+		}
+		next := ClusterStatus{
+			Cluster:   su.cluster,
+			State:     su.state,
+			Err:       su.err,
+			FetchedAt: now,
+		}
+		if !exists || !prev.same(&next) {
+			rs.clusterState[su.cluster] = next
+			changed = true
+		}
+	}
+
+	return changed
 }
 
 func withSingleClusterCol(h model1.Header) model1.Header {

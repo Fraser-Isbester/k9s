@@ -423,7 +423,7 @@ func TestAgentPanelOverTheRealLoop(t *testing.T) {
 				assert.Equal(t, "beta", last["cluster"])
 			})
 
-			t.Run("an unreachable cluster is refused by name, never the primary", func(t *testing.T) {
+			t.Run("an unreachable cluster is refused by name, never the current context", func(t *testing.T) {
 				e.b.SetReachable(false)
 				defer e.b.SetReachable(true)
 				before := count(e.a, http.MethodGet, "/deployments")

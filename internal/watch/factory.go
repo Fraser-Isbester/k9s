@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	di "k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/tools/cache"
 )
 
 const (
@@ -152,7 +153,7 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 		return oo, err
 	}
 
-	f.waitForCacheSync(ns)
+	waitForInformer(inf)
 	if client.IsClusterScoped(ns) {
 		return inf.Lister().List(lbls)
 	}
@@ -197,7 +198,7 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 		return o, err
 	}
 	if wait {
-		f.waitForCacheSync(ns)
+		waitForInformer(inf)
 		if inf.Informer().HasSynced() {
 			return fromCache()
 		}
@@ -218,7 +219,7 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 
 // WaitForCacheSyncContext waits for the informer cache for ns (or the
 // cluster-wide cache backing it) to sync, returning early when ctx is
-// cancelled or the factory is terminated. It never holds f.mx while waiting.
+// canceled or the factory is terminated. It never holds f.mx while waiting.
 func (f *Factory) WaitForCacheSyncContext(ctx context.Context, ns string) bool {
 	if client.IsClusterWide(ns) {
 		ns = client.BlankNamespace
@@ -265,10 +266,14 @@ func (f *Factory) WaitForCacheSyncContext(ctx context.Context, ns string) bool {
 	return true
 }
 
-func (f *Factory) waitForCacheSync(ns string) {
+// waitForInformer gives the informer that is read a moment to sync. It is the
+// informer that is waited for, not a factory of its namespace: resources of a
+// namespace may be on different factories, and another one being synced says
+// nothing of this one.
+func waitForInformer(inf informers.GenericInformer) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultWaitTime)
 	defer cancel()
-	f.WaitForCacheSyncContext(ctx, ns)
+	cache.WaitForCacheSync(ctx.Done(), inf.Informer().HasSynced)
 }
 
 // WaitForCacheSync waits for all factories to update their cache.
@@ -483,6 +488,8 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 				delete(f.nsStops, evict)
 			}
 			delete(f.factories, evict)
+			// Its subscriptions went with it: whoever watches rebinds.
+			f.gen.Add(1)
 		}
 		f.nsStops[ns] = make(chan struct{})
 		f.nsLRU = append(f.nsLRU, ns)

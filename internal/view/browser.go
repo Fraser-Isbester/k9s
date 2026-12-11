@@ -123,7 +123,7 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetReadOnly(b.app.Config.IsReadOnly())
 	b.SetNoIcon(b.app.Config.K9s.UI.NoIcons)
 	b.SetFullGVR(b.app.Config.K9s.UI.UseFullGVRTitle)
-	if slices.Contains(primaryOnlyGVRs, b.GVR()) {
+	if slices.Contains(singleClusterGVRs, b.GVR()) {
 		b.SetClusterTag(b.clusterTag)
 	}
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
@@ -216,13 +216,13 @@ func (b *Browser) SetInstance(path string) {
 }
 
 // clusterTag names the cluster a view that lists one cluster only is about: the
-// one it is pinned to, else the primary.
+// one it is pinned to, else the current context.
 func (b *Browser) clusterTag() string {
 	if pin := b.Pin(); pin != "" && b.app.multiCluster() {
 		return b.app.clusterLabel(pin)
 	}
 
-	return b.app.primaryTag()
+	return b.app.currentTag()
 }
 
 // pinTo pins the view to a cluster: the table lists that cluster only, and
@@ -388,7 +388,7 @@ func (b *Browser) prepareContext() context.Context {
 
 // hasMetrics tells if the table has CPU and MEM columns worth showing. A table
 // merged across clusters has them if any cluster it lists has metrics, each row
-// being rendered with its own cluster's: it is not up to the primary alone.
+// being rendered with its own cluster's: it is not up to the current context alone.
 func (b *Browser) hasMetrics() bool {
 	if pin := b.Pin(); pin != "" && b.app.fleet != nil {
 		if s, ok := b.app.fleet.Get(fleet.ClusterName(pin)); ok && s.Conn() != nil {
@@ -1030,7 +1030,7 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 			b.refresh()
 			return
 		}
-		if !b.app.primaryOnly("delete", selections...) {
+		if !b.app.currentOnly("delete", selections...) {
 			return
 		}
 		b.ShowDeleted()

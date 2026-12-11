@@ -11,6 +11,9 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 )
 
+// offlineWord is what a cluster that cannot be reached is called on screen.
+const offlineWord = "offline"
+
 // SyncStatus summarizes the real-time fleet/cluster sync state of a Table or RowStore.
 // It is embedded in immutable TableSnapshot values so the UI can read it lock-free.
 type SyncStatus struct {
@@ -50,7 +53,7 @@ func (s SyncStatus) Summary() string {
 		case s.StaleClusters > 0:
 			return "stale"
 		case s.OfflineClusters > 0:
-			return "offline"
+			return offlineWord
 		default:
 			return "live"
 		}
@@ -69,14 +72,14 @@ func (s SyncStatus) Summary() string {
 		parts = append(parts, fmt.Sprintf("%d stale", s.StaleClusters))
 	}
 	if s.OfflineClusters > 0 {
-		parts = append(parts, fmt.Sprintf("%d offline", s.OfflineClusters))
+		parts = append(parts, fmt.Sprintf("%d "+offlineWord, s.OfflineClusters))
 	}
 
 	return strings.Join(parts, " · ")
 }
 
 // syncStatusFromClusters computes SyncStatus and a StaleSet from per-cluster statuses.
-func syncStatusFromClusters(statuses []ClusterStatus, lastDelta time.Time) (SyncStatus, map[string]struct{}) {
+func syncStatusFromClusters(statuses []ClusterStatus, lastDelta time.Time) (status SyncStatus, stale map[string]struct{}) {
 	st := SyncStatus{
 		TotalClusters: len(statuses),
 		LastDeltaAt:   lastDelta,

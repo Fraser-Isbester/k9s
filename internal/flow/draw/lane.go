@@ -152,14 +152,14 @@ func (r *renderer) noShare(l *flow.Lane) string {
 func (r *renderer) unavailable(y int, l *flow.Lane) {
 	c := r.cols
 	st := r.fg(r.p.Pending)
-	word := "pending"
+	word := pendingWord
 	switch l.State {
 	case flow.LaneDown:
-		word, st = "down", r.fg(r.p.Err)
+		word, st = downWord, r.fg(r.p.Err)
 	case flow.LaneNoData:
-		word = "no data"
+		word = noDataWord
 	case flow.LaneFailed:
-		word, st = "failed", r.fg(r.p.Err)
+		word, st = failedWord, r.fg(r.p.Err)
 	default:
 	}
 	avail := c.right - c.bar.x
@@ -345,5 +345,12 @@ func (r *renderer) cell(x, y, lane, pod int) {
 	r.mark(image.Rect(x, y, x+1, y+1), Hit{Lane: lane, Pod: pod})
 }
 
-// staleWord is what a lane that is not live any more is called on screen.
-const staleWord = "stale"
+// The words a lane that has no numbers, or is not live any more, is called on
+// screen.
+const (
+	staleWord   = "stale"
+	pendingWord = "pending"
+	downWord    = "down"
+	noDataWord  = "no data"
+	failedWord  = "failed"
+)

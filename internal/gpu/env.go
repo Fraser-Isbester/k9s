@@ -51,7 +51,7 @@ type Member struct {
 
 // Env is what the GPU model needs of the app.
 type Env struct {
-	// Members lists the clusters, the primary first.
+	// Members lists the clusters, the current context first.
 	Members func() []Member
 	// Timeout bounds what is asked of each cluster. DefaultTimeout if zero.
 	Timeout time.Duration

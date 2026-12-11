@@ -139,7 +139,7 @@ func newBenchEnv(tb testing.TB, names ...string) *benchEnv {
 
 func (e *benchEnv) ctx() context.Context {
 	ctx := context.WithValue(context.Background(), internal.KeyFleet, e.fl)
-	ctx = context.WithValue(ctx, internal.KeyFactory, e.fl.Primary().Factory())
+	ctx = context.WithValue(ctx, internal.KeyFactory, e.fl.DefaultSession().Factory())
 	ctx = context.WithValue(ctx, internal.KeyFields, "")
 
 	return context.WithValue(ctx, internal.KeyWithMetrics, false)

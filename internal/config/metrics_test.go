@@ -233,7 +233,7 @@ func TestSaveFleetKeepsItsMetricsBinding(t *testing.T) {
 	useConfigFile(t)
 	cfg := metricsConfig(t, metricsYAML)
 
-	require.NoError(t, cfg.SaveFleet("f", config.FleetSelection{Contexts: []string{"ct-1-1", "ct-1-3"}, Primary: "ct-1-1"}))
+	require.NoError(t, cfg.SaveFleet("f", config.FleetSelection{Contexts: []string{"ct-1-1", "ct-1-3"}, Current: "ct-1-1"}))
 	f, ok := cfg.FleetDef("f")
 	require.True(t, ok)
 	assert.Equal(t, []string{"ct-1-1", "ct-1-3"}, f.Contexts)

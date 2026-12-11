@@ -136,7 +136,7 @@ func GroupPath(id string) string {
 
 // ErrGroupRow is what acting on a row that stands for several clusters yields:
 // there is no cluster to route such a row to, and it is never given to the
-// primary.
+// current context.
 var ErrGroupRow = errors.New("row stands for several clusters")
 
 // GroupRowError is the error of acting on the group row of ID. It is ErrGroupRow.
