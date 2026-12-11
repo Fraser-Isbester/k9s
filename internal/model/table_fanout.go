@@ -22,6 +22,7 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 var (
@@ -656,20 +657,11 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	}
 	meta.Renderer.SetViewSetting(vs)
 
-	oo, err := t.list(ctx, meta.DAO)
+	oo, err := listWhole(ctx, factory, t.gvr, t.listNamespace(), func() ([]runtime.Object, error) {
+		return t.list(ctx, meta.DAO)
+	})
 	if err != nil {
 		return fetched{err: err, denied: isDenied(err)}
-	}
-	// A cache that is still filling was read in part: its rows are not what
-	// the cluster holds, and none is not a cluster without the object. It is
-	// waited for, for as long as the listing may take, and read again.
-	if lns := t.listNamespace(); !cacheSynced(factory, t.gvr, lns) {
-		if !awaitCache(ctx, factory, t.gvr, lns) {
-			return fetched{err: errNotSynced}
-		}
-		if oo, err = t.list(ctx, meta.DAO); err != nil {
-			return fetched{err: err, denied: isDenied(err)}
-		}
 	}
 	var rc *model1.RenderCache
 	if cr.busy.TryLock() {
@@ -694,29 +686,56 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 // errNotSynced tells that the cache of a cluster did not fill in time.
 var errNotSynced = errors.New("the cluster is still loading")
 
-// cacheSynced tells if the cache a listing of ns read the resource from holds
-// all of it. A resource that is read from no cache is as synced as it gets.
-func cacheSynced(f dao.Factory, gvr *client.GVR, ns string) bool {
-	s, ok := f.(interface {
-		ReadSynced(gvr *client.GVR, ns string) bool
-	})
+// listWhole lists a resource of one cluster, and takes no cache that is
+// still filling for all the cluster holds: its rows are not the cluster's, and
+// none is not a cluster without the object. Such a cache is waited for, for as
+// long as the listing may take, and read again. What is read from no cache is
+// as whole as it gets.
+func listWhole(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string, list func() ([]runtime.Object, error)) ([]runtime.Object, error) {
+	// Asked before the read: a cache that syncs while it is read was not read
+	// whole, and would pass for synced if asked only after.
+	_, whole := readState(f, gvr, ns)
+	oo, err := list()
+	if err != nil {
+		return nil, err
+	}
+	if read, synced := readState(f, gvr, ns); !read || whole && synced {
+		return oo, nil
+	}
+	if !awaitCache(ctx, f, gvr, ns) {
+		return nil, errNotSynced
+	}
 
-	return !ok || s.ReadSynced(gvr, ns)
+	return list()
+}
+
+// readState tells if a listing of ns read the resource from a cache, and if
+// that cache is synced.
+func readState(f dao.Factory, gvr *client.GVR, ns string) (read, synced bool) {
+	s, ok := f.(interface {
+		ReadState(gvr *client.GVR, ns string) (bool, bool)
+	})
+	if !ok {
+		return false, false
+	}
+
+	return s.ReadState(gvr, ns)
 }
 
 // awaitCache waits for the cache of a resource to sync, until ctx ends.
 func awaitCache(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string) bool {
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
-	for !cacheSynced(f, gvr, ns) {
+	for {
+		if read, synced := readState(f, gvr, ns); !read || synced {
+			return true
+		}
 		select {
 		case <-ctx.Done():
 			return false
 		case <-tick.C:
 		}
 	}
-
-	return true
 }
 
 func isDenied(err error) bool {

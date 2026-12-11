@@ -90,17 +90,17 @@ func TestReadSyncedIsOfWhatWasListed(t *testing.T) {
 	f := NewFactory(dynConn{dial: dial})
 	t.Cleanup(f.Terminate)
 
-	assert.True(t, f.ReadSynced(client.RsGVR, "ns1"), "a resource that was never listed has no cache to wait for")
+	assert.True(t, readSynced(f, "ns1"), "a resource that was never listed has no cache to wait for")
 	f.mx.RLock()
 	assert.Empty(t, f.factories, "asking creates no informer")
 	f.mx.RUnlock()
 
 	_, err := f.List(client.RsGVR, "ns1", false, labels.Everything())
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return f.ReadSynced(client.RsGVR, "ns1") }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return readSynced(f, "ns1") }, 5*time.Second, 5*time.Millisecond)
 
 	f.Terminate()
-	assert.True(t, f.ReadSynced(client.RsGVR, "ns1"), "what a terminated factory read is forgotten")
+	assert.True(t, readSynced(f, "ns1"), "what a terminated factory read is forgotten")
 }
 
 func TestReadSyncedAsksOnlyTheListedNamespace(t *testing.T) {
@@ -115,9 +115,9 @@ func TestReadSyncedAsksOnlyTheListedNamespace(t *testing.T) {
 	stuck := di.NewDynamicSharedInformerFactory(dial, 0).ForResource(client.RsGVR.GVR())
 	require.True(t, f.noteRead(client.RsGVR, "ns1", stuck, f.gen.Load()))
 
-	assert.False(t, f.ReadSynced(client.RsGVR, "ns1"))
-	assert.True(t, f.ReadSynced(client.RsGVR, "ns2"), "a namespace that cannot fill holds no other back")
-	assert.True(t, f.ReadSynced(client.RsGVR, client.NamespaceAll))
+	assert.False(t, readSynced(f, "ns1"))
+	assert.True(t, readSynced(f, "ns2"), "a namespace that cannot fill holds no other back")
+	assert.True(t, readSynced(f, client.NamespaceAll))
 }
 
 func TestStoppedInformerIsNotNotedAsRead(t *testing.T) {
@@ -135,10 +135,17 @@ func TestStoppedInformerIsNotNotedAsRead(t *testing.T) {
 	f.Terminate()
 
 	assert.False(t, f.noteRead(client.RsGVR, "ns1", inf, gen))
-	assert.True(t, f.ReadSynced(client.RsGVR, "ns1"), "an informer that will never sync holds no listing back")
+	assert.True(t, readSynced(f, "ns1"), "an informer that will never sync holds no listing back")
 
 	// The read is taken again, and notes an informer that lives.
 	_, err = f.List(client.RsGVR, "ns1", false, labels.Everything())
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return f.ReadSynced(client.RsGVR, "ns1") }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return readSynced(f, "ns1") }, 5*time.Second, 5*time.Millisecond)
+}
+
+// readSynced tells if nothing read of the resource in ns is still filling.
+func readSynced(f *Factory, ns string) bool {
+	read, synced := f.ReadState(client.RsGVR, ns)
+
+	return !read || synced
 }
