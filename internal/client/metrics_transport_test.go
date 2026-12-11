@@ -240,7 +240,7 @@ func TestPromQueryRangeUsesSpecTransport(t *testing.T) {
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
 
-	// Untrusted: the range path honours the spec's TLS settings like the instant path.
+	// Untrusted: the range path honors the spec's TLS settings like the instant path.
 	m := urlMetrics(t, func(s *client.MetricsSpec) { s.URL = srv.URL })
 	now := time.Now()
 	_, _, err := m.QueryRange(context.Background(), "up", now.Add(-time.Hour), now, time.Minute)

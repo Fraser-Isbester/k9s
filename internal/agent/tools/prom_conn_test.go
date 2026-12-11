@@ -80,7 +80,7 @@ func TestPromToolsUseTheConnectionsMetricsSource(t *testing.T) {
 		return res.Text
 	}
 
-	// The range query honours the spec's CA, as the instant one does.
+	// The range query honors the spec's CA, as the instant one does.
 	assert.Contains(t, call("prom_query", `{"cluster":"east","query":"up","start":"1h"}`), `"pod": "web-1"`)
 	assert.Equal(t, int32(1), ranges.Load())
 	assert.Contains(t, call("prom_query", `{"cluster":"east","query":"up"}`), `"job": "a"`)
