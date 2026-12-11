@@ -5,6 +5,8 @@ package ui
 
 import (
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/slogs"
@@ -51,6 +53,8 @@ type tableView struct {
 	ns   string
 	// rebuilds counts the times rows were arranged from scratch.
 	rebuilds int
+	// agePaintedAt is when visible AGE cells were last formatted at paint time.
+	agePaintedAt time.Time
 }
 
 func (v *tableView) reset() {
@@ -149,7 +153,9 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 		col     int
 		fg      = color(ns, h, re)
 		marked  = t.IsMarked(re.Row.ID)
+		stale   = !marked && t.isClusterStale(re.Row.Cluster)
 		cc, has = t.clusterColor(re.Row.Cluster)
+		now     = time.Now()
 	)
 	for c, field := range re.Row.Fields {
 		if c >= len(h) {
@@ -164,7 +170,13 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 			continue
 		}
 
-		if !re.Deltas.IsBlank() && !h.IsTimeCol(c) {
+		if h.IsTimeCol(c) {
+			if isAgeCol(h, c) && !re.Row.CreationTimestamp().IsZero() {
+				field = re.Row.FormatAge(now)
+			} else if formatted, ok := formatPaintAge(field, now); ok {
+				field = formatted
+			}
+		} else if !re.Deltas.IsBlank() {
 			var old string
 			if c < len(re.Deltas) {
 				old = re.Deltas[c]
@@ -176,7 +188,11 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 			field = h[c].Decorator(field)
 		}
 		if h[c].Align == tview.AlignLeft {
-			field = formatCell(field, v.pads[c])
+			if h.IsTimeCol(c) {
+				field = padAge(field, v.pads[c])
+			} else {
+				field = formatCell(field, v.pads[c])
+			}
 		}
 		if h[c].Clusters && !marked {
 			field = t.colorClusters(field)
@@ -193,6 +209,9 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 		if marked {
 			cell.SetTextColor(markFg)
 		}
+		if stale {
+			cell.SetAttributes(tcell.AttrDim)
+		}
 		if col == 0 {
 			cell.SetReference(re.Row.ID)
 		}
@@ -201,15 +220,107 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 	}
 }
 
+// isAgeCol tells if a column shows the age of its row. Other time columns,
+// such as the duration of a job or the last schedule of a cron job, tell a
+// time of their own: the age of the row is not theirs.
+func isAgeCol(h model1.Header, c int) bool {
+	return h.IsTimeCol(c) && strings.EqualFold(h[c].Name, "AGE")
+}
+
+// padAge pads a time cell to the width of its column but never cuts it: the
+// column is as wide as its fields were when the rows were rendered, and the
+// time told at paint time can be wider, as 1m30s is than 90s, or grow since.
+// The table widens the column to fit.
+func padAge(field string, width int) string {
+	if len(field) >= width || !IsASCII(field) {
+		return field
+	}
+
+	return Pad(field, width)
+}
+
+// refreshVisibleAges updates AGE cells for only the currently visible viewport
+// rows when at least one second has elapsed since the last paint-time age pass.
+func (t *Table) refreshVisibleAges() {
+	v := &t.view
+	if v.data == nil || len(v.order.ids) == 0 {
+		return
+	}
+	now := time.Now()
+	if !v.agePaintedAt.IsZero() && now.Sub(v.agePaintedAt) < time.Second {
+		return
+	}
+	v.agePaintedAt = now
+
+	hdr := v.data.Header()
+	// Find visible time column indices (field index -> visual column index).
+	type ageCol struct {
+		fieldIdx int
+		visCol   int
+	}
+	var cols []ageCol
+	vis := 0
+	for c := range hdr {
+		if c < len(v.sig) && !v.sig[c].shown {
+			continue
+		}
+		if hdr.IsTimeCol(c) {
+			cols = append(cols, ageCol{fieldIdx: c, visCol: vis})
+		}
+		vis++
+	}
+	if len(cols) == 0 {
+		return
+	}
+
+	off, _ := t.GetOffset()
+	last := min(off+1+t.innerRows(), len(v.order.ids)+1)
+	for r := max(off+1, 1); r < last; r++ {
+		if r >= len(v.built) || v.built[r] != v.gen {
+			continue
+		}
+		re, ok := v.data.FindRow(v.order.ids[r-1])
+		if !ok {
+			continue
+		}
+		for _, ac := range cols {
+			if ac.fieldIdx >= len(re.Row.Fields) {
+				continue
+			}
+			var formatted string
+			if isAgeCol(hdr, ac.fieldIdx) && !re.Row.CreationTimestamp().IsZero() {
+				formatted = re.Row.FormatAge(now)
+			} else {
+				var ok bool
+				formatted, ok = formatPaintAge(re.Row.Fields[ac.fieldIdx], now)
+				if !ok {
+					continue
+				}
+			}
+			if hdr[ac.fieldIdx].Decorator != nil {
+				formatted = hdr[ac.fieldIdx].Decorator(formatted)
+			}
+			if hdr[ac.fieldIdx].Align == tview.AlignLeft && ac.fieldIdx < len(v.pads) {
+				formatted = padAge(formatted, v.pads[ac.fieldIdx])
+			}
+			if cell := t.GetCell(r, ac.visCol); cell != nil {
+				cell.SetText(formatted)
+			}
+		}
+	}
+}
+
 // Draw draws the table, with cells for the rows it shows.
 func (t *Table) Draw(screen tcell.Screen) {
 	t.materialize()
+	t.refreshVisibleAges()
 	t.SelectTable.Table.Draw(screen)
 	// Drawing moves the table to keep the selection, or the end, in view.
 	if t.shownRowsBuilt() {
 		return
 	}
 	t.materialize()
+	t.refreshVisibleAges()
 	t.SelectTable.Table.Draw(screen)
 }
 

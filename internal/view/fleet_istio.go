@@ -43,9 +43,9 @@ func (a *App) istioRootNS() string {
 	return a.Config.K9s.IstioRootNamespace()
 }
 
-// primaryFactory returns the factory of the primary cluster.
-func (a *App) primaryFactory() dao.Factory {
-	if s := a.primarySession(); s != nil && s.Factory() != nil {
+// currentFactory returns the factory of the current context's cluster.
+func (a *App) currentFactory() dao.Factory {
+	if s := a.currentSession(); s != nil && s.Factory() != nil {
 		return s.Factory()
 	}
 	if a.factory != nil {
@@ -55,8 +55,7 @@ func (a *App) primaryFactory() dao.Factory {
 	return nil
 }
 
-// istioSelection builds the selection of `@istio`: the primary, which stays
-// the primary, and every cluster its Istio holds a remote secret for that has
+// istioSelection builds the selection of `@istio`: the current context, and every cluster its Istio holds a remote secret for that has
 // a context in the kubeconfig. It changes nothing, and returns the summary of
 // what it found: it is up to the caller to apply the selection and to tell of
 // it with announceMesh.
@@ -67,13 +66,13 @@ func (a *App) istioSelection(known []string, active string) (config.FleetSelecti
 	if slices.Contains(known, "istio") {
 		return config.FleetSelection{
 			Contexts: []string{"istio"},
-			Primary:  "istio",
+			Current:  "istio",
 			Aliases:  keepKey(cur.Aliases, "istio"),
 			Colors:   keepKey(cur.Colors, "istio"),
 		}, "", nil
 	}
 
-	f := a.primaryFactory()
+	f := a.currentFactory()
 	if f == nil || f.Client() == nil {
 		return config.FleetSelection{}, "", errNoSession
 	}
@@ -102,7 +101,7 @@ func (a *App) istioSelection(known []string, active string) (config.FleetSelecti
 	}
 	sel := config.FleetSelection{
 		Contexts: ctxs,
-		Primary:  active,
+		Current:  active,
 		Aliases:  restrictKeys(cur.Aliases, ctxs),
 		Colors:   restrictKeys(cur.Colors, ctxs),
 	}
@@ -196,7 +195,7 @@ func (a *App) fleetSummary(sel config.FleetSelection) (lvl model.FlashLevel, msg
 	}
 }
 
-// setFactory replaces the factory of the primary. It is called on the screen's
+// setFactory replaces the factory of the current context. It is called on the screen's
 // thread, which reads the factory as it is.
 func (a *App) setFactory(f *watch.Factory) {
 	a.factoryMx.Lock()
@@ -205,7 +204,7 @@ func (a *App) setFactory(f *watch.Factory) {
 	a.factory = f
 }
 
-// sharedFactory is the factory of the primary, for who reads it off the
+// sharedFactory is the factory of the current context, for who reads it off the
 // screen's thread, such as the models of the Istio and flow views.
 func (a *App) sharedFactory() *watch.Factory {
 	a.factoryMx.RLock()
@@ -215,7 +214,7 @@ func (a *App) sharedFactory() *watch.Factory {
 }
 
 // meshMembers describes the clusters of the fleet to the Istio views, the
-// primary first. Without a fleet, it is the one cluster the app talks to. It is
+// current context first. Without a fleet, it is the one cluster the app talks to. It is
 // read from the goroutines of their models: the fleet is made once, at start,
 // and the factory is read through its lock.
 func (a *App) meshMembers() []istio.Member {
@@ -249,16 +248,16 @@ func (a *App) meshMembers() []istio.Member {
 
 		return []istio.Member{{
 			Name: ctx, Context: ctx, Display: display(ctx), Health: fleet.Ready.String(),
-			Ready: true, Primary: true, Factory: f,
+			Ready: true, Current: true, Factory: f,
 		}}
 	}
 
-	primary := a.fleet.Primary()
+	current := a.currentSession()
 	slices.SortStableFunc(ss, func(x, y *fleet.Session) int {
 		switch {
-		case x == primary && y != primary:
+		case x == current && y != current:
 			return -1
-		case y == primary && x != primary:
+		case y == current && x != current:
 			return 1
 		default:
 			return 0
@@ -273,7 +272,7 @@ func (a *App) meshMembers() []istio.Member {
 			Health:  s.Health().String(),
 			Why:     strings.TrimPrefix(reasonOf(s), ": "),
 			Ready:   s.Health() == fleet.Ready && s.Factory() != nil,
-			Primary: s == primary,
+			Current: s == current,
 		}
 		if s.Factory() != nil {
 			m.Factory = s.Factory()
@@ -302,7 +301,7 @@ func (a *App) flowEnv() *model.FlowEnv {
 }
 
 // flowClusters describes the clusters of the fleet to the flow model, the
-// primary first, with the name and the color each is shown in.
+// current context first, with the name and the color each is shown in.
 func (a *App) flowClusters() []model.FlowCluster {
 	mm := a.meshMembers()
 	out := make([]model.FlowCluster, len(mm))

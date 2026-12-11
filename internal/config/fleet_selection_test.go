@@ -19,22 +19,22 @@ func TestValidateSelection(t *testing.T) {
 		sel config.FleetSelection
 		err string
 	}{
-		"ok":      {sel: config.FleetSelection{Contexts: []string{"a", "b"}, Primary: "b"}},
-		"single":  {sel: config.FleetSelection{Contexts: []string{"c"}, Primary: "c"}},
+		"ok":      {sel: config.FleetSelection{Contexts: []string{"a", "b"}, Current: "b"}},
+		"single":  {sel: config.FleetSelection{Contexts: []string{"c"}, Current: "c"}},
 		"empty":   {err: "no context selected"},
-		"unknown": {sel: config.FleetSelection{Contexts: []string{"a", "x", "y"}, Primary: "a"}, err: "not found in kubeconfig: x, y"},
-		"dupes":   {sel: config.FleetSelection{Contexts: []string{"a", "b", "a"}, Primary: "a"}, err: "duplicate contexts: a"},
-		"primary": {sel: config.FleetSelection{Contexts: []string{"a", "b"}, Primary: "c"}, err: `primary context "c" is not a member`},
+		"unknown": {sel: config.FleetSelection{Contexts: []string{"a", "x", "y"}, Current: "a"}, err: "not found in kubeconfig: x, y"},
+		"dupes":   {sel: config.FleetSelection{Contexts: []string{"a", "b", "a"}, Current: "a"}, err: "duplicate contexts: a"},
+		"current": {sel: config.FleetSelection{Contexts: []string{"a", "b"}, Current: "c"}, err: `current context "c" is not a member`},
 		"blank":   {sel: config.FleetSelection{Contexts: []string{"a"}}, err: "is not a member"},
 		"alias_collision": {
 			sel: config.FleetSelection{
-				Contexts: []string{"a", "b"}, Primary: "a",
+				Contexts: []string{"a", "b"}, Current: "a",
 				Aliases: map[string]string{"a": "b"},
 			},
 			err: "collides",
 		},
 		"color_key": {
-			sel: config.FleetSelection{Contexts: []string{"a"}, Primary: "a", Colors: map[string]string{"b": "red"}},
+			sel: config.FleetSelection{Contexts: []string{"a"}, Current: "a", Colors: map[string]string{"b": "red"}},
 			err: "not a context of the fleet",
 		},
 	}
@@ -51,14 +51,14 @@ func TestValidateSelection(t *testing.T) {
 	}
 }
 
-func TestPickPrimary(t *testing.T) {
+func TestPickCurrent(t *testing.T) {
 	ctxs := []string{"a", "b", "c"}
 
-	assert.Equal(t, "b", config.PickPrimary(ctxs, "b"))
-	assert.Equal(t, "c", config.PickPrimary(ctxs, "x", "", "c", "b"))
-	assert.Equal(t, "a", config.PickPrimary(ctxs, "x"))
-	assert.Equal(t, "a", config.PickPrimary(ctxs))
-	assert.Empty(t, config.PickPrimary(nil, "a"))
+	assert.Equal(t, "b", config.PickCurrent(ctxs, "b"))
+	assert.Equal(t, "c", config.PickCurrent(ctxs, "x", "", "c", "b"))
+	assert.Equal(t, "a", config.PickCurrent(ctxs, "x"))
+	assert.Equal(t, "a", config.PickCurrent(ctxs))
+	assert.Empty(t, config.PickCurrent(nil, "a"))
 }
 
 func TestNamedFleet(t *testing.T) {
@@ -73,7 +73,7 @@ func TestNamedFleet(t *testing.T) {
 	assert.Equal(t, "prod", sel.Name)
 	assert.Equal(t, []string{"b", "a", "c"}, sel.Contexts)
 	assert.Equal(t, map[string]string{"a": "x"}, sel.Aliases)
-	assert.Empty(t, sel.Primary, "the caller picks it")
+	assert.Empty(t, sel.Current, "the caller picks it")
 
 	// What was handed out is a copy.
 	sel.Aliases["a"] = "changed"

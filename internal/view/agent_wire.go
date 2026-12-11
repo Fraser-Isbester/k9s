@@ -485,7 +485,7 @@ func (f appFleet) Get(n fleet.ClusterName) (*fleet.Session, bool) {
 	return nil, false
 }
 
-func (f appFleet) Primary() *fleet.Session { return f.a.primarySession() }
+func (f appFleet) Current() *fleet.Session { return f.a.currentSession() }
 
 // viewSource tells the agent what the user is looking at.
 type viewSource struct{ a *App }
@@ -531,9 +531,9 @@ func (a *App) viewSnapshot() agent.ViewSnapshot {
 	return snap
 }
 
-// rowRefOf names the row of a table path. A row of the primary cluster has no
-// cluster in its path. A row that stands for several clusters is the primary's
-// no more than any other's: it lists the clusters that have the object.
+// rowRefOf names the row of a table path. A row of the current context's
+// cluster has no cluster in its path. A row that stands for several clusters is
+// the current context's no more than any other's: it lists the clusters that have the object.
 func (a *App) rowRefOf(tbl *Table, path string) agent.RowRef {
 	if client.IsGroupFQN(path) {
 		ns, name := client.Namespaced(path)
@@ -546,7 +546,7 @@ func (a *App) rowRefOf(tbl *Table, path string) agent.RowRef {
 	}
 	cluster, rest := client.SplitClusterFQN(path)
 	if cluster == "" {
-		cluster = a.primaryName()
+		cluster = a.currentName()
 	}
 	ns, name := client.Namespaced(rest)
 

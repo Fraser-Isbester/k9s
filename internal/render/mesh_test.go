@@ -19,7 +19,7 @@ func TestMeshRowIsOfItsCluster(t *testing.T) {
 		m render.Mesh
 		r model1.Row
 	)
-	require.NoError(t, m.Render(&render.MeshEntry{Name: "use1", Cluster: "east", Health: "ready"}, "", &r))
+	require.NoError(t, m.Render(&render.MeshEntry{Name: "use1", Cluster: "east", Health: "live"}, "", &r))
 
 	assert.Equal(t, "use1", r.ID)
 	assert.Equal(t, "use1", r.Cluster)

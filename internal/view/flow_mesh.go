@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
@@ -110,8 +112,39 @@ func (c *meshFlowCluster) Watch(svc flow.ServiceRef, fn func()) (cancel func(), 
 		}
 		cancels = append(cancels, cn)
 	}
+	// The last object of a first list is told of before its cache says it is
+	// synced: who reads the members then is told there are none yet, and
+	// nothing tells it again. It is woken once more when the caches are in.
+	if s, has := c.member.Factory.(flowSynced); has {
+		done := make(chan struct{})
+		cancels = append(cancels, sync.OnceFunc(func() { close(done) }))
+		go wakeWhenSynced(s, svc.Namespace, done, fn)
+	}
 
 	return undo, nil
+}
+
+// wakeWhenSynced calls fn once the caches of the pods and the services of a
+// namespace are synced, unless done closes first.
+func wakeWhenSynced(s flowSynced, ns string, done <-chan struct{}, fn func()) {
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		pods, perr := s.HasSynced(client.PodGVR, ns)
+		svcs, serr := s.HasSynced(client.SvcGVR, ns)
+		if perr != nil || serr != nil {
+			return
+		}
+		if pods && svcs {
+			fn()
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // Membership implements model.FlowCluster. It reads the caches only, and says
@@ -303,6 +336,14 @@ func (c *meshFlowCluster) Target(svc flow.ServiceRef) source.Target {
 	if ms := c.metrics(); ms != nil {
 		if sp := ms.Spec(); sp != nil {
 			t.HasProm, t.Matchers, t.StaleAfter = true, sp.Matchers, sp.StaleWindow()
+			return t
+		}
+	}
+	if c.member.Factory != nil {
+		if cl := c.member.Factory.Client(); cl != nil {
+			if gke, ok := client.GKEFromConfig(cl.Config()); ok {
+				t.HasProm, t.Matchers = true, gke.Matchers()
+			}
 		}
 	}
 
@@ -338,10 +379,18 @@ func (c *meshFlowCluster) Sampler(spec client.TrafficSpec) model.FlowSampler { /
 		return notConnected{}
 	}
 
-	// Prometheus, if it can speak for the service: it is cheaper, and it
-	// survives the pods. Else the sidecars, which need nothing configured.
+	if ms.Spec() == nil {
+		if cl := c.member.Factory.Client(); cl != nil {
+			if gke, ok := client.GKEFromConfig(cl.Config()); ok {
+				gmp := client.NewGMPQuerier(gke)
+				return &source.Strategy{Tiers: []source.Source{
+					&source.Istio{Q: gmp, Spec: spec, Status: gmp.Status, Tried: "GKE GMP"},
+				}}
+			}
+		}
+	}
+
 	return &source.Strategy{Tiers: []source.Source{
-		&source.Istio{Q: ms, Spec: spec, Status: ms.Status},
-		&source.Sidecar{Scraper: newPodScraper(c.member.Factory.Client()), Spec: spec},
+		&source.Istio{Q: ms, Spec: spec, Status: ms.Status, Tried: "in-cluster prometheus"},
 	}}
 }

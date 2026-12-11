@@ -125,7 +125,7 @@ func newWakeEnv(t *testing.T, n int, rate time.Duration) *wakeEnv {
 	e := &wakeEnv{benchEnv: newBenchEnv(t, "solo")}
 	e.pods = fakecluster.GenPods(n, 3, 1)
 	e.cc[0].Add(e.pods...)
-	e.factor = &countingFactory{Factory: e.fl.Primary().Factory()}
+	e.factor = &countingFactory{Factory: e.fl.DefaultSession().Factory()}
 	e.ta = model.NewTable(client.PodGVR)
 	e.ta.SetNamespace(client.NamespaceAll)
 	e.ta.SetRefreshRate(rate)
@@ -258,7 +258,7 @@ func TestTableHighlightHoldsOneInterval(t *testing.T) {
 
 func TestTableResubscribeOnNamespaceChange(t *testing.T) {
 	e := newWakeEnv(t, 90, time.Hour)
-	fac := e.fl.Primary().Factory()
+	fac := e.fl.DefaultSession().Factory()
 	require.Equal(t, 1, e.ta.Subscriptions())
 	require.Equal(t, 1, fac.Subscriptions())
 
@@ -338,7 +338,7 @@ func TestTableEventBurst(t *testing.T) {
 // A table that is closed leaves nothing behind.
 func TestTableStopReleasesWatchers(t *testing.T) {
 	e := newWakeEnv(t, 50, 50*time.Millisecond)
-	fac := e.fl.Primary().Factory()
+	fac := e.fl.DefaultSession().Factory()
 	require.Equal(t, 1, fac.Subscriptions())
 
 	var cf *countingFactory
@@ -399,7 +399,7 @@ func TestTableWithoutInformersPolls(t *testing.T) {
 	waitRows(ctx, t, ta, 20)
 	require.NoError(t, ta.Watch(ctx))
 	time.Sleep(100 * time.Millisecond)
-	assert.Zero(t, e.fl.Primary().Factory().Subscriptions())
+	assert.Zero(t, e.fl.DefaultSession().Factory().Subscriptions())
 
 	const prefix = "/apis/example.com/v1/widgets"
 	reqs := e.cc[0].RequestCount(prefix)

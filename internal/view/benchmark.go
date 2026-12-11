@@ -26,7 +26,7 @@ type Benchmark struct {
 }
 
 // NewBenchmark returns a new viewer. Benchmark results are files on disk, kept
-// per context: the view shows those of the primary, or of the cluster it is
+// per context: the view shows those of the current context, or of the cluster it is
 // pinned to.
 func NewBenchmark(gvr *client.GVR) ResourceViewer {
 	b := Benchmark{

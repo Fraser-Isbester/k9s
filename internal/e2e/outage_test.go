@@ -34,7 +34,7 @@ func up(h *e2e.Harness) {
 
 // The views of the mesh follow a cluster going down and coming back: traffic
 // marks what it can't tell and names the cluster, drift leaves it out of the
-// comparison and says so, mesh keeps it on its list as failed, and the pulse
+// comparison and says so, mesh keeps it on its list as offline, and the pulse
 // names the cluster its sums leave out. One outage serves all of them.
 func TestMeshViewsWithAClusterDown(t *testing.T) {
 	h := startFleet(t, e2e.Options{Seed: seedMesh, Config: outageConfig})
@@ -57,7 +57,7 @@ func TestMeshViewsWithAClusterDown(t *testing.T) {
 	h.Type(":mesh\n")
 	h.WaitFor("mesh(all)[3]")
 	s = h.WaitGone("net-bravo")
-	assert.Contains(t, s, "failed")
+	assert.Regexp(t, `bravo\s+offline`, s)
 	assert.Contains(t, s, "net-alpha")
 
 	h.Type(":pulse\n")

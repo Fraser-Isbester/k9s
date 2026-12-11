@@ -72,7 +72,7 @@ func TestSaveFleetRoundTrip(t *testing.T) {
 	cfg := mock.NewMockConfig(t)
 	sel := config.FleetSelection{
 		Contexts: []string{"ct-2", "ct-1", "ct-3"},
-		Primary:  "ct-1",
+		Current:  "ct-1",
 		Aliases:  map[string]string{"ct-1": "one", "gone": "x"},
 		Colors:   map[string]string{"ct-3": "orange"},
 	}

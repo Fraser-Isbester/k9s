@@ -6,7 +6,7 @@
 //
 // Every call goes through the same pipeline: the arguments are validated
 // against the tool's schema, the cluster is resolved strictly (never the
-// primary by default), a call that writes must pass the write guard (writes
+// current context by default), a call that writes must pass the write guard (writes
 // on, context not read-only, server-side dry run, approval), and the result is
 // redacted, capped and audited.
 package tools
@@ -28,6 +28,7 @@ import (
 
 	"github.com/derailed/k9s/internal/agent"
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/client/prom"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/xeipuuv/gojsonschema"
 )
@@ -84,6 +85,8 @@ type Options struct {
 	OnTrust func()
 	// Now returns the time. Nil uses the clock.
 	Now func() time.Time
+	// PromClient optionally overrides how a Prometheus client is obtained for a session.
+	PromClient func(sess *fleet.Session) (*prom.Client, error)
 }
 
 // Registry is the tool set over a fleet. It implements agent.ToolSet.

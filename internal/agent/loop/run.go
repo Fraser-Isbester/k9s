@@ -18,14 +18,18 @@ import (
 	"github.com/derailed/k9s/internal/slogs"
 )
 
-const canceledText = "canceled by the user"
+const (
+	canceledText         = "canceled by the user"
+	maxParallelReadCalls = 8
+)
 
 // turn is a run of the loop for one user message.
 type turn struct {
-	c     *Conversation
-	ctx   context.Context
-	gen   int
-	usage agent.Usage
+	c      *Conversation
+	ctx    context.Context
+	gen    int
+	system string
+	usage  agent.Usage
 
 	// text is the assistant entry being written, 0 when there is none.
 	text int
@@ -34,15 +38,19 @@ type turn struct {
 }
 
 func (c *Conversation) run(ctx context.Context, gen int, text string) {
-	t := &turn{c: c, ctx: ctx, gen: gen, tools: map[string]int{}}
-
-	prompt := text
+	sys := c.o.System
 	if c.o.Context != nil {
 		if block := c.o.Context(ctx); block != "" {
-			prompt = block + "\n\n" + text
+			if sys != "" {
+				sys += "\n\n" + block
+			} else {
+				sys = block
+			}
 		}
 	}
-	c.remember(gen, agent.Message{Role: agent.RoleUser, Blocks: []agent.Block{{Kind: agent.BlockText, Text: prompt}}})
+	t := &turn{c: c, ctx: ctx, gen: gen, system: sys, tools: map[string]int{}}
+
+	c.remember(gen, agent.Message{Role: agent.RoleUser, Blocks: []agent.Block{{Kind: agent.BlockText, Text: text}}})
 
 	stop, err := t.steps()
 	t.end(stop, err)
@@ -105,10 +113,10 @@ func (t *turn) request() (agent.Message, agent.StopReason, error) {
 	c := t.c
 	specs := c.o.Tools.Specs()
 	c.mx.Lock()
-	hist := fit(c.history, fixedTokens(c.o.System, specs), c.o.ContextBudget)
+	hist := fit(c.history, fixedTokens(t.system, specs), c.o.ContextBudget)
 	c.mx.Unlock()
 
-	s, err := c.o.Provider.Stream(t.ctx, agent.Request{System: c.o.System, Messages: hist, Tools: specs, MaxTokens: c.o.MaxTokens})
+	s, err := c.o.Provider.Stream(t.ctx, agent.Request{System: t.system, Messages: hist, Tools: specs, MaxTokens: c.o.MaxTokens})
 	if err != nil {
 		return agent.Message{}, agent.StopError, err
 	}
@@ -208,13 +216,54 @@ func (t *turn) keep(msg *agent.Message, stop agent.StopReason) []agent.ToolCall 
 	return calls
 }
 
-// runCalls runs the calls one at a time and appends their results to the
-// history in one message. It returns false if the user canceled meanwhile.
+// runCalls runs consecutive read-only calls concurrently (bounded) and mutating
+// calls strictly sequentially, preserving result order. It returns false if the
+// user canceled meanwhile.
 func (t *turn) runCalls(calls []agent.ToolCall) bool {
-	results := make([]agent.Block, 0, len(calls))
+	ids := make([]int, len(calls))
+	mutating := make([]bool, len(calls))
 	for i := range calls {
-		res := t.runCall(&calls[i])
-		results = append(results, agent.Block{Kind: agent.BlockToolResult, Result: res})
+		id := t.tools[calls[i].ID]
+		if id == 0 {
+			t.startTool(&calls[i])
+			id = t.tools[calls[i].ID]
+		}
+		delete(t.tools, calls[i].ID)
+		ids[i] = id
+		mutating[i] = t.c.o.Tools.Describe(calls[i]).Mutating
+	}
+
+	results := make([]agent.Block, len(calls))
+	for i := 0; i < len(calls); {
+		if mutating[i] {
+			res := t.runCallWithID(&calls[i], ids[i])
+			results[i] = agent.Block{Kind: agent.BlockToolResult, Result: res}
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(calls) && !mutating[j] {
+			j++
+		}
+		if j-i == 1 {
+			res := t.runCallWithID(&calls[i], ids[i])
+			results[i] = agent.Block{Kind: agent.BlockToolResult, Result: res}
+		} else {
+			sem := make(chan struct{}, maxParallelReadCalls)
+			var wg sync.WaitGroup
+			for k := i; k < j; k++ {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					res := t.runCallWithID(&calls[idx], ids[idx])
+					results[idx] = agent.Block{Kind: agent.BlockToolResult, Result: res}
+				}(k)
+			}
+			wg.Wait()
+		}
+		i = j
 	}
 	t.c.remember(t.gen, agent.Message{Role: agent.RoleUser, Blocks: results})
 	t.text = 0
@@ -229,14 +278,7 @@ type progress struct {
 	note   string
 }
 
-func (t *turn) runCall(call *agent.ToolCall) agent.ToolResult {
-	id := t.tools[call.ID]
-	if id == 0 {
-		t.startTool(call)
-		id = t.tools[call.ID]
-	}
-	delete(t.tools, call.ID)
-
+func (t *turn) runCallWithID(call *agent.ToolCall, id int) agent.ToolResult {
 	if t.ctx.Err() != nil {
 		t.setStatus(id, agent.ToolCanceled, "")
 		return agent.ToolResult{CallID: call.ID, Text: canceledText, IsError: true}

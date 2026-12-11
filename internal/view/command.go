@@ -81,6 +81,11 @@ func (c *Command) Reset(path string, nuke bool) error {
 	c.mx.Lock()
 	defer c.mx.Unlock()
 
+	if c.alias == nil && c.app != nil && c.app.fleet != nil {
+		if s := c.app.fleet.AnyLive(); s != nil && s.Factory() != nil {
+			c.alias = dao.NewAlias(s.Factory())
+		}
+	}
 	if c.alias == nil {
 		return nil
 	}
@@ -375,14 +380,20 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 }
 
 func (c *Command) viewMetaFor(p *cmd.Interpreter) (*client.GVR, *MetaViewer, *cmd.Interpreter, error) {
-	if c.alias == nil {
-		return client.NoGVR, nil, nil, fmt.Errorf("no connection available")
+	var (
+		gvr *client.GVR
+		ok  bool
+	)
+	if c.alias != nil {
+		gvr, ok = c.alias.Resolve(p)
 	}
-	gvr, ok := c.alias.Resolve(p)
 	if !ok {
 		gvr, ok = c.resolveOnFleet(p)
 	}
 	if !ok {
+		if c.alias == nil && (c.app == nil || c.app.fleet == nil || c.app.fleet.AnyLive() == nil) {
+			return client.NoGVR, nil, nil, fmt.Errorf("no connection available")
+		}
 		return client.NoGVR, nil, nil, fmt.Errorf("`%s` command not found", p.Cmd())
 	}
 
@@ -398,15 +409,15 @@ func (c *Command) viewMetaFor(p *cmd.Interpreter) (*client.GVR, *MetaViewer, *cm
 	return gvr, &v, p, nil
 }
 
-// resolveOnFleet resolves a command the primary does not know against the
-// other clusters that are ready: a custom resource may live on some of them only.
+// resolveOnFleet lazily resolves a command across all currently Live clusters
+// in the fleet so standard resources and CRDs keep working regardless of which
+// clusters are connected or evicted.
 func (c *Command) resolveOnFleet(p *cmd.Interpreter) (*client.GVR, bool) {
-	if c.app == nil || !c.app.isFleet() {
+	if c.app == nil || c.app.fleet == nil {
 		return nil, false
 	}
-	primary := c.app.fleet.Primary()
 	for _, s := range c.app.fleet.Ready() {
-		if s == primary || s.Factory() == nil {
+		if s.Factory() == nil {
 			continue
 		}
 		a := dao.NewAlias(s.Factory())

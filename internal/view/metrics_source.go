@@ -29,7 +29,7 @@ func bindMetrics(conn client.Connection, spec *client.MetricsSpec) {
 	cfg.SetMetricsSpec(spec)
 }
 
-// applyMetricsSpecs binds the primary and every session of the fleet to the
+// applyMetricsSpecs binds the current context and every session of the fleet to the
 // source configured for its context. Sessions that survive a change of the
 // fleet need it, as the binding of a fleet applies to its members only.
 func (a *App) applyMetricsSpecs() {

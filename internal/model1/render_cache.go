@@ -111,7 +111,10 @@ func HydrateCached(ns string, oo []runtime.Object, rr Rows, r Renderer, c *Rende
 
 	mm := c.misses
 	if err := parallelRender(len(mm), func(j int) error {
-		err := r.Render(oo[mm[j].idx], ns, &rr[mm[j].idx])
+		idx := mm[j].idx
+		// Before it is rendered, as in Hydrate.
+		populateCreationTimestamp(oo[idx], &rr[idx])
+		err := r.Render(oo[idx], ns, &rr[idx])
 		if errors.Is(err, ErrCustomColumn) {
 			mm[j].cache = false
 		}

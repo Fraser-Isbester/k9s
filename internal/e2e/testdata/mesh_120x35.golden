@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <?> Help                                    ____  __ ________
- Primary: alpha                                                                               |    |/  /   __   \______
+ Current: alpha                                                                               |    |/  /   __   \______
  K9s Rev: ~ver                                                                                |       /\____    /  ___/
  CPU:     n/a                                                                                 |    \   \  /    /\___  \
  MEM:     n/a                                                                                 |____|\__ \/____//____  /
@@ -7,9 +7,9 @@
 
 ┌──────────────────────────────────────────────────── mesh(all)[3] ────────────────────────────────────────────────────┐
 │ CLUSTER↑        HEALTH       EW        PEERS       NETWORK            ISTIO                   REGION                 │
-│ alpha           ready        ok        0           net-alpha          1.22.3 (default)        us-east-1              │
-│ bravo           ready        ok        0           net-bravo          1.22.3 (default)        eu-west-1              │
-│ charlie         ready        ok        0           net-charlie        1.22.3 (default)        ap-southeast-2         │
+│ alpha           live         ok        0           net-alpha          1.22.3 (default)        us-east-1              │
+│ bravo           live         ok        0           net-bravo          1.22.3 (default)        eu-west-1              │
+│ charlie         live         ok        0           net-charlie        1.22.3 (default)        ap-southeast-2         │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

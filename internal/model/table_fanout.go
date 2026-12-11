@@ -643,7 +643,7 @@ func (t *Table) fetchCluster(
 func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.Factory, cr *clusterRender, includeObj bool, vs *config.ViewSetting, ns string) fetched {
 	ctx = context.WithValue(ctx, internal.KeyFactory, factory)
 	if conn := s.Conn(); conn != nil {
-		// Metrics availability is a property of the cluster, not of the primary.
+		// Metrics availability is a property of the cluster, not of the current context.
 		if _, ok := ctx.Value(internal.KeyWithMetrics).(bool); ok {
 			ctx = context.WithValue(ctx, internal.KeyWithMetrics, conn.HasMetrics())
 		}
@@ -871,7 +871,7 @@ func (m *merger) merge(in []mergeIn, clusterPos int) (model1.Header, model1.Rows
 // alone. A group row has no cluster: it is refused, see client.GroupRowError.
 func routeToCluster(ctx context.Context, path string) (routed context.Context, plain string, err error) {
 	if client.IsGroupFQN(path) {
-		// A row standing for several clusters has none to go to: never the primary.
+		// A row standing for several clusters has none to go to: never the current context.
 		return ctx, client.GroupPath(path), &client.GroupRowError{ID: path}
 	}
 	cluster, p := client.SplitClusterFQN(path)

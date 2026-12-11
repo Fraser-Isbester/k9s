@@ -114,7 +114,7 @@ func newFleetAppOf(t *testing.T, fleetMode bool, edit func(*api.Config), names .
 	cfg.SetConnection(conn)
 	_, err = cfg.ActivateContext(names[0])
 	require.NoError(t, err)
-	sel := config.FleetSelection{Contexts: names[:1], Primary: names[0]}
+	sel := config.FleetSelection{Contexts: names[:1], Current: names[0]}
 	if fleetMode {
 		sel.Contexts = names
 	}
@@ -193,7 +193,7 @@ func TestInitFleetSingle(t *testing.T) {
 	require.Len(t, ss, 1)
 	assert.Same(t, a.Conn(), ss[0].Conn())
 	assert.Same(t, a.factory, ss[0].Factory())
-	assert.Same(t, a.factory, a.Fleet().Primary().Factory())
+	assert.Same(t, a.factory, a.currentSession().Factory())
 	assert.Equal(t, fleet.Ready, ss[0].Health())
 	assert.True(t, a.ConOK())
 	assert.Equal(t, []string{"pod-alpha"}, podsOf(t, a.factory, "default"))
@@ -212,7 +212,7 @@ func TestInitFleetWithoutConnection(t *testing.T) {
 
 	a.initFleet()
 	assert.Empty(t, a.Fleet().Sessions())
-	assert.Nil(t, a.primarySession())
+	assert.Nil(t, a.currentSession())
 	assert.True(t, a.ConOK())
 	require.NoError(t, a.refreshCluster(t.Context()))
 }
@@ -229,7 +229,7 @@ func TestDialFleet(t *testing.T) {
 		assert.Equal(t, []string{"pod-" + string(s.Name())}, podsOf(t, s.Factory(), "default"))
 		assert.NotNil(t, s.Meta().Lookup("po"), "meta of %s", s.Name())
 	}
-	assert.Same(t, e.app.factory, e.app.Fleet().Primary().Factory())
+	assert.Same(t, e.app.factory, e.app.currentSession().Factory())
 
 	got := e.flashes.matching("Fleet ")
 	require.Len(t, got, 1)
@@ -257,7 +257,7 @@ func TestDialFleetMemberUnreachableThenRecovers(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, fleet.Failed, g.Health())
 	assert.Nil(t, g.Factory())
-	assert.True(t, a.ConOK(), "primary is unaffected")
+	assert.True(t, a.ConOK(), "the current context is unaffected")
 
 	got := e.flashes.matching("Fleet ")
 	require.Len(t, got, 1)
@@ -290,15 +290,15 @@ func TestFleetMemberGoesDown(t *testing.T) {
 	}
 	assert.NotEqual(t, fleet.Ready, b.Health())
 	assert.Equal(t, fleet.Failed, b.Health())
-	assert.Equal(t, fleet.Ready, a.primarySession().Health())
+	assert.Equal(t, fleet.Ready, a.currentSession().Health())
 	assert.True(t, a.ConOK())
 
 	warns := e.flashes.matching("Cluster beta is unreachable")
 	require.Len(t, warns, 1, "one warning per transition")
 	assert.Equal(t, model.FlashWarn, warns[0].level)
 
-	// The primary still works through its regular check.
-	assert.Equal(t, fleet.Ready, a.primarySession().Check())
+	// The current context still works through its regular check.
+	assert.Equal(t, fleet.Ready, a.currentSession().Check())
 
 	// A fresh transition warns again.
 	e.clusters["beta"].SetReachable(true)
@@ -310,19 +310,20 @@ func TestFleetMemberGoesDown(t *testing.T) {
 	assert.Len(t, e.flashes.matching("Cluster beta is unreachable"), 2)
 }
 
-func TestSlowMemberDoesNotDelayPrimary(t *testing.T) {
+func TestSlowMemberDoesNotDelayTheCurrentContext(t *testing.T) {
 	e := newFleetApp(t, true, "alpha", "beta")
 	e.dial(t)
 	a := e.app
 	a.checkTimeout = 100 * time.Millisecond
 
-	// The primary is down, which keeps refreshCluster off its alias reloading.
+	// The current context is down, but a member that was live answers for the fleet:
+	// the app as a whole is not unreachable.
 	e.clusters["alpha"].SetReachable(false)
 	e.clusters["beta"].SetLatency(2 * time.Second)
 	start := time.Now()
-	require.Error(t, a.refreshCluster(t.Context()))
+	require.NoError(t, a.refreshCluster(t.Context()))
 	assert.Less(t, time.Since(start), time.Second)
-	assert.Equal(t, fleet.Degraded, a.primarySession().Health(), "primary was checked")
+	assert.Equal(t, fleet.Degraded, a.currentSession().Health(), "current context was checked")
 
 	// A synchronous round gives up waiting at the bound.
 	start = time.Now()
@@ -373,7 +374,7 @@ func TestSwapConnectionCollapsesFleet(t *testing.T) {
 	assert.Equal(t, fleet.ClusterName("beta"), ss[0].Name())
 	assert.Same(t, a.Conn(), ss[0].Conn())
 	assert.Same(t, a.factory, ss[0].Factory())
-	assert.NotSame(t, betaFactory, a.factory, "the new primary gets a fresh factory")
+	assert.NotSame(t, betaFactory, a.factory, "the new current context gets a fresh factory")
 	assert.NotSame(t, oldFactory, a.factory)
 	for n, pf := range pfs {
 		assert.Equal(t, int32(1), pf.stops.Load(), "%s factory terminated exactly once", n)
@@ -381,7 +382,7 @@ func TestSwapConnectionCollapsesFleet(t *testing.T) {
 	sel := a.Config.FleetSelection()
 	assert.False(t, sel.IsFleet())
 	assert.Equal(t, []string{"beta"}, sel.Contexts)
-	assert.Equal(t, "beta", sel.Primary)
+	assert.Equal(t, "beta", sel.Current)
 	assert.True(t, a.ConOK())
 
 	// The collapsed fleet does not dial again.
@@ -399,7 +400,7 @@ func TestSwapConnectionSingleModeReplacesSession(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, a.Fleet().Sessions(), 1)
-	s := a.Fleet().Primary()
+	s := a.currentSession()
 	assert.Equal(t, fleet.ClusterName("beta"), s.Name())
 	assert.Same(t, a.factory, s.Factory())
 	assert.Equal(t, int32(1), pf.stops.Load())
@@ -408,7 +409,7 @@ func TestSwapConnectionSingleModeReplacesSession(t *testing.T) {
 	_, err = a.swapConnection("beta")
 	require.NoError(t, err)
 	require.Len(t, a.Fleet().Sessions(), 1)
-	assert.Same(t, a.factory, a.Fleet().Primary().Factory())
+	assert.Same(t, a.factory, a.currentSession().Factory())
 }
 
 func TestFailedSwapLeavesFleetIntact(t *testing.T) {

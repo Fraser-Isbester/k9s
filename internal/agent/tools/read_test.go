@@ -32,7 +32,7 @@ func names(specs []agent.ToolSpec) []string {
 func TestSpecs(t *testing.T) {
 	reads := []string{
 		"list_clusters", "list_api_resources", "list_resources", "get_resource", "describe_resource",
-		"get_logs", "list_events", "fleet_drift", "drift_diff", "mesh_identity",
+		"get_logs", "list_events", "fleet_drift", "drift_diff", "mesh_identity", "prom_query", "fleet_metrics",
 	}
 	writes := []string{"apply_manifest", "delete_resource", "scale", "restart", "patch_resource", "label_resource", "annotate_resource"}
 
@@ -52,7 +52,7 @@ func TestSpecs(t *testing.T) {
 		assert.True(t, json.Valid(s.InputSchema), s.Name)
 		assert.NotEmpty(t, s.Description, s.Name)
 		assert.Equal(t, !strings.HasPrefix(s.Name, "list_") && !strings.HasPrefix(s.Name, "get_") && !strings.HasPrefix(s.Name, "describe_") &&
-			s.Name != "fleet_drift" && s.Name != "drift_diff" && s.Name != "mesh_identity" && s.Name != "current_view", s.Mutating, s.Name)
+			s.Name != "fleet_drift" && s.Name != "drift_diff" && s.Name != "mesh_identity" && s.Name != "prom_query" && s.Name != "fleet_metrics" && s.Name != "current_view", s.Mutating, s.Name)
 	}
 }
 
@@ -68,12 +68,12 @@ func TestListClusters(t *testing.T) {
 	for _, c := range got {
 		byName[c["cluster"].(string)] = c
 	}
-	assert.Equal(t, "ready", byName["east"]["health"])
+	assert.Equal(t, "live", byName["east"]["health"])
 	assert.Equal(t, "prod-e", byName["east"]["alias"])
-	assert.Equal(t, true, byName["east"]["primary"])
+	assert.Equal(t, true, byName["east"]["current"])
 	assert.Equal(t, "v1.30.0", byName["east"]["serverVersion"])
 	assert.Equal(t, false, byName["east"]["writable"], "writes are off")
-	assert.Equal(t, "failed", byName["dead"]["health"])
+	assert.Equal(t, "offline", byName["dead"]["health"])
 	assert.NotEmpty(t, byName["dead"]["error"])
 }
 
@@ -105,7 +105,7 @@ func TestStrictClusterResolution(t *testing.T) {
 		assert.Equal(t, tools.DecisionRefused, last.Decision, tc.name)
 		assert.Equal(t, tools.OutcomeRefused, last.Outcome, tc.name)
 	}
-	assert.Equal(t, before, e.requests("east"), "the primary was never asked: no fall back")
+	assert.Equal(t, before, e.requests("east"), "the current context was never asked: no fall back")
 }
 
 func TestInvalidArguments(t *testing.T) {

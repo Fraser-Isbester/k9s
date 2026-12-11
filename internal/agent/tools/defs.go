@@ -53,6 +53,11 @@ type args struct {
 
 	Command        []string `json:"command"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
+
+	Query string `json:"query"`
+	Start string `json:"start"`
+	End   string `json:"end"`
+	Step  string `json:"step"`
 }
 
 // tool is a tool of the registry.
@@ -109,6 +114,8 @@ const (
 	toolDriftDiff    = "drift_diff"
 	toolMesh         = "mesh_identity"
 	toolView         = "current_view"
+	toolPromQuery    = "prom_query"
+	toolFleetMetrics = "fleet_metrics"
 	toolApply        = "apply_manifest"
 	toolDelete       = "delete_resource"
 	toolScale        = "scale"
@@ -143,7 +150,7 @@ func readTools() []*tool {
 	return []*tool{
 		{
 			name: toolListClusters,
-			desc: "List the clusters of this session: context name, alias, whether it is the primary, health, last error, whether it is read-only or writable, " +
+			desc: "List the clusters of this session: context name, alias, whether it is the current context, health, last error, whether it is read-only or writable, " +
 				"whether its changes are auto-approved, and the server version. Start here: every other tool needs a context name from this list.",
 			props:    props{},
 			describe: func(*args) (string, string) { return argClusters, "" },
@@ -297,6 +304,46 @@ func readTools() []*tool {
 			describe:   func(*args) (string, string) { return "mesh", "" },
 			clusterArg: true,
 			read:       readMesh,
+		},
+		{
+			name: toolPromQuery,
+			desc: "Run an instant or range PromQL query against one cluster or fan-out across multiple clusters. " +
+				`Pass "cluster" for one cluster, or "clusters" (e.g. ["*"] for all clusters). ` +
+				"Omit start for an instant query; pass start (RFC3339 or relative duration like 1h) for a range query. " +
+				"Clusters without Prometheus configured or reachable are reported cleanly per cluster. " +
+				"A cluster on a metrics source shared with others refuses a query whose selectors lack its matchers, and names them.",
+			required: []string{"query"},
+			props: props{
+				argCluster:  sStr("Context name of one cluster to query. Omit when using clusters."),
+				argClusters: sStrs(`Context names of clusters to query, or ["*"] for all fleet clusters.`, 1),
+				"query":     sStr("PromQL expression to evaluate."),
+				"start":     sStr("Range query start: RFC3339 timestamp or relative duration before end (e.g. 30m, 1h). Omit for an instant query."),
+				"end":       sStr("Range query end: RFC3339 timestamp or 'now'. Default now."),
+				"step":      sStr("Range query step duration (e.g. 30s, 1m, 5m). Default 1m."),
+				argLimit:    sInt("Maximum series to return per cluster. Default 50.", 1, maxLimit),
+			},
+			describe: func(a *args) (string, string) {
+				if a.Start != "" {
+					return "prom range", a.Query
+				}
+				return "prom query", a.Query
+			},
+			read: readPromQuery,
+		},
+		{
+			name: toolFleetMetrics,
+			desc: "Return a fast, concise fleet-wide summary of cluster health, metrics source status " +
+				"and Prometheus target counts across all clusters or a specified subset.",
+			props: props{
+				argClusters: sStrs(`Optional context names of clusters to summarize, or ["*"] for all fleet clusters. Default all.`, 1),
+			},
+			describe: func(a *args) (string, string) {
+				if len(a.Clusters) > 0 {
+					return "fleet metrics", strings.Join(a.Clusters, ", ")
+				}
+				return "fleet metrics", "all"
+			},
+			read: readFleetMetrics,
 		},
 		{
 			name:      toolView,

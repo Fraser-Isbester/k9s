@@ -36,7 +36,7 @@ func (f *Factory) SubscribeMeta(gvr *client.GVR, ns string, fn func(key string))
 	if client.IsAllNamespace(ns) {
 		ns = client.BlankNamespace
 	}
-	auth, err := f.Client().CanI(ns, gvr, "", client.MonitorAccess)
+	auth, err := f.canI(ns, gvr, "", client.MonitorAccess)
 	if err != nil {
 		return nil, nil, err
 	}

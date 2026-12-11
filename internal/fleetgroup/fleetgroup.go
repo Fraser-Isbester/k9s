@@ -131,6 +131,8 @@ const (
 // Member is what a cluster holds of an object.
 type Member struct {
 	Cluster string
+	// Key is the strongly-typed key of the object on this cluster.
+	Key RowKey
 	// ID is the cluster qualified path of the object.
 	ID    string
 	State MemberState
@@ -208,12 +210,14 @@ type hkey struct {
 type Grouper struct {
 	spec Spec
 
-	mx       sync.RWMutex
-	clusters []string
-	lay      *layout
-	cs       []*cpart
-	groups   map[string]*group
-	stats    stats
+	mx          sync.RWMutex
+	clusters    []string
+	clusterIdx  map[string]int
+	lay         *layout
+	cs          []*cpart
+	groups      map[string]*group
+	maybeGroups map[string]struct{}
+	stats       stats
 
 	// scratch space of the reductions.
 	vals    []string
@@ -251,17 +255,22 @@ func (g *Grouper) Members(id string) ([]Member, bool) {
 	if !ok || gr.n == 0 {
 		return nil, false
 	}
-	plain := client.GroupPath(id)
+	plain := ParseRowKey(id)
 	out := make([]Member, len(g.clusters))
 	for ci, name := range g.clusters {
-		m := Member{Cluster: name, ID: client.ClusterFQN(name, plain)}
+		k := SingleRowKey(name, plain.NS, plain.Name)
+		m := Member{Cluster: name, Key: k, ID: k.String()}
 		c := g.cs[ci]
 		switch {
 		case !c.seen:
 			m.State = Unknown
 		case gr.mem[ci].ok:
 			m.State, m.Row = Present, gr.mem[ci].row
-			m.ID = client.ClusterFQN(name, m.Row.ID)
+			rk := ParseRowKey(m.Row.ID)
+			rk.Cluster = name
+			rk.Kind = RowKindSingle
+			m.Key = rk
+			m.ID = rk.String()
 			if c.state == PartStale {
 				m.State = Stale
 			}
@@ -278,11 +287,14 @@ func (g *Grouper) Members(id string) ([]Member, bool) {
 
 func (g *Grouper) setClusters(names []string) {
 	g.clusters = slices.Clone(names)
+	g.clusterIdx = make(map[string]int, len(names))
 	g.cs = make([]*cpart, len(names))
-	for i := range g.cs {
+	for i, name := range names {
+		g.clusterIdx[name] = i
 		g.cs[i] = &cpart{state: PartUnknown}
 	}
 	g.groups = make(map[string]*group)
+	g.maybeGroups = make(map[string]struct{})
 	g.lay = nil
 	g.vals = make([]string, len(names))
 	g.present = make([]bool, len(names))
@@ -411,6 +423,7 @@ func (g *Grouper) compatible(nl *layout) bool {
 func (g *Grouper) rebuild(parts []Part) Output {
 	g.stats.rebuilds++
 	g.groups = make(map[string]*group)
+	g.maybeGroups = make(map[string]struct{})
 	dirty := make(map[string]struct{})
 	for ci := range parts {
 		p := &parts[ci]
@@ -438,7 +451,10 @@ func (g *Grouper) incremental(parts []Part) Output {
 		p := &parts[ci]
 		c := g.cs[ci]
 		if c.state != p.State {
-			// A cluster is marked as unknown or stale in every row of it.
+			// Full Update() maintains strict equivalence with rebuild(), including
+			// updating uncertain '?' markers across groups. For O(C) single-row
+			// incremental updates without sweeping all groups, use SetClusterState,
+			// ApplyRowDelta, and DeleteRowDelta.
 			for id := range g.groups {
 				dirty[id] = struct{}{}
 			}
@@ -457,6 +473,108 @@ func (g *Grouper) incremental(parts []Part) Output {
 			g.diffPart(ci, p, dirty)
 		}
 		c.ver, c.hver, c.seen = p.Ver, p.HVer, true
+	}
+
+	return g.flush(dirty)
+}
+
+// markClusterStateChange marks the groups affected by cluster ci changing
+// state: its own, and those whose doubt about what it holds changes with it.
+func (g *Grouper) markClusterStateChange(ci int, prev, next PartState, dirty map[string]struct{}) {
+	c := g.cs[ci]
+	for id := range c.rows {
+		dirty[GroupID(KeyOf(id))] = struct{}{}
+	}
+	uncertain := func(s PartState) bool { return s == PartStale || s == PartUnknown }
+	switch {
+	case uncertain(next) && !uncertain(prev):
+		// A cluster that may hold more than it shows puts every group in
+		// doubt, those it has no row of first: their absence is no longer
+		// certain. There is no smaller set to mark.
+		for gid := range g.groups {
+			dirty[gid] = struct{}{}
+		}
+	case uncertain(prev) && !uncertain(next):
+		// Back to certain: only the groups that were in doubt change.
+		for gid := range g.maybeGroups {
+			dirty[gid] = struct{}{}
+		}
+	}
+}
+
+// ApplyRowDelta performs an O(C) single-row upsert for one cluster without
+// scanning other clusters or rebuilding unrelated groups.
+func (g *Grouper) ApplyRowDelta(cluster string, row *model1.Row) Output {
+	g.mx.Lock()
+	defer g.mx.Unlock()
+
+	if g.lay == nil {
+		return Output{}
+	}
+	ci, ok := g.clusterIdx[cluster]
+	if !ok {
+		return Output{}
+	}
+	c := g.cs[ci]
+	if c.rows == nil {
+		c.rows = make(map[string]model1.Row)
+	}
+	c.seen = true
+	if old, exists := c.rows[row.ID]; exists && sameRow(&old, row) {
+		return Output{Header: g.lay.out}
+	}
+	dirty := make(map[string]struct{}, 1)
+	g.setRow(ci, row, dirty)
+	c.ver++
+
+	return g.flush(dirty)
+}
+
+// DeleteRowDelta performs an O(C) single-row deletion for one cluster without
+// scanning other clusters or rebuilding unrelated groups.
+func (g *Grouper) DeleteRowDelta(cluster, rowID string) Output {
+	g.mx.Lock()
+	defer g.mx.Unlock()
+
+	if g.lay == nil {
+		return Output{}
+	}
+	ci, ok := g.clusterIdx[cluster]
+	if !ok {
+		return Output{}
+	}
+	dirty := make(map[string]struct{}, 1)
+	g.dropRow(ci, rowID, dirty)
+	if len(dirty) == 0 {
+		return Output{Header: g.lay.out}
+	}
+	g.cs[ci].ver++
+
+	return g.flush(dirty)
+}
+
+// SetClusterState updates one cluster's state incrementally, marking only the
+// groups that cluster owns (and uncertain groups on recovery) dirty.
+func (g *Grouper) SetClusterState(cluster string, state PartState) Output {
+	g.mx.Lock()
+	defer g.mx.Unlock()
+
+	if g.lay == nil {
+		return Output{}
+	}
+	ci, ok := g.clusterIdx[cluster]
+	if !ok {
+		return Output{}
+	}
+	c := g.cs[ci]
+	if c.state == state {
+		return Output{Header: g.lay.out}
+	}
+	dirty := make(map[string]struct{}, len(c.rows))
+	g.markClusterStateChange(ci, c.state, state, dirty)
+	c.state = state
+	if state == PartUnknown {
+		g.clear(ci, dirty)
 	}
 
 	return g.flush(dirty)
@@ -557,6 +675,7 @@ func (g *Grouper) flush(dirty map[string]struct{}) Output {
 		}
 		if gr.n == 0 {
 			delete(g.groups, id)
+			delete(g.maybeGroups, id)
 			if gr.emitted {
 				out.Deleted = append(out.Deleted, id)
 			}
@@ -646,6 +765,11 @@ func (g *Grouper) aggregate(id string, gr *group) model1.Row {
 		if i := l.inv[oldCi][l.ageCol]; i >= 0 && i < len(oldest.Fields) {
 			fields[l.outIdx[l.ageCol]] = oldest.Fields[i]
 		}
+	}
+	if maybe {
+		g.maybeGroups[id] = struct{}{}
+	} else {
+		delete(g.maybeGroups, id)
 	}
 	fields[l.pos] = model1.ClusterCount(have, maybe)
 	fields[l.pos+1] = model1.CapNames(names)

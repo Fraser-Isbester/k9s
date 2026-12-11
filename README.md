@@ -23,7 +23,7 @@ k9s --contexts prod-use1,prod-euw1,prod-apse2   # or --fleet <name>, or @a,b / @
 - The header shows the fleet, how many of its clusters are ready, and its CPU and MEM as total usage over total capacity.
 - A cluster that is unreachable is reported, not fatal: its rows go stale, then away, and come back with it.
 - A row whose cluster can't be resolved is never acted on through another cluster: the action is refused.
-- Read-only is per context. Port-forwards, node shell, benchmarks, image scans, sanitize, ServiceAccount policies and Helm work on the cluster of the row they are run on. `:pf` and `:helm` list every cluster of the fleet; a forward holds its local port for the whole host, so the same port can't be forwarded from two clusters (the message names the holder). A node shell needs the `nodeShell` feature gate of the row's own context. Pulse and XRay show the primary cluster and say so.
+- Read-only is per context. Port-forwards, node shell, benchmarks, image scans, sanitize, ServiceAccount policies and Helm work on the cluster of the row they are run on. `:pf` and `:helm` list every cluster of the fleet; a forward holds its local port for the whole host, so the same port can't be forwarded from two clusters (the message names the holder). A node shell needs the `nodeShell` feature gate of the row's own context. Pulse and XRay show the current context's cluster and say so.
 - With Istio, `@istio` finds the clusters of the mesh, `:mesh` shows what each is to it and `:drift` what differs between them: see [Istio multi-cluster](#istio-multi-cluster).
 
 Install from this repository's [releases](https://github.com/Fraser-Isbester/k9s/releases), or run the image:
@@ -521,18 +521,18 @@ Then pick one at launch:
 ```shell
 k9s --fleet prod                     # a fleet from config
 k9s --contexts prod-use1,prod-euw1   # ad-hoc fleet, comma separated and/or repeated
-k9s --fleet prod --context prod-euw1 # --context selects the primary cluster, which must be a member
+k9s --fleet prod --context prod-euw1 # --context selects the current context, which must be a member
 ```
 
-Without `--context`, the primary is the first listed context; the kubeconfig current-context plays no part. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
+Without `--context`, the current context is the first listed one; the kubeconfig current-context plays no part. Unknown contexts, aliases that collide, or keys not listed in `contexts` abort startup with an error.
 
 The fleet can be changed from inside K9s. The `@` argument of a command, and the `:ctx` command, take:
 
 ```text
 :pods @prod-use1                  # one context: switch to it (leaves the fleet)
-:pods @prod-use1,prod-euw1        # ad-hoc fleet; the current primary stays primary if it is a member, else the first one is
+:pods @prod-use1,prod-euw1        # ad-hoc fleet; the current context stays current if it is a member, else the first one is
 :ctx prod-use1,prod-euw1          # same, with the context command
-:ctx *                            # every context of the kubeconfig, the current one stays primary
+:ctx *                            # every context of the kubeconfig, the current one stays current
 :pods @fleet:prod  /  :ctx fleet:prod   # a fleet from config
 ```
 
@@ -543,20 +543,18 @@ Members can also be added and removed one at a time, without dialing again the c
 | `@+dev` / `:ctx +dev`             | Add a member. On a single cluster, the fleet is the current context plus `dev`.              |
 | `@-dev` / `:ctx -dev`             | Remove a member. Down to one, K9s leaves fleet mode.                                         |
 | `@+a,-b`                          | Add and remove in one go. Signed and plain names can't be mixed in one selector.             |
-| `@^dev` / `:ctx ^dev`             | Make a member the primary. Nothing is rebuilt; views of the primary restart on the new one.  |
 
-Names are contexts or the aliases of members. Adding a member, or removing a context that is not one, changes nothing and says so. Removing the primary promotes the next member in the listed order, and the flash says which. Removing every member is refused, and so is an unknown context. Quote a context whose name starts with a sign, as in `@"+odd"`.
+Names are contexts or the aliases of members. Adding a member, or removing a context that is not one, changes nothing and says so. Removing the current context moves it to the next member in the listed order, and the flash says which. Removing every member is refused, and so is an unknown context. Quote a context whose name starts with a sign, as in `@"+odd"`.
 
 Save the fleet you built with `:fleet save <name>`: it is written to `k9s.fleets.<name>` in `config.yaml`, with the contexts in their current order and the aliases and colors they already had, and the header shows the name instead of `ad-hoc`. A name that is already used asks before it is replaced; names are letters, digits, `.`, `_` and `-`. `:fleet` lists the fleets of the config (the active one is marked, `enter` uses one, `ctrl-d` or `:fleet rm <name>` deletes it once confirmed).
 
-In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. `p` ("Make Primary") makes the context under the cursor the primary of the current fleet. The context under the cursor becomes the primary if marked, else the current primary if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
+In the Contexts view (`:ctx`), mark contexts with `space` and press `u` ("Use as Fleet") to make them the fleet. The context under the cursor becomes the current context if marked, else the current one if marked, else the first marked. The `FLEET` and `HEALTH` columns show membership and session health. Members can't be deleted or renamed. An unknown context or fleet is reported and changes nothing.
 
 In a fleet:
 
 | Action                                   | Command         | Comment                                             |
 |------------------------------------------|-----------------|-----------------------------------------------------|
 | Use the marked contexts as the fleet     | `u`             | Contexts view                                       |
-| Make a member the primary                | `p`             | Contexts view, or `:ctx ^<name>`                    |
 | Add / remove members                     | `:ctx +a` `-b`  | Also `@+a`, `@-b` after any command                 |
 | Save the fleet / list / delete           | `:fleet save <name>` `:fleet` `:fleet rm <name>` |                                    |
 | Logs of a workload from every cluster    | `Shift-M`       | Pods and workloads                                  |
@@ -581,7 +579,7 @@ What changes a cluster (delete, edit, scale, restart, set image, port-forward, s
 
 ### Istio multi-cluster
 
-- `:ctx istio` / `:pods @istio` make the fleet out of the current primary plus every cluster its Istio holds a remote secret for (`istio/multiCluster=true` in the Istio root namespace) that has a context in your kubeconfig, matched by API server URL. The primary stays primary. The summary names the peers without a context.
+- `:ctx istio` / `:pods @istio` make the fleet out of the current context plus every cluster its Istio holds a remote secret for (`istio/multiCluster=true` in the Istio root namespace) that has a context in your kubeconfig, matched by API server URL. The current context stays current. The summary names the peers without a context.
 - `:mesh` (alias `:istio`) shows one row per cluster: health, east-west gateway (`EW`), how many remote clusters it holds secrets for (`PEERS`, with a `!` on a cluster that disagrees with the others on that number), network, version/revisions and region. The context and the Istio mesh ID are there with `ctrl-w`. `enter` shows the root namespace pods.
 - `:drift [ns]`, or `Shift-D` on deployments, statefulsets and daemonsets of a fleet, lists the workloads present in several clusters and what differs: `missing`, `image`, `replicas` (not flagged when an HPA targets it, shown as `~3|3|5`), `rev` (Istio revision) and `spec` (the rest of the pod template, ignoring what legitimately differs per cluster). `enter` shows the workload of every cluster, `d` diffs the pod templates, `t` shows the drifted ones only. The title reads `drift(ns)[drifted/total]`.
 - `:traffic [ns]` (alias `:tf`), or `Shift-T` on a service of a fleet, shows where traffic to a service can go across the clusters: `ENDPOINTS` ready/total, `LOCALITIES` of the ready endpoints, `FAILOVER` (`locality`, `outlier` or `none`, per cluster when they disagree) and the `VS` count, one `|`-separated slot per cluster in fleet order (summed up beyond four clusters). `FLAGS` come after where traffic can go, so that a narrow screen cuts them first. They list `no-endpoints`, `single-cluster`, `no-outlier` (locality failover without outlier detection), `dr-drift` / `vs-drift` (DestinationRules or VirtualServices that differ), `global-off` (exported to its own namespace only) and `ew-down` (a cluster holding the service has no working east-west gateway, and peers in another Istio network need one to reach it). `enter` shows the service of every cluster, `d` diffs the rules, `t` shows the flagged ones only. `:mesh` has an `EW` column for the east-west gateway of each cluster.

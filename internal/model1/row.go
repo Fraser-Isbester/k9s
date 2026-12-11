@@ -3,7 +3,11 @@
 
 package model1
 
-import "time"
+import (
+	"time"
+
+	"k8s.io/apimachinery/pkg/util/duration"
+)
 
 // Row represents a collection of columns.
 type Row struct {
@@ -69,6 +73,37 @@ func (r Row) Clone() Row {
 // Len returns the length of the row.
 func (r Row) Len() int {
 	return len(r.Fields)
+}
+
+// CreationTimestamp returns the raw creation timestamp of the row's object,
+// used by the UI to format AGE at paint time for visible rows only.
+func (r Row) CreationTimestamp() time.Time {
+	return r.Age
+}
+
+// FormatAge formats the row's age relative to now. Returns "" if Age is zero.
+func (r Row) FormatAge(now time.Time) string {
+	if r.Age.IsZero() {
+		return ""
+	}
+	d := now.Sub(r.Age)
+	if d < 0 {
+		d = 0
+	}
+
+	return FormatDuration(d)
+}
+
+// FormatDuration formats a duration for paint-time AGE cells as the renderers
+// do when they render a row (e.g., "0s", "45s", "90s", "3m10s", "125m", "4d"),
+// so that an age reads the same whether it was rendered or painted, and fits
+// the column the rendered ages measured.
+func FormatDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+
+	return duration.HumanDuration(d)
 }
 
 // ----------------------------------------------------------------------------

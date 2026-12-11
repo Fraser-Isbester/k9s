@@ -5,6 +5,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -21,16 +22,22 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	di "k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/tools/cache"
 )
 
 const (
-	defaultResync   = 10 * time.Minute
-	defaultWaitTime = 500 * time.Millisecond
+	defaultResync         = 10 * time.Minute
+	defaultWaitTime       = 500 * time.Millisecond
+	defaultMaxNSFactories = 16
 )
 
 // Factory tracks various resource informers.
 type Factory struct {
 	factories  map[string]di.DynamicSharedInformerFactory
+	nsStops    map[string]chan struct{}
+	nsLRU      []string
+	maxNS      int
+	rbac       *rbacCache
 	client     client.Connection
 	stopChan   chan struct{}
 	forwarders Forwarders
@@ -38,6 +45,9 @@ type Factory struct {
 	// metas are the watches of metadata, see SubscribeMeta.
 	mmx   sync.Mutex
 	metas map[string]*metaWatch
+	// stops counts terminations, under mx: a dial that one overtakes must not
+	// leave informers behind it.
+	stops uint64
 	// gen counts terminations, subs the live subscriptions, see Subscribe.
 	gen  atomic.Uint64
 	subs atomic.Int64
@@ -48,20 +58,38 @@ func NewFactory(clt client.Connection) *Factory {
 	return &Factory{
 		client:     clt,
 		factories:  make(map[string]di.DynamicSharedInformerFactory),
+		nsStops:    make(map[string]chan struct{}),
+		maxNS:      defaultMaxNSFactories,
+		rbac:       newRBACCache(defaultRBACTtl),
 		forwarders: NewForwarders(),
 	}
 }
 
-// Start initializes the informers until caller cancels the context.
+// Start initializes the informers until caller terminates the factory.
 func (f *Factory) Start(ns string) {
 	f.mx.Lock()
-	defer f.mx.Unlock()
-
 	slog.Debug("Factory started", slogs.Namespace, ns)
-	f.stopChan = make(chan struct{})
-	for ns, fac := range f.factories {
-		slog.Debug("Starting factory for ns", slogs.Namespace, ns)
-		fac.Start(f.stopChan)
+	if f.stopChan == nil {
+		f.stopChan = make(chan struct{})
+	}
+	type entry struct {
+		ns     string
+		fac    di.DynamicSharedInformerFactory
+		stopCh chan struct{}
+	}
+	entries := make([]entry, 0, len(f.factories))
+	for k, fac := range f.factories {
+		entries = append(entries, entry{
+			ns:     k,
+			fac:    fac,
+			stopCh: f.stopChanForLocked(k),
+		})
+	}
+	f.mx.Unlock()
+
+	for _, e := range entries {
+		slog.Debug("Starting factory for ns", slogs.Namespace, e.ns)
+		e.fac.Start(e.stopCh)
 	}
 }
 
@@ -71,15 +99,40 @@ func (f *Factory) Terminate() {
 	defer f.mx.Unlock()
 
 	f.gen.Add(1)
+	f.stops++
 	f.stopMetas()
+	f.rbac.clear()
 	if f.stopChan != nil {
 		close(f.stopChan)
 		f.stopChan = nil
 	}
+	for k, ch := range f.nsStops {
+		close(ch)
+		delete(f.nsStops, k)
+	}
+	f.nsLRU = nil
 	for k := range f.factories {
 		delete(f.factories, k)
 	}
 	f.forwarders.DeleteAll()
+}
+
+// ClearRBACCache drops all cached CanI authorization decisions.
+func (f *Factory) ClearRBACCache() {
+	f.rbac.clear()
+}
+
+func (f *Factory) canI(ns string, gvr *client.GVR, name string, verbs []string) (bool, error) {
+	k := makeRBACKey(ns, gvr, name, verbs)
+	if allowed, ok := f.rbac.get(k); ok {
+		return allowed, nil
+	}
+	allowed, err := f.client.CanI(ns, gvr, name, verbs)
+	if err != nil {
+		return false, err
+	}
+	f.rbac.set(k, allowed)
+	return allowed, nil
 }
 
 // List returns a resource collection.
@@ -105,7 +158,7 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 		return oo, err
 	}
 
-	f.waitForCacheSync(ns)
+	waitForInformer(inf)
 	if client.IsClusterScoped(ns) {
 		return inf.Lister().List(lbls)
 	}
@@ -150,7 +203,7 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 		return o, err
 	}
 	if wait {
-		f.waitForCacheSync(ns)
+		waitForInformer(inf)
 		if inf.Informer().HasSynced() {
 			return fromCache()
 		}
@@ -169,34 +222,88 @@ func (f *Factory) Get(gvr *client.GVR, fqn string, wait bool, _ labels.Selector)
 	return dial.Resource(gvr.GVR()).Namespace(ns).Get(context.Background(), n, metav1.GetOptions{})
 }
 
-func (f *Factory) waitForCacheSync(ns string) {
+// WaitForCacheSyncContext waits for the informer cache for ns (or the
+// cluster-wide cache backing it) to sync, returning early when ctx is
+// canceled or the factory is terminated. It never holds f.mx while waiting.
+func (f *Factory) WaitForCacheSyncContext(ctx context.Context, ns string) bool {
 	if client.IsClusterWide(ns) {
 		ns = client.BlankNamespace
 	}
 
-	f.mx.RLock()
-	defer f.mx.RUnlock()
+	f.mx.Lock()
 	fac, ok := f.factories[ns]
-	if !ok {
-		return
+	actualNS := ns
+	if !ok && ns != client.BlankNamespace {
+		fac, ok = f.factories[client.BlankNamespace]
+		actualNS = client.BlankNamespace
+	}
+	var stopCh chan struct{}
+	if ok {
+		stopCh = f.stopChanForLocked(actualNS)
+	}
+	f.mx.Unlock()
+
+	if !ok || fac == nil {
+		return false
 	}
 
-	// Hang for a sec for the cache to refresh if still not done bail out!
-	c := make(chan struct{})
-	go func(c chan struct{}) {
-		<-time.After(defaultWaitTime)
-		close(c)
-	}(c)
-	_ = fac.WaitForCacheSync(c)
+	done := make(chan struct{})
+	exited := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+		case <-stopCh:
+		case <-exited:
+		}
+	}()
+	res := fac.WaitForCacheSync(done)
+	close(exited)
+
+	if ctx.Err() != nil || len(res) == 0 {
+		return false
+	}
+	for _, synced := range res {
+		if !synced {
+			return false
+		}
+	}
+	return true
+}
+
+// waitForInformer gives the informer that is read a moment to sync. It is the
+// informer that is waited for, not a factory of its namespace: resources of a
+// namespace may be on different factories, and another one being synced says
+// nothing of this one.
+func waitForInformer(inf informers.GenericInformer) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultWaitTime)
+	defer cancel()
+	cache.WaitForCacheSync(ctx.Done(), inf.Informer().HasSynced)
 }
 
 // WaitForCacheSync waits for all factories to update their cache.
 func (f *Factory) WaitForCacheSync() {
+	type entry struct {
+		ns     string
+		fac    di.DynamicSharedInformerFactory
+		stopCh chan struct{}
+	}
+	f.mx.Lock()
+	entries := make([]entry, 0, len(f.factories))
 	for ns, fac := range f.factories {
-		m := fac.WaitForCacheSync(f.stopChan)
+		entries = append(entries, entry{
+			ns:     ns,
+			fac:    fac,
+			stopCh: f.stopChanForLocked(ns),
+		})
+	}
+	f.mx.Unlock()
+
+	for _, e := range entries {
+		m := e.fac.WaitForCacheSync(e.stopCh)
 		for k, v := range m {
 			slog.Debug("CACHE `%q Loaded %t:%s",
-				slogs.Namespace, ns,
+				slogs.Namespace, e.ns,
 				slogs.ResGrpVersion, v,
 				slogs.ResKind, k,
 			)
@@ -211,6 +318,9 @@ func (f *Factory) Client() client.Connection {
 
 // FactoryFor returns a factory for a given namespace.
 func (f *Factory) FactoryFor(ns string) di.DynamicSharedInformerFactory {
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+
 	return f.factories[ns]
 }
 
@@ -219,7 +329,7 @@ func (f *Factory) SetActiveNS(ns string) error {
 	if f.isClusterWide() {
 		return nil
 	}
-	_, err := f.ensureFactory(ns)
+	_, _, err := f.ensureFactory(ns)
 	return err
 }
 
@@ -231,13 +341,13 @@ func (f *Factory) isClusterWide() bool {
 	return ok
 }
 
-// CanForResource return an informer is user has access.
+// CanForResource returns an informer if the user has access.
 func (f *Factory) CanForResource(ns string, gvr *client.GVR, verbs []string) (informers.GenericInformer, error) {
 	var resName string
 	if gvr == client.NsGVR {
 		resName = ns
 	}
-	auth, err := f.Client().CanI(ns, gvr, resName, verbs)
+	auth, err := f.canI(ns, gvr, resName, verbs)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +355,7 @@ func (f *Factory) CanForResource(ns string, gvr *client.GVR, verbs []string) (in
 		return nil, fmt.Errorf("%v access denied on resource %q:%q", verbs, ns, gvr)
 	}
 
-	// Namespaces are cluster-scoped; always use cluster scope for the informer
+	// Namespaces are cluster-scoped; always use cluster scope for the informer.
 	if gvr == client.NsGVR {
 		ns = client.ClusterScope
 	}
@@ -253,7 +363,7 @@ func (f *Factory) CanForResource(ns string, gvr *client.GVR, verbs []string) (in
 	return f.ForResource(ns, gvr)
 }
 
-// CanForInstance return an informer is user has access.
+// CanForInstance returns an informer if the user has access.
 func (f *Factory) CanForInstance(fqn string, gvr *client.GVR, verbs []string) (informers.GenericInformer, error) {
 	fqn, err := client.LocalPath(f.client, fqn)
 	if err != nil {
@@ -272,7 +382,7 @@ func (f *Factory) CanForInstance(fqn string, gvr *client.GVR, verbs []string) (i
 		authNs = n
 	}
 
-	auth, err := f.Client().CanI(authNs, gvr, n, verbs)
+	auth, err := f.canI(authNs, gvr, n, verbs)
 	if err != nil {
 		return nil, err
 	}
@@ -284,8 +394,22 @@ func (f *Factory) CanForInstance(fqn string, gvr *client.GVR, verbs []string) (i
 }
 
 // ForResource returns an informer for a given resource.
+// When cluster-wide list/watch is permitted, it prefers the shared
+// cluster-scoped informer so namespace switches never create new watches.
 func (f *Factory) ForResource(ns string, gvr *client.GVR) (informers.GenericInformer, error) {
-	fact, err := f.ensureFactory(ns)
+	if client.IsClusterWide(ns) {
+		ns = client.BlankNamespace
+	}
+	// Asked of this resource, not of the factory: that pods can be listed
+	// everywhere says nothing of secrets, whose cluster-wide informer would be
+	// refused and stay empty.
+	if ns != client.BlankNamespace {
+		if allowed, err := f.canI(client.BlankNamespace, gvr, "", client.MonitorAccess); err == nil && allowed {
+			ns = client.BlankNamespace
+		}
+	}
+
+	fact, stopCh, err := f.ensureFactory(ns)
 	if err != nil {
 		return nil, err
 	}
@@ -298,27 +422,93 @@ func (f *Factory) ForResource(ns string, gvr *client.GVR) (informers.GenericInfo
 		return inf, nil
 	}
 
-	f.mx.RLock()
-	defer f.mx.RUnlock()
-	fact.Start(f.stopChan)
+	if stopCh != nil {
+		fact.Start(stopCh)
+	}
 
 	return inf, nil
 }
 
-func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, error) {
+// stopChanForLocked returns the channel that stops the informers of ns. The
+// caller holds f.mx for writing: a factory read before Start still gets a
+// channel, so that its informers run and Terminate can stop them.
+func (f *Factory) stopChanForLocked(ns string) chan struct{} {
+	if ns != client.BlankNamespace {
+		if ch, ok := f.nsStops[ns]; ok {
+			return ch
+		}
+	}
+	if f.stopChan == nil {
+		f.stopChan = make(chan struct{})
+	}
+	return f.stopChan
+}
+
+func (f *Factory) touchLRULocked(ns string) {
+	for i, k := range f.nsLRU {
+		if k == ns {
+			f.nsLRU = append(f.nsLRU[:i], f.nsLRU[i+1:]...)
+			f.nsLRU = append(f.nsLRU, ns)
+			return
+		}
+	}
+	f.nsLRU = append(f.nsLRU, ns)
+}
+
+// errTerminated is returned to a read that a termination overtook.
+var errTerminated = errors.New("watch factory was terminated")
+
+func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, chan struct{}, error) {
 	if client.IsClusterWide(ns) {
 		ns = client.BlankNamespace
 	}
+
 	f.mx.Lock()
-	defer f.mx.Unlock()
 	if fac, ok := f.factories[ns]; ok {
-		return fac, nil
+		if ns != client.BlankNamespace {
+			f.touchLRULocked(ns)
+		}
+		stopCh := f.stopChanForLocked(ns)
+		f.mx.Unlock()
+		return fac, stopCh, nil
 	}
+	stops := f.stops
+	f.mx.Unlock()
 
 	dial, err := f.client.DynDial()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	if f.stops != stops {
+		// Terminated while dialing: informers started now would outlive the
+		// session they were asked for.
+		return nil, nil, errTerminated
+	}
+	if fac, ok := f.factories[ns]; ok {
+		if ns != client.BlankNamespace {
+			f.touchLRULocked(ns)
+		}
+		return fac, f.stopChanForLocked(ns), nil
+	}
+	if ns != client.BlankNamespace {
+		if f.maxNS > 0 && len(f.nsLRU) >= f.maxNS {
+			evict := f.nsLRU[0]
+			f.nsLRU = f.nsLRU[1:]
+			if ch, ok := f.nsStops[evict]; ok {
+				close(ch)
+				delete(f.nsStops, evict)
+			}
+			delete(f.factories, evict)
+			// Its subscriptions went with it: whoever watches rebinds.
+			f.gen.Add(1)
+		}
+		f.nsStops[ns] = make(chan struct{})
+		f.nsLRU = append(f.nsLRU, ns)
+	}
+
 	f.factories[ns] = di.NewFilteredDynamicSharedInformerFactory(
 		dial,
 		defaultResync,
@@ -326,7 +516,7 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, err
 		nil,
 	)
 
-	return f.factories[ns], nil
+	return f.factories[ns], f.stopChanForLocked(ns), nil
 }
 
 // AddForwarder registers a new portforward for a given container.
@@ -395,7 +585,14 @@ func (f *Factory) ForwarderFor(path string) (Forwarder, bool) {
 // ValidatePortForwards check if pods are still around for portforwards.
 // BOZO!! Review!!!
 func (f *Factory) ValidatePortForwards() {
-	for k, fwd := range f.forwarders {
+	f.mx.RLock()
+	snapshot := make(Forwarders, len(f.forwarders))
+	for k, v := range f.forwarders {
+		snapshot[k] = v
+	}
+	f.mx.RUnlock()
+
+	for k, fwd := range snapshot {
 		tokens := strings.Split(k, ":")
 		if len(tokens) != 2 {
 			slog.Error("Invalid port-forward key", slogs.Key, k)
@@ -408,7 +605,9 @@ func (f *Factory) ValidatePortForwards() {
 		o, err := f.Get(client.PodGVR, paths[0], false, labels.Everything())
 		if err != nil {
 			fwd.Stop()
+			f.mx.Lock()
 			delete(f.forwarders, k)
+			f.mx.Unlock()
 			continue
 		}
 		var pod v1.Pod
@@ -417,7 +616,9 @@ func (f *Factory) ValidatePortForwards() {
 		}
 		if pod.GetCreationTimestamp().Unix() > fwd.Age().Unix() {
 			fwd.Stop()
+			f.mx.Lock()
 			delete(f.forwarders, k)
+			f.mx.Unlock()
 		}
 	}
 }

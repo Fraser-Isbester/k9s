@@ -123,7 +123,7 @@ func (b *Browser) Init(ctx context.Context) error {
 	b.SetReadOnly(b.app.Config.IsReadOnly())
 	b.SetNoIcon(b.app.Config.K9s.UI.NoIcons)
 	b.SetFullGVR(b.app.Config.K9s.UI.UseFullGVRTitle)
-	if slices.Contains(primaryOnlyGVRs, b.GVR()) {
+	if slices.Contains(singleClusterGVRs, b.GVR()) {
 		b.SetClusterTag(b.clusterTag)
 	}
 	b.SetClusterAliases(b.app.Config.FleetSelection().Aliases)
@@ -216,13 +216,13 @@ func (b *Browser) SetInstance(path string) {
 }
 
 // clusterTag names the cluster a view that lists one cluster only is about: the
-// one it is pinned to, else the primary.
+// one it is pinned to, else the current context.
 func (b *Browser) clusterTag() string {
 	if pin := b.Pin(); pin != "" && b.app.multiCluster() {
 		return b.app.clusterLabel(pin)
 	}
 
-	return b.app.primaryTag()
+	return b.app.currentTag()
 }
 
 // pinTo pins the view to a cluster: the table lists that cluster only, and
@@ -253,6 +253,9 @@ func (b *Browser) Start() {
 	b.GetModel().AddListener(b)
 	b.Table.Start()
 	b.CmdBuff().AddListener(b)
+	// The table appears before its first rows do: its menu is the one of
+	// its rows from the start, not the one of the filter until they come.
+	b.refreshActions()
 	ctx := b.prepareContext()
 	if _, ok := ctx.Value(internal.KeyUnavailable).(error); ok {
 		// Nothing of the cluster is left to show, nor to act on.
@@ -260,8 +263,16 @@ func (b *Browser) Start() {
 		b.SelectTable.ClearMarks()
 	}
 	if err := b.GetModel().Watch(ctx); err != nil {
+		if ctx.Err() != nil || b.app.isFleet() {
+			slog.Debug("Watcher start deferred", slogs.GVR, b.GVR(), slogs.Error, err)
+			return
+		}
 		go func() {
-			time.Sleep(500 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
 			b.app.QueueUpdateDraw(func() {
 				b.App().Flash().Errf("Watcher failed for %s -- %s", b.GVR(), err)
 			})
@@ -312,11 +323,19 @@ func (b *Browser) BufferActive(state bool, _ model.BufferKind) {
 	if state {
 		return
 	}
-	if err := b.GetModel().Refresh(b.GetContext()); err != nil {
-		slog.Error("Model refresh failed",
-			slogs.GVR, b.GVR(),
-			slogs.Error, err,
-		)
+	// Never block the UI thread on a synchronous model Refresh. Immediately
+	// re-render the current snapshot; if a label selector was entered, refresh
+	// asynchronously in the background.
+	if internal.IsLabelSelector(b.CmdBuff().GetText()) {
+		ctx := b.GetContext()
+		go func() {
+			if err := b.GetModel().Refresh(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("Model refresh failed",
+					slogs.GVR, b.GVR(),
+					slogs.Error, err,
+				)
+			}
+		}()
 	}
 	mdata := b.GetModel().Peek()
 	b.gfit.invalidate()
@@ -372,7 +391,7 @@ func (b *Browser) prepareContext() context.Context {
 
 // hasMetrics tells if the table has CPU and MEM columns worth showing. A table
 // merged across clusters has them if any cluster it lists has metrics, each row
-// being rendered with its own cluster's: it is not up to the primary alone.
+// being rendered with its own cluster's: it is not up to the current context alone.
 func (b *Browser) hasMetrics() bool {
 	if pin := b.Pin(); pin != "" && b.app.fleet != nil {
 		if s, ok := b.app.fleet.Get(fleet.ClusterName(pin)); ok && s.Conn() != nil {
@@ -430,6 +449,12 @@ func (b *Browser) TableNoData(mdata *model1.TableData) {
 	// Skip warning on first view (likely during initialization)
 	if b.firstView.Load() == 0 || mdata.HeaderCount() == 0 {
 		b.firstView.Add(1)
+		return
+	}
+
+	// While clusters are still connecting or syncing, never flash an error or
+	// misleading "no resources found" warning.
+	if b.FleetPending() > 0 || b.SyncStatus().Syncing {
 		return
 	}
 
@@ -1008,7 +1033,7 @@ func (b *Browser) simpleDelete(selections []string, msg string) {
 			b.refresh()
 			return
 		}
-		if !b.app.primaryOnly("delete", selections...) {
+		if !b.app.currentOnly("delete", selections...) {
 			return
 		}
 		b.ShowDeleted()

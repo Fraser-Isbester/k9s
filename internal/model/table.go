@@ -86,26 +86,29 @@ type Table struct {
 	owed atomic.Bool
 	// failed between publications: what follows is published whatever changed.
 	failed atomic.Bool
-	// snap is the table as of a version of the data, see Snapshot.
-	snap atomic.Pointer[snapshot]
-}
-
-// snapshot is a table as of a version of the data.
-type snapshot struct {
-	version uint64
-	data    *model1.TableData
+	// snap is the immutable table snapshot published atomically for zero-lock UI reads.
+	snap       atomic.Pointer[TableSnapshot]
+	lastSyncSt atomic.Pointer[SyncStatus]
 }
 
 // NewTable returns a new table model.
 func NewTable(gvr *client.GVR) *Table {
-	return &Table{
+	td := model1.NewTableData(gvr)
+	t := &Table{
 		gvr:         gvr,
-		data:        model1.NewTableData(gvr),
+		data:        td,
 		refreshRate: 2 * time.Second,
 		rc:          model1.NewRenderCache(),
 		wake:        make(chan struct{}, 1),
 		fan:         fanState{sig: make(chan struct{}, 1)},
 	}
+	t.snap.Store(&TableSnapshot{
+		Version:   0,
+		Data:      td.Fork(),
+		UpdatedAt: time.Now(),
+	})
+
+	return t
 }
 
 func (t *Table) SetViewSetting(ctx context.Context, vs *config.ViewSetting) {
@@ -114,9 +117,8 @@ func (t *Table) SetViewSetting(ctx context.Context, vs *config.ViewSetting) {
 	t.mx.Unlock()
 
 	if ctx != context.Background() {
-		if err := t.reconcile(syncMode(ctx)); err != nil {
-			slog.Error("Refresh failed", slogs.GVR, t.gvr)
-		}
+		// Non-blocking: publish syncing state immediately and wake the background updater.
+		t.markSyncing()
 		t.Kick()
 	}
 }
@@ -167,14 +169,18 @@ func (t *Table) RemoveListener(l TableListener) {
 	}
 }
 
-// Watch initiates model updates: the table is refreshed when what it lists
-// changes, and every refresh rate anyway.
+// Watch initiates model updates without blocking on network or cache sync:
+// it immediately publishes a snapshot with Syncing: true and starts the
+// background updater goroutine.
 func (t *Table) Watch(ctx context.Context) error {
-	run := t.fan.goLive(ctx)
-	if err := t.refresh(firstPaint(ctx), true); err != nil {
-		t.fan.endLive(run)
+	if err, ok := ctx.Value(internal.KeyUnavailable).(error); ok && err != nil {
+		t.resetFanout()
+		t.emptyData(nil)
+		t.noteReset()
 		return err
 	}
+	t.fan.goLive(ctx)
+	t.publishInitialSyncing(ctx)
 	go t.updater(ctx)
 
 	return nil
@@ -254,17 +260,133 @@ func (t *Table) Peek() *model1.TableData {
 	return t.data.Fork()
 }
 
+// LoadSnapshot returns the latest immutable TableSnapshot with zero locks.
+func (t *Table) LoadSnapshot() *TableSnapshot {
+	return t.snap.Load()
+}
+
+// SyncStatus returns the latest SyncStatus with zero locks.
+func (t *Table) SyncStatus() SyncStatus {
+	if s := t.snap.Load(); s != nil {
+		return s.SyncStatus
+	}
+	return SyncStatus{}
+}
+
 // Snapshot returns the table as of its last change. It is shared: callers must
 // not modify it, Peek returns a table of their own.
 func (t *Table) Snapshot() *model1.TableData {
 	v := t.version.Load()
-	if s := t.snap.Load(); s != nil && s.version == v {
-		return s.data
+	if s := t.snap.Load(); s != nil && s.Version == v {
+		return s.Data
 	}
-	s := &snapshot{version: v, data: t.Peek()}
-	t.snap.Store(s)
+	data := t.Peek()
+	t.publishSnapshot(v, data, t.ClusterStatuses(), false)
 
-	return s.data
+	return data
+}
+
+func (t *Table) publishInitialSyncing(ctx context.Context) {
+	ss := t.fanoutSessions(ctx)
+	var statuses []ClusterStatus
+	if len(ss) > 0 {
+		statuses = make([]ClusterStatus, len(ss))
+		for i, s := range ss {
+			statuses[i] = ClusterStatus{Cluster: string(s.Name()), State: ClusterPending}
+		}
+	}
+	// A table that is not merged across clusters has no clusters to count:
+	// it is only told to be syncing.
+	t.publishSnapshot(t.version.Load(), t.Peek(), statuses, true)
+}
+
+func (t *Table) markSyncing() {
+	cur := t.snap.Load()
+	if cur == nil {
+		return
+	}
+	next := *cur
+	next.SyncStatus.Syncing = true
+	next.UpdatedAt = time.Now()
+	t.snap.Store(&next)
+	t.maybeFireSyncStatus(next.SyncStatus)
+}
+
+func (t *Table) publishSnapshot(ver uint64, data *model1.TableData, statuses []ClusterStatus, forceSyncing bool) {
+	now := time.Now()
+	var (
+		syncSt   SyncStatus
+		staleSet map[string]struct{}
+	)
+	if len(statuses) > 0 {
+		syncSt, staleSet = syncStatusFromClusters(statuses, now)
+	} else {
+		// Not merged across clusters: there is no tally of clusters to tell,
+		// not even 1/1, which would read as one cluster on a fleet-wide view.
+		syncSt = SyncStatus{LastDeltaAt: now}
+	}
+	if forceSyncing {
+		syncSt.Syncing = true
+	}
+	snap := &TableSnapshot{
+		Version:    ver,
+		Data:       data,
+		SyncStatus: syncSt,
+		Clusters:   statuses,
+		StaleSet:   staleSet,
+		UpdatedAt:  now,
+	}
+	t.snap.Store(snap)
+	t.maybeFireSyncStatus(syncSt)
+}
+
+// publishStatus tells how the clusters are doing over the table that is
+// already published: its rows and version are left as they are. A table of one
+// cluster has no statuses of its own: what it was told as, loading included,
+// stands until its rows are published.
+func (t *Table) publishStatus() {
+	cur := t.snap.Load()
+	statuses := t.ClusterStatuses()
+	if cur == nil {
+		return
+	}
+	if len(statuses) == 0 {
+		// A table of one cluster that was marked syncing for a change that
+		// moved no row, a sort say, has no rows to publish to settle it.
+		if cur.SyncStatus.Syncing {
+			next := *cur
+			next.SyncStatus.Syncing, next.UpdatedAt = false, time.Now()
+			t.snap.Store(&next)
+			t.maybeFireSyncStatus(next.SyncStatus)
+		}
+		return
+	}
+	now := time.Now()
+	st, stale := syncStatusFromClusters(statuses, cur.SyncStatus.LastDeltaAt)
+	if cur.SyncStatus.Equal(st) {
+		return
+	}
+	next := *cur
+	next.SyncStatus, next.Clusters, next.StaleSet, next.UpdatedAt = st, statuses, stale, now
+	t.snap.Store(&next)
+	t.maybeFireSyncStatus(st)
+}
+
+func (t *Table) maybeFireSyncStatus(st SyncStatus) {
+	if prev := t.lastSyncSt.Load(); prev != nil && prev.Equal(st) {
+		return
+	}
+	cp := st
+	t.lastSyncSt.Store(&cp)
+
+	t.mx.RLock()
+	ll := t.listeners
+	t.mx.RUnlock()
+	for _, l := range ll {
+		if sl, ok := l.(SyncStatusListener); ok {
+			sl.TableSyncStatusChanged(st)
+		}
+	}
 }
 
 // FindRow returns a copy of the row of the given id, if the table has it.
@@ -296,10 +418,12 @@ func (t *Table) updater(ctx context.Context) {
 	run := t.fan.goLive(ctx)
 	defer t.fan.endLive(run)
 
-	// The timer is the safety net: it brings the table up to date, and moves
-	// what shows the passing of time, at least every refresh rate.
-	slow := time.NewTimer(initRefreshRate)
+	// The timer is the safety net: it brings the table up to date at least every
+	// refresh rate. Fire immediately on start so Watch() stays non-blocking while
+	// initial data loads right away.
+	slow := time.NewTimer(0)
 	defer slow.Stop()
+	first := true
 	for {
 		cw.update(ctx)
 		select {
@@ -307,15 +431,22 @@ func (t *Table) updater(ctx context.Context) {
 			return
 		case <-slow.C:
 		case <-t.wake:
-			if !t.settle(ctx) {
+			if !first && !t.settle(ctx) {
 				return
 			}
 		}
 
 		began := time.Now()
+		// The first refresh waits, here and not in Watch, for the first of
+		// the clusters to answer: a table that is loading is not an empty one.
+		force, rctx := first, ctx
+		if first {
+			rctx = firstPaint(ctx)
+		}
+		first = false
 		err := backoff.Retry(func() error {
-			if err := t.refresh(ctx, false); err != nil {
-				slog.Error("Refresh failed", slogs.GVR, t.gvr)
+			if err := t.refresh(rctx, force); err != nil {
+				slog.Error("Refresh failed", slogs.GVR, t.gvr, slogs.Error, err)
 				return err
 			}
 			return nil
@@ -362,16 +493,23 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 	if err := t.reconcile(ctx); err != nil {
 		t.publishEmptied()
 		t.failed.Store(true)
+		t.publishStatus()
 		return err
 	}
+	// How the clusters are doing is told whether or not their rows changed: a
+	// cluster turns stale, or ends its first list, without a row moving.
 	if t.fan.holding.Load() {
+		t.publishStatus()
 		return nil
 	}
 	chg, ok := t.changes(force)
 	if !ok {
+		t.publishStatus()
 		return nil
 	}
 	data := t.Peek()
+	// The snapshot keeps a fork of its own: the listeners decorate theirs.
+	t.publishSnapshot(t.version.Load(), data.Fork(), t.ClusterStatuses(), false)
 	if data.RowCount() == 0 {
 		t.fireNoData(data)
 	} else {

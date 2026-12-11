@@ -267,7 +267,7 @@ func appendUnstructured(out []*unstructured.Unstructured, oo []runtime.Object) [
 // DiffOf returns the diff of one workload between the clusters of the fleet. It
 // reads the workload from each cluster that is ready, in parallel and within
 // the deadline. The first cluster to hold it is the one the others are
-// compared with: the primary, if it does.
+// compared with: the current context's, if it does.
 func DiffOf(ctx context.Context, e *Env, gvr *client.GVR, fqn string) (string, error) {
 	var ready []Member
 	for _, m := range e.Members() {

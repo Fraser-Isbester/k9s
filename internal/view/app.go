@@ -103,13 +103,24 @@ func (a *App) UpdateClusterInfo() {
 
 // ConOK checks the connection is cool, returns false otherwise.
 func (a *App) ConOK() bool {
-	s := a.primarySession()
-	if s == nil {
+	if a.fleet == nil {
 		return true
 	}
-	st := s.Health()
+	if a.fleet.AnyLive() != nil {
+		return true
+	}
+	sessions := a.fleet.Sessions()
+	if len(sessions) == 0 {
+		return true
+	}
+	for _, s := range sessions {
+		st := s.Health()
+		if st == fleet.Connecting || st == fleet.Syncing {
+			return true
+		}
+	}
 
-	return st == fleet.Connecting || st == fleet.Ready
+	return false
 }
 
 // Init initializes the application.
@@ -453,13 +464,19 @@ func (a *App) clusterUpdater(ctx context.Context) {
 }
 
 func (a *App) refreshCluster(ctx context.Context) error {
-	sess := a.primarySession()
-	if sess == nil || a.factory == nil || a.clusterModel == nil {
+	if a.clusterModel == nil {
 		return nil
 	}
-	// Other clusters are checked on their own goroutines: a slow one must not
-	// hold up the primary.
-	a.goCheckFleet(ctx)
+	sess := a.defaultSession()
+	if sess == nil {
+		// 0 clusters in fleet: degrade gracefully without panicking or freezing.
+		a.goCheckFleet(ctx, nil)
+		a.clusterModel.Refresh()
+		return nil
+	}
+	// Other clusters are checked on their own goroutines so a slow one does not
+	// block the refresh loop.
+	a.goCheckFleet(ctx, sess)
 
 	c := a.Content.Top()
 	prev := sess.Health()
@@ -485,9 +502,11 @@ func (a *App) refreshCluster(ctx context.Context) error {
 		} else {
 			a.ClearStatus(true)
 		}
-		a.factory.ValidatePortForwards()
+		if a.factory != nil {
+			a.factory.ValidatePortForwards()
+		}
 		if prev == fleet.Failed && a.multiCluster() {
-			// A primary that was down at startup has no informers yet.
+			// A session that was down at startup has no informers yet.
 			a.wg.Add(1)
 			go func() {
 				defer a.wg.Done()
@@ -495,22 +514,26 @@ func (a *App) refreshCluster(ctx context.Context) error {
 			}()
 		}
 	case fleet.Degraded, fleet.Failed:
-		if prev == fleet.Connecting || prev == fleet.Ready {
-			if c != nil {
-				c.Stop()
+		// In multi-cluster mode, only stop the view and report unreachable if
+		// no other cluster in the fleet is Live.
+		if !a.multiCluster() || a.fleet.AnyLive() == nil {
+			if prev == fleet.Connecting || prev == fleet.Ready {
+				if c != nil {
+					c.Stop()
+				}
 			}
-		}
-		if state == fleet.Failed {
-			if prev != fleet.Failed {
-				slog.Error("K8s cluster unreachable", slogs.Retry, count, slogs.MaxRetries, maxConnRetry)
-				a.Flash().Errf("K8s cluster unreachable after %d attempts. k9s will keep retrying", count)
+			if state == fleet.Failed {
+				if prev != fleet.Failed {
+					slog.Error("K8s cluster unreachable", slogs.Retry, count, slogs.MaxRetries, maxConnRetry)
+					a.Flash().Errf("K8s cluster unreachable after %d attempts. k9s will keep retrying", count)
+				}
+				a.Status(model.FlashErr, "K8s unreachable, retrying")
+			} else {
+				a.Status(model.FlashWarn, fmt.Sprintf("Dial K8s Toast [%d/%d]", count, maxConnRetry))
 			}
-			a.Status(model.FlashErr, "K8s unreachable, retrying")
-		} else {
-			a.Status(model.FlashWarn, fmt.Sprintf("Dial K8s Toast [%d/%d]", count, maxConnRetry))
-		}
 
-		return fmt.Errorf("conn check failed (%d/%d)", count, maxConnRetry)
+			return fmt.Errorf("conn check failed (%d/%d)", count, maxConnRetry)
+		}
 	}
 
 	// Reload alias

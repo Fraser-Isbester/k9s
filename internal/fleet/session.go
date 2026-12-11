@@ -31,6 +31,8 @@ type Session struct {
 	context string
 	server  string
 	health  *HealthTracker
+	// onChange is invoked outside s.mx when health state changes.
+	onChange func(s *Session, prev, next Health, err error)
 	// life ends when the session is closed: it cancels dials in flight.
 	life    context.Context
 	endLife context.CancelFunc
@@ -42,16 +44,23 @@ type Session struct {
 	closed  bool
 }
 
-func newSession(name ClusterName, ctx, server string, failAfter int) *Session {
+func newSession(name ClusterName, ctx, server string, failAfter int, onChange func(*Session, Health, Health, error)) *Session {
 	life, end := context.WithCancel(context.Background())
 
 	return &Session{
-		name:    name,
-		context: ctx,
-		server:  server,
-		health:  NewHealthTracker(failAfter),
-		life:    life,
-		endLife: end,
+		name:     name,
+		context:  ctx,
+		server:   server,
+		health:   NewHealthTracker(failAfter),
+		onChange: onChange,
+		life:     life,
+		endLife:  end,
+	}
+}
+
+func (s *Session) notifyChange(prev, next Health, err error) {
+	if s.onChange != nil && prev != next {
+		s.onChange(s, prev, next, err)
 	}
 }
 
@@ -135,6 +144,51 @@ func (s *Session) Err() error {
 	return s.lastErr
 }
 
+// MarkSyncing marks the session as Syncing (connected, awaiting initial cache sync).
+func (s *Session) MarkSyncing() {
+	prev, changed := s.health.SetState(Syncing)
+	if changed {
+		s.notifyChange(prev, Syncing, nil)
+	}
+}
+
+// MarkLive marks the session as Live (connected and synced).
+func (s *Session) MarkLive() {
+	s.mx.Lock()
+	s.lastErr = nil
+	s.mx.Unlock()
+	prev, changed := s.health.SetState(Live)
+	if changed {
+		s.notifyChange(prev, Live, nil)
+	}
+}
+
+// MarkStale marks the session as Stale (degraded; cached data may be behind).
+func (s *Session) MarkStale(err error) {
+	if err != nil {
+		s.mx.Lock()
+		s.lastErr = err
+		s.mx.Unlock()
+	}
+	prev, changed := s.health.SetState(Stale)
+	if changed {
+		s.notifyChange(prev, Stale, err)
+	}
+}
+
+// MarkOffline marks the session as Offline (unreachable).
+func (s *Session) MarkOffline(err error) {
+	if err != nil {
+		s.mx.Lock()
+		s.lastErr = err
+		s.mx.Unlock()
+	}
+	prev, changed := s.health.Fail()
+	if changed {
+		s.notifyChange(prev, Offline, err)
+	}
+}
+
 var errUnreachable = errors.New("connectivity check failed")
 
 // Check verifies the cluster is reachable and feeds the health tracker. A
@@ -145,15 +199,22 @@ func (s *Session) Check() Health {
 		return s.Health()
 	}
 	ok := conn.CheckConnectivity()
-	st, _ := s.health.Observe(ok)
+	prev := s.health.State()
+	st, changed := s.health.Observe(ok)
 
+	var err error
 	s.mx.Lock()
 	if ok {
 		s.lastErr = nil
 	} else {
 		s.lastErr = errUnreachable
+		err = errUnreachable
 	}
 	s.mx.Unlock()
+
+	if changed {
+		s.notifyChange(prev, st, err)
+	}
 
 	return st
 }
@@ -185,10 +246,14 @@ func (s *Session) connect(conn client.Connection, f *watch.Factory) bool {
 	s.conn, s.factory, s.lastErr = conn, f, nil
 	s.mx.Unlock()
 
-	s.health.Observe(true)
+	prev := s.health.State()
+	st, changed := s.health.Observe(true)
 	if old != nil && old != f {
 		old.Terminate()
 		dao.ReleaseMeta(old)
+	}
+	if changed {
+		s.notifyChange(prev, st, nil)
 	}
 
 	return true
@@ -199,5 +264,8 @@ func (s *Session) fail(err error) {
 	s.mx.Lock()
 	s.lastErr = err
 	s.mx.Unlock()
-	s.health.Fail()
+	prev, changed := s.health.Fail()
+	if changed {
+		s.notifyChange(prev, Offline, err)
+	}
 }

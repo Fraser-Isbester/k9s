@@ -10,10 +10,14 @@ import (
 
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
+	"github.com/derailed/k9s/internal/ui"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-var _ model.ClusterStatusListener = (*Browser)(nil)
+var (
+	_ model.ClusterStatusListener = (*Browser)(nil)
+	_ model.SyncStatusListener    = (*Browser)(nil)
+)
 
 // tally counts the clusters of a merged table that are healthy, out of the
 // clusters that have the resource. The clusters that do not have it, and those
@@ -117,17 +121,54 @@ func (a *App) newFaults(res string, statuses []model.ClusterStatus) []model.Clus
 	return out
 }
 
-// TableClustersChanged updates the fleet tally in the title, and tells the user
-// of what is wrong with the resource on a cluster that is otherwise fine.
+// TableClustersChanged updates the fleet tally in the title, dims rows from
+// stale/reconnecting clusters, and tells the user of what is wrong with the
+// resource on a cluster that is otherwise fine.
 func (b *Browser) TableClustersChanged(statuses []model.ClusterStatus) {
 	ok, total, na, pending := tally(statuses)
 	b.SetFleetTally(ok, total, na)
 	b.SetFleetPending(pending)
+
+	var stale map[string]bool
+	for i := range statuses {
+		if statuses[i].State == model.ClusterStale || statuses[i].State == model.ClusterFailed {
+			if stale == nil {
+				stale = make(map[string]bool)
+			}
+			stale[statuses[i].Cluster] = true
+		}
+	}
+	staleChanged := b.SetStaleClusters(stale)
+
 	if b.app.IsRunning() && b.app.flashFn == nil {
-		go b.app.QueueUpdateDraw(b.UpdateTitle)
+		if staleChanged {
+			go b.app.QueueUpdateDraw(func() {
+				b.Restyle()
+				b.UpdateTitle()
+			})
+		} else {
+			go b.app.QueueUpdateDraw(b.UpdateTitle)
+		}
 	}
 
 	for _, st := range b.app.newFaults(b.GVR().R(), statuses) {
 		b.app.flashLater(model.FlashWarn, b.app.faultMsg(b.GVR().R(), &st))
+	}
+}
+
+// TableSyncStatusChanged updates the table's real-time sync status chrome
+// without blocking or flashing errors while clusters are connecting or churning.
+func (b *Browser) TableSyncStatusChanged(s model.SyncStatus) {
+	b.SetSyncStatus(ui.SyncStatus{
+		TotalClusters:   s.TotalClusters,
+		LiveClusters:    s.LiveClusters,
+		SyncingClusters: s.SyncingClusters,
+		StaleClusters:   s.StaleClusters,
+		OfflineClusters: s.OfflineClusters,
+		LastDeltaAt:     s.LastDeltaAt,
+		Syncing:         s.Syncing,
+	})
+	if b.app.IsRunning() && b.app.flashFn == nil {
+		go b.app.QueueUpdateDraw(b.UpdateTitle)
 	}
 }

@@ -114,7 +114,7 @@ func TestPluginRefusedWhenRowClusterIsDown(t *testing.T) {
 	assert.Nil(t, pluginAction(b, p)(tcell.NewEventKey(tcell.KeyRune, 'x', tcell.ModNone)))
 	assert.False(t, e.app.Content.IsTopDialog())
 
-	// A row of the healthy primary still gets its own environment.
+	// A row of the healthy current context still gets its own environment.
 	selectPath(t, b, pathOf(cA, "default/web"))
 	env, err := b.GetTable().defaultEnv()
 	require.NoError(t, err)
@@ -185,7 +185,7 @@ func TestDangerousPluginChecksTheRowsCluster(t *testing.T) {
 	assert.Equal(t, pathOf(cA, "c"), tbl.RowPath(pathOf(cA, "c")))
 	assert.Equal(t, cA, tbl.RowCluster(pathOf(cA, "c")))
 	assert.Empty(t, tbl.RowPath(""))
-	require.NoError(t, e.app.dangerousErr("plugin", "c"), "an unqualified path is the primary's")
+	require.NoError(t, e.app.dangerousErr("plugin", "c"), "an unqualified path is the current context's")
 	require.ErrorContains(t, e.app.dangerousErr("plugin", tbl.RowPath("c")), "read-only")
 
 	marker := filepath.Join(t.TempDir(), "ran")
@@ -384,7 +384,7 @@ func TestPinnedViewOfAClusterThatLeftShowsNothing(t *testing.T) {
 	require.EqualError(t, err, `cluster "beta" is not available`)
 	assert.Zero(t, b.GetModel().RowCount())
 	assert.Empty(t, rowIDs(b))
-	assert.Len(t, e.a.Requests(), before, "nothing was asked of the primary")
+	assert.Len(t, e.a.Requests(), before, "nothing was asked of the current context")
 
 	// Starting the view shows the same, and nothing of the cluster is left on screen.
 	b.Start()
@@ -423,7 +423,7 @@ func TestCommandResolvesCRDOfAnyReadyCluster(t *testing.T) {
 
 	gadgets := client.NewGVR("example.org/v1/gadgets")
 	_, err := e.app.resMeta().MetaFor(gadgets)
-	require.Error(t, err, "the primary does not know them")
+	require.Error(t, err, "the current context does not know them")
 
 	gvr, mv, _, err := e.app.command.viewMetaFor(cmd.NewInterpreter("gadgets"))
 	require.NoError(t, err)
@@ -451,7 +451,7 @@ func TestCRDDrillDownIsPinnedToTheRowsCluster(t *testing.T) {
 	require.NoError(t, e.app.command.Init(e.app.Config.ContextAliasesPath()))
 	widgets := client.NewGVR("example.com/v1/widgets")
 
-	t.Run("known to the primary too", func(t *testing.T) {
+	t.Run("known to the current context too", func(t *testing.T) {
 		(&CRD{}).showCRD(e.app, nil, client.CrdGVR, pathOf(cB, "widgets.example.com"))
 		top, ok := e.app.Content.Top().(ResourceViewer)
 		require.True(t, ok)
@@ -479,7 +479,7 @@ func TestCRDDrillDownIsPinnedToTheRowsCluster(t *testing.T) {
 	})
 }
 
-func TestOwnerJumpToCRDOnNonPrimaryCluster(t *testing.T) {
+func TestOwnerJumpToCRDOnNonCurrentCluster(t *testing.T) {
 	e := newRouteEnv(t, gadgetsOnBeta)
 	require.NoError(t, e.app.command.Init(e.app.Config.ContextAliasesPath()))
 
@@ -500,7 +500,7 @@ func ownerRef(apiVersion, kind, name string) *metav1.OwnerReference {
 	return &metav1.OwnerReference{APIVersion: apiVersion, Kind: kind, Name: name}
 }
 
-// savedContextFile returns what the context of the primary has on disk, once saved.
+// savedContextFile returns what the current context has on disk, once saved.
 func savedContextFile(t *testing.T, e *routeEnv) []byte {
 	t.Helper()
 
@@ -509,7 +509,7 @@ func savedContextFile(t *testing.T, e *routeEnv) []byte {
 	require.NoError(t, err)
 	bb, err := os.ReadFile(filepath.Join(config.AppContextsDir, data.SanitizeContextSubpath(ct.Cluster, cA), data.MainConfigFile))
 	require.NoError(t, err)
-	require.NotEmpty(t, bb, "the primary's context is saved")
+	require.NotEmpty(t, bb, "the current context is saved")
 
 	return bb
 }
@@ -551,7 +551,7 @@ func TestDrillDownFromOtherClusterLeavesConfigAlone(t *testing.T) {
 	assert.Equal(t, "only-b", e.app.Config.ActiveNamespace())
 }
 
-func TestPrimaryOnlyViewsNameTheirCluster(t *testing.T) {
+func TestSingleClusterViewsNameTheirCluster(t *testing.T) {
 	e := newRouteEnv(t)
 	t.Run("workload", func(t *testing.T) {
 		v := NewWorkload(client.WkGVR)
@@ -592,12 +592,12 @@ func TestPrimaryOnlyViewsNameTheirCluster(t *testing.T) {
 			b.UpdateTitle()
 			assert.NotContains(t, b.GetTitle(), "@")
 		}
-		assert.Empty(t, s.app.primaryTag())
+		assert.Empty(t, s.app.currentTag())
 	})
 }
 
 func TestMetricsColumnsFollowTheClustersListed(t *testing.T) {
-	// Beta, unlike the primary, runs a metrics server.
+	// Beta, unlike the current context, runs a metrics server.
 	e := newRouteEnv(t, func(name string, c *fakecluster.Cluster) {
 		if name == cB {
 			gv := schema.GroupVersion{Group: "metrics.k8s.io", Version: "v1beta1"}
@@ -608,7 +608,7 @@ func TestMetricsColumnsFollowTheClustersListed(t *testing.T) {
 	sb, _ := e.app.fleet.Get(cB)
 	require.True(t, sb.Conn().HasMetrics())
 	assert.False(t, e.app.Conn().HasMetrics())
-	assert.True(t, b.hasMetrics(), "beta's CPU and MEM are not hidden by the primary")
+	assert.True(t, b.hasMetrics(), "beta's CPU and MEM are not hidden by the current context")
 
 	// Pinned to the one that has none, they are.
 	pa := e.pinnedPods(t, cA)

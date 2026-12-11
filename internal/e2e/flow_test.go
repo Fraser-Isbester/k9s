@@ -125,7 +125,7 @@ func startFlowFleet(t *testing.T, cols, rows int, config string) (*e2e.Harness, 
 var (
 	flowTitle  = regexp.MustCompile(`flow\(shop/web\)`)
 	bravoNoRPS = regexp.MustCompile(`bravo\s+failed`)
-	charlieNo  = regexp.MustCompile(`charlie\s+no data . no prometheus source; no sidecars`)
+	charlieNo  = regexp.MustCompile(`charlie\s+failed · prometheus: no reachable prometheus`)
 )
 
 // The flow view follows a service across the fleet: a lane per cluster with

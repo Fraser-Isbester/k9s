@@ -1,11 +1,11 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <0> all
- Primary: alpha                                    <1> default
+ Current: alpha                                    <1> default
  K9s Rev: ~ver
  CPU:     n/a
  MEM:     n/a
 
 
-┌──────────────────────── deployments(default)[5] ⎈3/3 ────────────────────────┐
+┌───────────────────── deployments(default)[5] live · 3/3 ─────────────────────┐
 │ NAME↑                READY    UP-TO-DATE    AVAILABLE     CLUSTERS AGE       │
 │ api                    7/8             7            7            3 ~age      │
 │ cache                  3/3             3            3            2 ~age      │

@@ -82,7 +82,7 @@ func groupedDeploys(t *testing.T, cols, rows int) *e2e.Harness {
 	h.Type(":deploy\n")
 	h.WaitFor("CLUSTERS")
 	h.WaitFor("web-charlie-1")
-	h.WaitFor("⎈3/3")
+	h.WaitFor("live · 3/3")
 
 	return h
 }

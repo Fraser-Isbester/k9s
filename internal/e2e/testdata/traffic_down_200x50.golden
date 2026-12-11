@@ -1,5 +1,5 @@
  Fleet:   ad-hoc [RW] (2/3 ready)                  <0> all       <d>     Diff                                                                                                  ____  __ ________
- Primary: alpha                                    <1> shop      <?>     Help                                                                                                 |    |/  /   __   \______
+ Current: alpha                                    <1> shop      <?>     Help                                                                                                 |    |/  /   __   \______
  K9s Rev: ~ver                                     <2> default   <enter> Services                                                                                             |       /\____    /  ___/
  CPU:     n/a                                                    <t>     Toggle Flagged Only                                                                                  |    \   \  /    /\___  \
  MEM:     n/a                                                    <w>     Warp To Namespace                                                                                    |____|\__ \/____//____  /

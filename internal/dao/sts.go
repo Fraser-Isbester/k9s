@@ -29,6 +29,7 @@ var (
 	_ Restartable     = (*StatefulSet)(nil)
 	_ Scalable        = (*StatefulSet)(nil)
 	_ Controller      = (*StatefulSet)(nil)
+	_ PodLister       = (*StatefulSet)(nil)
 	_ ContainsPodSpec = (*StatefulSet)(nil)
 	_ ImageLister     = (*StatefulSet)(nil)
 )
@@ -98,6 +99,16 @@ func (s *StatefulSet) Pod(fqn string) (string, error) {
 	}
 
 	return podFromSelector(s.Factory, sts.Namespace, sts.Spec.Selector.MatchLabels)
+}
+
+// Pods returns all pods matching the statefulset selector.
+func (s *StatefulSet) Pods(fqn string) ([]string, error) {
+	sts, err := s.getStatefulSet(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromLabelSelector(s.Factory, sts.Namespace, sts.Spec.Selector)
 }
 
 func (s *StatefulSet) getStatefulSet(fqn string) (*appsv1.StatefulSet, error) {

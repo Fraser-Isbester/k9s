@@ -54,7 +54,6 @@ func (c *Context) bindKeys(aa *ui.KeyActions) {
 	// A mark is what makes a fleet of contexts.
 	aa.Add(ui.KeySpace, ui.NewKeyAction("Mark", c.GetTable().markCmd, true))
 	aa.Add(ui.KeyU, ui.NewKeyAction("Use as Fleet", c.useFleetCmd, true))
-	aa.Add(ui.KeyP, ui.NewKeyAction("Make Primary", c.makePrimaryCmd, true))
 	if !c.App().Config.IsReadOnly() {
 		c.bindDangerousKeys(aa)
 	}
@@ -154,27 +153,6 @@ func (c *Context) showRenameModal(name string, ok func(form *tview.Form, context
 	}
 }
 
-// makePrimaryCmd makes the context under the cursor the primary of the fleet.
-// The members stay as they are: nothing is dialed or rebuilt.
-func (c *Context) makePrimaryCmd(evt *tcell.EventKey) *tcell.EventKey {
-	app := c.App()
-	name := c.GetTable().GetSelectedItem()
-	if name == "" {
-		return evt
-	}
-	if !app.multiCluster() {
-		app.Flash().Warn("Not in a fleet: mark contexts and press u, or use `ctx +<name>`")
-		return nil
-	}
-	if err := app.adjustFleet(&cmd.ContextSelector{Kind: cmd.SelectPrimary, Contexts: []string{name}}); err != nil {
-		app.Flash().Err(err)
-		return nil
-	}
-	c.Refresh()
-
-	return nil
-}
-
 // useFleetCmd makes the marked contexts the fleet.
 func (c *Context) useFleetCmd(*tcell.EventKey) *tcell.EventKey {
 	app := c.App()
@@ -216,7 +194,7 @@ func useContext(app *App, arg string) error {
 	if err != nil {
 		return err
 	}
-	if s.Kind == cmd.SelectAdjust || s.Kind == cmd.SelectPrimary {
+	if s.Kind == cmd.SelectAdjust {
 		return app.adjustFleet(&s)
 	}
 	sel, err := app.resolveSelector(&s)
@@ -230,11 +208,11 @@ func useContext(app *App, arg string) error {
 // useFleet makes the selection the fleet. A single context is a plain, forced
 // context switch.
 func useFleet(app *App, sel config.FleetSelection) (err error) {
-	if e := checkSwitchable(app, sel.Primary); e != nil {
+	if e := checkSwitchable(app, sel.Current); e != nil {
 		return e
 	}
 	force := !sel.IsFleet()
-	if top := app.Content.Top(); top != nil && (force || sel.Primary != app.Config.ActiveContextName()) {
+	if top := app.Content.Top(); top != nil && (force || sel.Current != app.Config.ActiveContextName()) {
 		top.Stop()
 		// A failed switch leaves the current views untouched.
 		defer func() {

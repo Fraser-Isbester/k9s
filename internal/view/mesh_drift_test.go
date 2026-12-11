@@ -71,10 +71,10 @@ func TestMeshView(t *testing.T) {
 
 	rows := fieldsOf(b)
 	require.Len(t, rows, 3)
-	assert.Equal(t, []string{"alpha", "ready", "-", "2", "net-alpha", "", "", "alpha", ""}, rows["alpha"])
-	assert.Equal(t, []string{"beta", "ready", "-", "1!", "net-beta", "", "", "beta", ""}, rows["beta"], "beta knows fewer peers than alpha")
+	assert.Equal(t, []string{"alpha", "live", "-", "2", "net-alpha", "", "", "alpha", ""}, rows["alpha"])
+	assert.Equal(t, []string{"beta", "live", "-", "1!", "net-beta", "", "", "beta", ""}, rows["beta"], "beta knows fewer peers than alpha")
 	assert.Equal(t, "gamma", rows["gamma"][0])
-	assert.Equal(t, "ready", rows["gamma"][1], "the health is the fleet's")
+	assert.Equal(t, "live", rows["gamma"][1], "the health is the fleet's")
 	assert.Equal(t, []string{"", "", "", "", ""}, rows["gamma"][2:7], "unreachable: nothing else is known")
 	assert.Empty(t, rows["gamma"][8])
 
@@ -83,7 +83,7 @@ func TestMeshView(t *testing.T) {
 		before := a.Config.ActiveNamespace()
 		mv.showIstiod(a, nil, nil, "beta")
 
-		assert.Equal(t, before, a.Config.ActiveNamespace(), "the primary's active namespace is left alone")
+		assert.Equal(t, before, a.Config.ActiveNamespace(), "the current context's active namespace is left alone")
 		top, ok := a.Content.Top().(ResourceViewer)
 		require.True(t, ok, "%T", a.Content.Top())
 		ns, own := browserOf(t, top).ownNamespace()

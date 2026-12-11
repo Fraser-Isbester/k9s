@@ -1,14 +1,14 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <b>       Bars Only
- Primary: alpha                                    <shift-d> Drift
+ Current: alpha                                    <shift-d> Drift
  K9s Rev: ~ver                                     <enter>   Pods
  CPU:     0% (2/3)                                 <r>       Poll Now
- MEM:     0% (2/3)                                 <d>       Traffic
- Metrics: prom 2 · ms 1
+ MEM:     0% (2/3)                                 <s>       Scale
+ Metrics: prom 2 · ms 1                            <d>       Traffic
 
 ┌──────────────────────── flow(shop/web)[3 · rps · ~age ] ────────────────────────┐
 │ ▶ alpha    ███████████████████░░░░░░░░░░░  62%    150.0  1.0%                │
 │   bravo    ███████████░░░░░░░░░░░░░░░░░░░  38%     92.0  0.0%                │
-│   charlie  no data · no prometheus source; no sidecars                       │
+│   charlie  failed · prometheus: no reachable prometheus (tri…                │
 │ flows: al→al 80%  br→br 87%  br→al 20%  al→br 13%                            │
 │                                                                              │
 │                                                                              │
@@ -18,6 +18,6 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│ share of 2/3 clusters · 1 no data                                            │
+│ share of 2/3 clusters · 1 failed                                             │
 └──────────────────────────────────────────────────────────────────────────────┘
   <flow>

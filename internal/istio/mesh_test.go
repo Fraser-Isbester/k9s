@@ -17,12 +17,12 @@ import (
 )
 
 // member describes a fake cluster as the app would.
-func member(t *testing.T, c *fakecluster.Cluster, display string, primary, ready bool) istio.Member {
+func member(t *testing.T, c *fakecluster.Cluster, display string, current, ready bool) istio.Member {
 	t.Helper()
 
 	m := istio.Member{
 		Name: c.Name(), Context: c.Name(), Display: display, Health: "ready",
-		Ready: ready, Primary: primary, Factory: newFactory(t, c),
+		Ready: ready, Current: current, Factory: newFactory(t, c),
 	}
 	if !ready {
 		m.Health = "failed"

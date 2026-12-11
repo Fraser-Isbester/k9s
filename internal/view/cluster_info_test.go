@@ -108,7 +108,7 @@ func TestClusterInfoFleetThreeMembersOneFailed(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"Fleet:|prod [RW] [orangered::b](2/3 ready)[-::-]",
-		"Primary:|alpha",
+		"Current:|alpha",
 		"K9s Rev:|v0.50.0 ⚡️[cadetblue::b]v0.51.0",
 		"CPU:|[orangered::b]n/a",
 		"MEM:|[orangered::b]n/a",
@@ -220,7 +220,7 @@ func TestFleetHeaderFromSessions(t *testing.T) {
 	a := e.app
 	a.Config.K9s.SkipLatestRevCheck = true
 	a.Config.SetFleetSelection(config.FleetSelection{
-		Name: "prod", Contexts: []string{"alpha", "beta", "gamma"}, Primary: "alpha",
+		Name: "prod", Contexts: []string{"alpha", "beta", "gamma"}, Current: "alpha",
 		Aliases: map[string]string{"beta": "bee"},
 		Colors:  map[string]string{"beta": "red"},
 	})
@@ -247,7 +247,7 @@ func TestFleetHeaderFromSessions(t *testing.T) {
 	assert.Equal(t, "prod", meta.Fleet.Name)
 	require.Len(t, meta.Fleet.Members, 3)
 	alpha, beta, gamma := meta.Fleet.Members[0], meta.Fleet.Members[1], meta.Fleet.Members[2]
-	assert.Equal(t, "alpha", alpha.Name, "the primary comes first")
+	assert.Equal(t, "alpha", alpha.Name, "the current context comes first")
 	assert.Equal(t, fleet.Ready, alpha.Health)
 	assert.NotEmpty(t, alpha.Version)
 	assert.Equal(t, "bee", beta.Alias)
