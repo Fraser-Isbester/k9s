@@ -51,3 +51,30 @@ func TestFactoryGetColdCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "rs1", o.(*unstructured.Unstructured).GetName())
 }
+
+// slowDialConn terminates its factory while it dials.
+type slowDialConn struct {
+	dynConn
+	during func()
+}
+
+func (c slowDialConn) DynDial() (dynamic.Interface, error) {
+	c.during()
+
+	return c.dial, nil
+}
+
+func TestTerminateDuringDialLeavesNoInformers(t *testing.T) {
+	var f *Factory
+	conn := slowDialConn{
+		dynConn: dynConn{dial: fake.NewSimpleDynamicClient(runtime.NewScheme())},
+		during:  func() { f.Terminate() },
+	}
+	f = NewFactory(conn)
+
+	_, err := f.ForResource("ns1", client.RsGVR)
+	require.ErrorIs(t, err, errTerminated)
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+	assert.Empty(t, f.factories, "no factory was installed behind the termination")
+}

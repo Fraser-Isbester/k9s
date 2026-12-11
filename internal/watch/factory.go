@@ -5,6 +5,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -44,6 +45,9 @@ type Factory struct {
 	// metas are the watches of metadata, see SubscribeMeta.
 	mmx   sync.Mutex
 	metas map[string]*metaWatch
+	// stops counts terminations, under mx: a dial that one overtakes must not
+	// leave informers behind it.
+	stops uint64
 	// gen counts terminations, subs the live subscriptions, see Subscribe.
 	gen  atomic.Uint64
 	subs atomic.Int64
@@ -95,6 +99,7 @@ func (f *Factory) Terminate() {
 	defer f.mx.Unlock()
 
 	f.gen.Add(1)
+	f.stops++
 	f.stopMetas()
 	f.rbac.clear()
 	if f.stopChan != nil {
@@ -450,6 +455,9 @@ func (f *Factory) touchLRULocked(ns string) {
 	f.nsLRU = append(f.nsLRU, ns)
 }
 
+// errTerminated is returned to a read that a termination overtook.
+var errTerminated = errors.New("watch factory was terminated")
+
 func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, chan struct{}, error) {
 	if client.IsClusterWide(ns) {
 		ns = client.BlankNamespace
@@ -464,6 +472,7 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 		f.mx.Unlock()
 		return fac, stopCh, nil
 	}
+	stops := f.stops
 	f.mx.Unlock()
 
 	dial, err := f.client.DynDial()
@@ -473,6 +482,11 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 
 	f.mx.Lock()
 	defer f.mx.Unlock()
+	if f.stops != stops {
+		// Terminated while dialing: informers started now would outlive the
+		// session they were asked for.
+		return nil, nil, errTerminated
+	}
 	if fac, ok := f.factories[ns]; ok {
 		if ns != client.BlankNamespace {
 			f.touchLRULocked(ns)
