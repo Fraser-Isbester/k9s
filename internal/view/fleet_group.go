@@ -98,7 +98,7 @@ func (b *Browser) groupActions(aa *ui.KeyActions) {
 	if b.Path != "" || b.Pin() != "" || !b.app.groupable(b.GVR()) {
 		return
 	}
-	aa.Add(ui.KeyShiftG, ui.NewKeyActionWithOpts("Group Clusters", b.toggleGroupingCmd, ui.ActionOpts{Visible: true, OnGroups: true}))
+	aa.Add(ui.KeyShiftG, ui.NewKeyActionWithOpts("Group Clusters", b.toggleGroupingCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupPass}))
 }
 
 // actionNames tells what the actions of a table are called, by key.
@@ -120,7 +120,7 @@ func (b *Browser) guardGroupRows(aa *ui.KeyActions, known map[tcell.Key]string) 
 	}
 	var guarded []bound
 	aa.Range(func(k tcell.Key, ka ui.KeyAction) {
-		if ka.Opts.OnGroups || ka.Opts.Shared || ka.Action == nil {
+		if ka.Opts.Groups != ui.GroupRefuse || ka.Opts.Shared || ka.Action == nil {
 			return
 		}
 		if name, ok := known[k]; ok && name == ka.Description {
@@ -130,7 +130,7 @@ func (b *Browser) guardGroupRows(aa *ui.KeyActions, known map[tcell.Key]string) 
 		ka.Action = func(evt *tcell.EventKey) *tcell.EventKey {
 			// The selection is read once: it can change under the action.
 			if id, ok := firstGroupRow(b.GetSelectedItems()); ok {
-				b.app.refuseGroupRow(id)
+				b.app.refuseGroupRow(ka.Description, id)
 
 				return nil
 			}
@@ -336,80 +336,134 @@ func (a *App) fleetMode(args []string) error {
 	return err
 }
 
-// groupClusters names the clusters that have the object a group row stands for.
-func groupClusters(t *Table, id string) []string {
-	m, ok := t.GetModel().(interface {
+// member is the object of a group on one cluster.
+type member struct {
+	// Cluster is the name of the cluster.
+	Cluster string
+	// Path is the cluster qualified path of the object on it.
+	Path  string
+	State fleetgroup.MemberState
+}
+
+// has tells that the cluster has the object, as of when it was last listed.
+func (m member) has() bool {
+	return m.State == fleetgroup.Present || m.State == fleetgroup.Stale
+}
+
+// groupTarget is what a group row resolves to: the object it stands for, on
+// the clusters that may have it. It is resolved once from the table model, and
+// is what the actions that read a group row are given: none works from the
+// clusters a row names, or from its path.
+type groupTarget struct {
+	// Path is the plain ns/name path of the object.
+	Path string
+	// Members are the clusters that have the object, or may have it: one that
+	// could not be asked is there, with that said by its state. They are in
+	// fleet order. A cluster known not to have the object is not.
+	Members []member
+}
+
+// groupTargetOf resolves a group row of the model of a table. It tells if the table has such
+// a row.
+func groupTargetOf(tm any, id string) (groupTarget, bool) {
+	m, ok := tm.(interface {
 		GroupMembers(string) ([]fleetgroup.Member, bool)
 	})
-	if !ok {
-		return nil
+	if !ok || !client.IsGroupFQN(id) {
+		return groupTarget{}, false
 	}
-	mm, _ := m.GroupMembers(id)
-	var out []string
+	mm, found := m.GroupMembers(id)
+	if !found {
+		return groupTarget{}, false
+	}
+	g := groupTarget{Path: client.GroupPath(id)}
 	for i := range mm {
-		if mm[i].State == fleetgroup.Present || mm[i].State == fleetgroup.Stale {
-			out = append(out, mm[i].Cluster)
+		if mm[i].State == fleetgroup.Absent {
+			continue
 		}
+		g.Members = append(g.Members, member{Cluster: mm[i].Cluster, Path: mm[i].ID, State: mm[i].State})
+	}
+
+	return g, true
+}
+
+// have returns the members that have the object.
+func (g groupTarget) have() []member {
+	return slices.DeleteFunc(slices.Clone(g.Members), func(m member) bool { return !m.has() })
+}
+
+// clusters names the clusters that have the object.
+func (g groupTarget) clusters() []string {
+	var out []string
+	for _, m := range g.have() {
+		out = append(out, m.Cluster)
 	}
 
 	return out
 }
 
-// groupInfo tells the kind of the object a group row of a table stands for, and
-// how many clusters have it.
-func (a *App) groupInfo(t *Table, id string) (kind string, clusters int, ok bool) {
-	m, isModel := t.GetModel().(interface {
-		GroupMembers(string) ([]fleetgroup.Member, bool)
-	})
-	if !isModel {
-		return "", 0, false
-	}
-	mm, found := m.GroupMembers(id)
-	if !found {
-		return "", 0, false
-	}
-	for i := range mm {
-		if mm[i].State == fleetgroup.Present || mm[i].State == fleetgroup.Stale {
-			clusters++
-		}
-	}
-	res, err := a.metaFor(t.GVR(), "")
-	if err != nil {
-		return "", 0, false
-	}
-	kind = strings.ToLower(res.Kind)
-	if kind == "" {
-		kind = strings.ToLower(res.SingularName)
-	}
+// groupClusters names the clusters that have the object a group row stands for.
+func groupClusters(t *Table, id string) []string {
+	g, _ := groupTargetOf(t.GetModel(), id)
 
-	return kind, clusters, true
+	return g.clusters()
 }
 
-// refuseGroupRow flashes why a row that stands for several clusters can't be
-// acted on, if the path is one. It is for the actions that open a view of their
-// own, that would be left to fail with it.
-func (a *App) refuseGroupRow(path string) bool {
+// memberCursor steps through the clusters that have an object: it is where a
+// view of one of them knows which, and how many there are.
+type memberCursor struct {
+	members []member
+	at      int
+}
+
+// newMemberCursor returns a cursor on the first of the members.
+func newMemberCursor(mm []member) *memberCursor {
+	return &memberCursor{members: mm}
+}
+
+// Current returns the member the cursor is on.
+func (c *memberCursor) Current() member { return c.members[c.at] }
+
+// Len returns how many members there are.
+func (c *memberCursor) Len() int { return len(c.members) }
+
+// Step moves to the next member, or the previous one if d is negative, and
+// goes around.
+func (c *memberCursor) Step(d int) member {
+	n := len(c.members)
+	c.at = ((c.at+d)%n + n) % n
+
+	return c.Current()
+}
+
+// Tag tells where the cursor is: 2/3.
+func (c *memberCursor) Tag() string {
+	return fmt.Sprintf("%d/%d", c.at+1, len(c.members))
+}
+
+// refuseGroupRow flashes that an action can't be done on a row that stands for
+// several clusters, if the path is one. It is for the actions that open a view
+// of their own, that would be left to fail with it.
+func (a *App) refuseGroupRow(action, path string) bool {
 	if !client.IsGroupFQN(path) {
 		return false
 	}
-	a.Flash().Err(&client.GroupRowError{ID: path})
+	a.Flash().Err(&client.GroupRowError{ID: path, Action: action})
 
 	return true
 }
 
 // groupRowMsg words the error of acting on a group row for the screen. It is
 // where every action that refuses such a row is told the same way.
-func (a *App) groupRowMsg(err error) (string, bool) {
+func (*App) groupRowMsg(err error) (string, bool) {
 	var gre *client.GroupRowError
 	if !errors.As(err, &gre) {
 		return "", false
 	}
-	path := strings.TrimPrefix(client.GroupPath(gre.ID), client.ClusterScope+"/")
-	if tv, ok := a.Content.Top().(TableViewer); ok {
-		if kind, n, ok := a.groupInfo(tv.GetTable(), gre.ID); ok && kind != "" {
-			return fmt.Sprintf("%s %s is on %d clusters: press Shift-G for per-cluster rows", kind, path, n), true
-		}
+	action := gre.Action
+	if action == "" {
+		action = "This"
 	}
 
-	return gre.Error(), true
+	return strings.ToUpper(action[:1]) + action[1:] + " acts on one cluster: Shift-G shows a row per cluster", true
 }

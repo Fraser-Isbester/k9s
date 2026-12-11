@@ -192,6 +192,18 @@ func (t *Table) fanoutSessions(ctx context.Context) []*fleet.Session {
 	if len(ss) < 2 {
 		return nil
 	}
+	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok && clusterPin(ctx) == "" {
+		// The clusters of a group, in fleet order. One that is not there is not
+		// listed, but is no reason to list another.
+		out := make([]*fleet.Session, 0, len(sels))
+		for _, s := range ss {
+			if _, ok := sels[string(s.Name())]; ok {
+				out = append(out, s)
+			}
+		}
+
+		return out
+	}
 	if pin := clusterPin(ctx); pin != "" {
 		for _, s := range ss {
 			if string(s.Name()) == pin {
@@ -544,6 +556,16 @@ func (t *Table) feedEpoch(ctx context.Context, vs *config.ViewSetting, ns string
 	if sel := t.GetLabelSelector(); sel != nil {
 		e += "|" + sel.String()
 	}
+	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok {
+		names := make([]string, 0, len(sels))
+		for c := range sels {
+			names = append(names, c)
+		}
+		slices.Sort(names)
+		// What each selects is asked at every listing: only which are listed
+		// tells one feed from another.
+		e += "|" + strings.Join(names, ",")
+	}
 
 	return e
 }
@@ -582,11 +604,33 @@ func (t *Table) fetchCluster(
 		return fetched{skipped: true, err: errNoResource}
 	}
 
+	var selector internal.ClusterSelector
+	if sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors); ok {
+		if selector, ok = sels[string(s.Name())]; !ok {
+			return fetched{skipped: true, err: errNoResource}
+		}
+	}
+
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	done := make(chan fetched, 1)
 	go func() {
-		done <- t.listCluster(cctx, s, factory, cr, includeObj, vs, ns)
+		lctx := cctx
+		if selector != nil {
+			// Asked here, where the deadline of the listing bounds it.
+			sel, err := selector()
+			if err != nil {
+				// What the object of the cluster selects is not known: the
+				// cluster is shown failing, and nothing is listed in its place.
+				// One the user may not read is denied, like its listing would be:
+				// what was listed of it before is not kept.
+				done <- fetched{err: err, denied: isDenied(err)}
+
+				return
+			}
+			lctx = context.WithValue(cctx, internal.KeyClusterSelector, sel)
+		}
+		done <- t.listCluster(lctx, s, factory, cr, includeObj, vs, ns)
 	}()
 	select {
 	case r := <-done:

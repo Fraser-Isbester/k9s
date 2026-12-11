@@ -407,11 +407,54 @@ func (t *Table) list(ctx context.Context, a dao.Accessor) ([]runtime.Object, err
 	}
 	a.Init(factory, t.gvr)
 
-	t.mx.RLock()
-	ctx = context.WithValue(ctx, internal.KeyLabels, t.labelSelector)
-	t.mx.RUnlock()
+	ctx, err := soleClusterSelector(ctx, factory)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, internal.KeyLabels, t.listSelector(ctx))
 
 	return a.List(ctx, t.listNamespace())
+}
+
+// soleClusterSelector resolves, for a listing of one cluster, the selector the
+// object of a group has there. A fleet that shrank to one cluster under a view
+// of a group's children is listed this way: without it the view would show
+// everything in the namespace as if it hung from the object. A cluster that
+// is none of the group's is refused, not listed whole.
+func soleClusterSelector(ctx context.Context, f dao.Factory) (context.Context, error) {
+	sels, ok := ctx.Value(internal.KeyClusterSelectors).(internal.ClusterSelectors)
+	if !ok {
+		return ctx, nil
+	}
+	if _, done := ctx.Value(internal.KeyClusterSelector).(labels.Selector); done {
+		return ctx, nil
+	}
+	var cluster string
+	if c := f.Client(); c != nil {
+		cluster = c.ActiveContext()
+	}
+	selector, ok := sels[cluster]
+	if !ok {
+		return ctx, fmt.Errorf("cluster %q has none of what was selected", cluster)
+	}
+	sel, err := selector()
+	if err != nil {
+		return ctx, err
+	}
+
+	return context.WithValue(ctx, internal.KeyClusterSelector, sel), nil
+}
+
+// listSelector returns the labels a listing selects by. What the user filtered
+// by has the last word, else the one a cluster of a group has of its own, see
+// internal.ClusterSelector.
+func (t *Table) listSelector(ctx context.Context) labels.Selector {
+	sel := t.GetLabelSelector()
+	if cs, ok := ctx.Value(internal.KeyClusterSelector).(labels.Selector); ok && cs != nil && (sel == nil || sel.Empty()) {
+		return cs
+	}
+
+	return sel
 }
 
 func (t *Table) reconcile(ctx context.Context) error {

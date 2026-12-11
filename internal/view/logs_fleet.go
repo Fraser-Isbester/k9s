@@ -89,23 +89,31 @@ func (l *LogsExtender) fleetLogs() bool {
 }
 
 func (l *LogsExtender) fleetLogsCmd(evt *tcell.EventKey) *tcell.EventKey {
-	if !l.fleetLogs() {
-		return evt
-	}
-	plain := client.PlainPath(l.GetTable().GetSelectedItem())
-	if !isResourcePath(plain) {
-		return nil
-	}
-	lv, err := l.newFleetLog(plain)
-	if err != nil {
-		l.App().Flash().Err(err)
-		return nil
-	}
-	if err := l.App().inject(lv, false); err != nil {
-		l.App().Flash().Err(err)
-	}
+	return l.tailFleet(false)(evt)
+}
 
-	return nil
+// tailFleet tails the selected row, or the previous logs of it, on every cluster.
+func (l *LogsExtender) tailFleet(prev bool) func(*tcell.EventKey) *tcell.EventKey {
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		if !l.fleetLogs() {
+			return evt
+		}
+		// A row of an object on several clusters has its plain path tailed.
+		plain := client.GroupPath(l.GetTable().GetSelectedItem())
+		if !isResourcePath(plain) {
+			return nil
+		}
+		lv, err := l.newFleetLogOf(plain, prev)
+		if err != nil {
+			l.App().Flash().Err(err)
+			return nil
+		}
+		if err := l.App().inject(lv, false); err != nil {
+			l.App().Flash().Err(err)
+		}
+
+		return nil
+	}
 }
 
 // newFleetLog returns a log viewer that tails a resource, by its plain path,
@@ -113,6 +121,11 @@ func (l *LogsExtender) fleetLogsCmd(evt *tcell.EventKey) *tcell.EventKey {
 // out, and says so. A cluster that can't be read is reported by a line of the
 // log, and does not fail the others.
 func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
+	return l.newFleetLogOf(plain, false)
+}
+
+// newFleetLogOf is newFleetLog, of the previous logs if prev.
+func (l *LogsExtender) newFleetLogOf(plain string, prev bool) (*Log, error) {
 	app := l.App()
 	var (
 		sessions = app.fleet.Sessions()
@@ -130,7 +143,7 @@ func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
 			ss = append(ss, app.infoSource(name, plain, msg))
 			continue
 		}
-		src, ref, err := l.logSource(client.ClusterFQN(name, plain), false)
+		src, ref, err := l.logSource(client.ClusterFQN(name, plain), prev)
 		switch {
 		case err == nil:
 			tailed++

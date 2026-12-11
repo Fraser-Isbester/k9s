@@ -30,6 +30,7 @@ func NewNamespace(gvr *client.GVR) ResourceViewer {
 	}
 	n.GetTable().SetDecorateFn(n.decorate)
 	n.GetTable().SetEnterFn(n.switchNs)
+	n.GetTable().SetGroupEnterFn(func(app *App, g groupTarget) { n.switchNs(app, nil, nil, g.Path) })
 	n.AddBindKeysFn(n.bindKeys)
 
 	return &n
@@ -37,7 +38,7 @@ func NewNamespace(gvr *client.GVR) ResourceViewer {
 
 func (n *Namespace) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
-		ui.KeyU: ui.NewKeyAction("Use", n.useNsCmd, true),
+		ui.KeyU: ui.NewKeyActionWithOpts("Use", n.useNsCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFleet}),
 	})
 }
 
@@ -52,7 +53,8 @@ func (n *Namespace) useNsCmd(*tcell.EventKey) *tcell.EventKey {
 	if path == "" {
 		return nil
 	}
-	n.useNamespace(path)
+	// The namespace of a row of every cluster is the fleet's: so is the one used.
+	n.useNamespace(client.GroupPath(path))
 
 	return nil
 }

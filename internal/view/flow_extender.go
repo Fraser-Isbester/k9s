@@ -31,7 +31,7 @@ func (v *FlowExtender) bindKeys(aa *ui.KeyActions) {
 	// instead of doing nothing.
 	// A row that stands for the service on several clusters is what the view
 	// is about, and nothing is written.
-	aa.Add(ui.KeyShiftI, ui.NewKeyActionWithOpts("Inbound", v.flowCmd, ui.ActionOpts{Visible: v.App().isFleet(), OnGroups: true}))
+	aa.Add(ui.KeyShiftI, ui.NewKeyActionWithOpts("Inbound", v.flowCmd, ui.ActionOpts{Visible: v.App().isFleet(), Groups: ui.GroupPass}))
 }
 
 func (v *FlowExtender) flowCmd(evt *tcell.EventKey) *tcell.EventKey {

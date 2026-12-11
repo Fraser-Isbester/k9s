@@ -474,7 +474,13 @@ func (a *App) refreshCluster(ctx context.Context) error {
 			a.Status(model.FlashInfo, "K8s connectivity OK")
 			a.Flash().Info("K8s connectivity restored")
 			if c != nil {
-				c.Start()
+				// On the UI routine, like every other start of a view: keys
+				// handled there change what a view reads when it starts.
+				a.QueueUpdateDraw(func() {
+					if a.Content.Top() == c {
+						c.Start()
+					}
+				})
 			}
 		} else {
 			a.ClearStatus(true)

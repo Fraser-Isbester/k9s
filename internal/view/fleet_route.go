@@ -191,7 +191,7 @@ func notSupportedMsg(action string) string {
 // returns false: the caller must then do nothing.
 func (a *App) primaryOnly(action string, paths ...string) bool {
 	if i := slices.IndexFunc(paths, client.IsGroupFQN); i >= 0 {
-		a.Flash().Err(&client.GroupRowError{ID: paths[i]})
+		a.Flash().Err(&client.GroupRowError{ID: paths[i], Action: action})
 
 		return false
 	}
@@ -201,6 +201,16 @@ func (a *App) primaryOnly(action string, paths ...string) bool {
 	a.Flash().Err(errors.New(notSupportedMsg(action)))
 
 	return false
+}
+
+// withAction tells what was asked of a group row, if err is the refusal of it.
+func withAction(err error, action string) error {
+	var gre *client.GroupRowError
+	if errors.As(err, &gre) && gre.Action == "" {
+		return &client.GroupRowError{ID: gre.ID, Action: action}
+	}
+
+	return err
 }
 
 // readOnlyErr returns an error if the context a session talks to is read-only.
@@ -219,7 +229,7 @@ func (a *App) readOnlyRefusal(action string, paths ...string) error {
 	for _, g := range a.groupByCluster(paths) {
 		if errors.Is(g.err, client.ErrGroupRow) {
 			// No dialog is to offer what can't be done to a row of every cluster.
-			return g.err
+			return withAction(g.err, action)
 		}
 		if g.err != nil {
 			// Reported by the action itself, with the cluster it concerns.
@@ -424,7 +434,7 @@ func (a *App) perRow(action string, paths []string, f func(r rowRef, path string
 			err = a.readOnlyErr(action, g.ref.Context)
 		}
 		if errors.Is(err, client.ErrGroupRow) {
-			errs = append(errs, err)
+			errs = append(errs, withAction(err, action))
 			continue
 		}
 		if err != nil {

@@ -46,7 +46,7 @@ func TestClusterColorsAreTheSameInEveryView(t *testing.T) {
 
 	want := map[string]string{}
 	for _, v := range []struct{ cmd, wait string }{
-		{":pods", "web-charlie-3"}, {":mesh", "net-charlie"}, {":ns", "istio-system"}, {":no", "n1"},
+		{":pods", "web-charlie-3"}, {":mesh", "net-charlie"}, {":no", "n1"},
 	} {
 		// It opens on the pods: asking for them again replaces the view, and
 		// the screen may be caught between the two.

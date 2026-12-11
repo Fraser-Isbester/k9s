@@ -8,6 +8,7 @@ import (
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/ui"
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // DaemonSet represents a daemon set custom viewer.
@@ -31,6 +32,7 @@ func NewDaemonSet(gvr *client.GVR) ResourceViewer {
 	)
 	d.ResourceViewer = NewDriftExtender(d.ResourceViewer)
 	d.GetTable().SetEnterFn(d.showPods)
+	d.GetTable().SetGroupEnterFn(func(app *App, g groupTarget) { showGroupPods(app, g, d.selectorOf) })
 
 	return &d
 }
@@ -52,6 +54,16 @@ func (d *DaemonSet) logOptions(path string, prev bool) (*dao.LogOptions, error) 
 	}
 
 	return podLogOptions(d.App(), client.PlainPath(path), prev, &ds.ObjectMeta, &ds.Spec.Template.Spec), nil
+}
+
+// selectorOf returns what the daemon set of a cluster selects.
+func (d *DaemonSet) selectorOf(m member) (labels.Selector, error) {
+	ds, err := d.getInstance(m.Path)
+	if err != nil {
+		return nil, err
+	}
+
+	return workloadSelector(ds.Spec.Selector)
 }
 
 func (d *DaemonSet) getInstance(fqn string) (*appsv1.DaemonSet, error) {

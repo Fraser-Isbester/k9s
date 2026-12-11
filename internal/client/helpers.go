@@ -143,6 +143,8 @@ var ErrGroupRow = errors.New("row stands for several clusters")
 // It holds what happened: the views word it for the screen.
 type GroupRowError struct {
 	ID string
+	// Action names what was asked of the row, if it is known.
+	Action string
 }
 
 // Error implements error.

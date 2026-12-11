@@ -121,8 +121,12 @@ func defaultEnv(c *client.Config, path string, header model1.Header, row *model1
 	return env
 }
 
-func describeResource(app *App, _ ui.Tabular, gvr *client.GVR, path string) {
-	if app.refuseGroupRow(path) {
+func describeResource(app *App, tm ui.Tabular, gvr *client.GVR, path string) {
+	if client.IsGroupFQN(path) {
+		if g, ok := app.groupOf(tm, path); ok {
+			describeGroup(app, gvr, g)
+		}
+
 		return
 	}
 	v := NewLiveView(app, "Describe", model.NewDescribe(gvr, path))

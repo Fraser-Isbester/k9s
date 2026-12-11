@@ -459,7 +459,7 @@ func (h *Harness) Type(s string) {
 }
 
 var tmuxKeys = map[string]string{
-	"enter": "Enter", "esc": "Escape", "escape": "Escape", "tab": "Tab", "space": "Space",
+	"backtab": "BTab", "enter": "Enter", "esc": "Escape", "escape": "Escape", "tab": "Tab", "space": "Space",
 	"backspace": "BSpace", "delete": "DC", "up": "Up", "down": "Down", "left": "Left", "right": "Right",
 	"home": "Home", "end": "End", "pgup": "PageUp", "pgdn": "PageDown",
 }

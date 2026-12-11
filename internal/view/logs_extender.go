@@ -36,20 +36,33 @@ func NewLogsExtender(v ResourceViewer, f LogOptionsFunc) ResourceViewer {
 
 // BindKeys injects new menu actions.
 func (l *LogsExtender) bindKeys(aa *ui.KeyActions) {
+	// What can be tailed on every cluster is tailed on all that have a row of.
+	groups := ui.GroupRefuse
+	if l.fleetLogs() {
+		groups = ui.GroupFleet
+	}
 	aa.Bulk(ui.KeyMap{
-		ui.KeyL: ui.NewKeyAction("Logs", l.logsCmd(false), true),
-		ui.KeyP: ui.NewKeyAction("Logs Previous", l.logsCmd(true), true),
+		ui.KeyL: ui.NewKeyActionWithOpts("Logs", l.logsCmd(false), ui.ActionOpts{Visible: true, Groups: groups}),
+		ui.KeyP: ui.NewKeyActionWithOpts("Logs Previous", l.logsCmd(true), ui.ActionOpts{Visible: true, Groups: groups}),
 	})
 	if l.fleetLogs() {
-		aa.Add(ui.KeyShiftM, ui.NewKeyAction("Logs Fleet", l.fleetLogsCmd, true))
+		aa.Add(ui.KeyShiftM, ui.NewKeyActionWithOpts("Logs Fleet", l.fleetLogsCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFleet}))
 	}
 }
 
 func (l *LogsExtender) logsCmd(prev bool) func(evt *tcell.EventKey) *tcell.EventKey {
-	return func(*tcell.EventKey) *tcell.EventKey {
-		if pp := l.GetTable().GetSelectedItems(); len(pp) > 1 && allResources(pp) {
-			l.showMultiLogs(pp, prev)
-			return nil
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		// Several marked rows are tailed together, one that stands for several
+		// clusters on each of them.
+		if marked := l.GetTable().GetSelectedItems(); len(marked) > 1 {
+			if pp := l.memberPaths(marked); len(pp) > 0 && allResources(pp) {
+				l.showMultiLogs(pp, prev)
+				return nil
+			}
+		}
+		if id := l.GetTable().GetSelectedItem(); client.IsGroupFQN(id) {
+			// A row of every cluster is tailed on every cluster.
+			return l.tailFleet(prev)(evt)
 		}
 		path := l.GetTable().GetSelectedItem()
 		if path == "" {
@@ -116,6 +129,26 @@ func (l *LogsExtender) logSource(path string, prev bool) (model.LogSource, rowRe
 	}
 
 	return model.LogSource{Factory: ref.Factory, Opts: opts}, ref, nil
+}
+
+// memberPaths returns the paths of rows with those that stand for several
+// clusters replaced by the path of the object on each cluster that may have it.
+func (l *LogsExtender) memberPaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if !client.IsGroupFQN(p) {
+			out = append(out, p)
+			continue
+		}
+		// Every cluster that may have it: one that can't be read says so in
+		// the log, and is in its tally.
+		g, _ := groupTargetOf(l.GetTable().GetModel(), p)
+		for _, m := range g.Members {
+			out = append(out, m.Path)
+		}
+	}
+
+	return out
 }
 
 func allResources(paths []string) bool {

@@ -42,8 +42,36 @@ func seedGroups(name string, c *fakecluster.Cluster) {
 	case "bravo":
 		c.Add(scaled("api", 3, 2), scaled("cache", 2, 2))
 	default:
-		c.Add(scaled("api", 2, 2))
+		// What charlie's api selects is not what the others' do.
+		api := scaled("api", 2, 2)
+		_ = unstructured.SetNestedStringMap(api.Object, map[string]string{"app": "api-charlie"}, "spec", "selector", "matchLabels")
+		c.Add(api)
 	}
+	selector := "api"
+	if name == "charlie" {
+		selector = "api-charlie"
+	}
+	c.Add(labeled(e2e.RunningPod("default", "x-api-"+name+"-1"), selector), apiService(selector))
+	if name == "alpha" {
+		// Only what charlie's selector picks, which is not alpha's to show.
+		c.Add(labeled(e2e.RunningPod("default", "x-decoy-alpha"), "api-charlie"))
+	}
+}
+
+// labeled gives a pod the label app.
+func labeled(p *unstructured.Unstructured, app string) *unstructured.Unstructured {
+	p.SetLabels(map[string]string{"app": app})
+
+	return p
+}
+
+// apiService returns the service api, that selects the pods labeled app.
+func apiService(app string) *unstructured.Unstructured {
+	svc := fakecluster.NewObject("v1", "Service", "default", "api")
+	_ = unstructured.SetNestedStringMap(svc.Object, map[string]string{"app": app}, "spec", "selector")
+	_ = unstructured.SetNestedField(svc.Object, "ClusterIP", "spec", "type")
+
+	return svc
 }
 
 // groupedDeploys starts a fleet at the size and opens its deployments, grouped.
@@ -135,19 +163,22 @@ func TestFleetModeOffRestoresTheRows(t *testing.T) {
 	h.WaitFor("CLUSTERS")
 }
 
-// A row that stands for several clusters is read only for now: whatever is
-// asked of it is refused in a few words, and nothing reaches a cluster.
+// What a row that stands for several clusters is asked to change is refused in
+// a few words, naming it, and nothing reaches a cluster.
 func TestGroupRowIsRefused(t *testing.T) {
 	h := groupedDeploys(t, 200, 50)
 	filterTo(h, "api", 1)
 
-	const msg = "deployment default/api is on 3 clusters: press Shift-G for per-cluster rows"
-	for _, key := range []string{"Enter", "d", "y", "e", "l", "Shift-F", "s", "r", "Ctrl-D", "Shift-J", "z"} {
+	for key, action := range map[string]string{
+		"e": "Edit", "s": "Scale", "r": "Restart", "Ctrl-D": "Delete", "Shift-F": "Port-Forward", "i": "Set Image",
+	} {
 		t.Run(key, func(t *testing.T) {
+			msg := action + " acts on one cluster: Shift-G shows a row per cluster"
 			h.Press(key)
 			h.WaitFor(msg, 10*time.Second)
 			s := h.Screen()
 			assert.NotContains(t, s, "Confirm", "no dialog offers what can't be done")
+			assert.NotContains(t, s, "is on 3 clusters")
 			assert.NotContains(t, s, "\x1e")
 			h.WaitGone(msg, 15*time.Second)
 		})
@@ -167,4 +198,86 @@ func TestGroupRowIsRefused(t *testing.T) {
 
 		return false
 	}, 2*time.Second)
+}
+
+// Enter on a deployment of several clusters lists the pods it selects on all of
+// them, each by what its own deployment selects.
+func TestEnterOnAGroupedDeploymentShowsThePodsOfEveryCluster(t *testing.T) {
+	h := groupedDeploys(t, 200, 50)
+	filterTo(h, "api", 1)
+
+	h.Press("Enter")
+	h.WaitFor("api-charlie-1")
+	h.WaitFor("api-alpha-1")
+	h.WaitFor("api-bravo-1")
+	s := h.Screen()
+	assert.NotContains(t, s, "decoy-alpha", "alpha's own selector picks pods, not charlie's")
+	assert.NotContains(t, s, "web-alpha-1", "only what the deployments select")
+	assert.NotContains(t, s, "\x1e")
+}
+
+func TestEnterOnAGroupedServiceShowsThePodsOfEveryCluster(t *testing.T) {
+	h := groupedDeploys(t, 200, 50)
+	h.Type(":svc\n")
+	h.WaitFor("CLUSTERS")
+	filterTo(h, "api", 1)
+
+	h.Press("Enter")
+	h.WaitFor("api-charlie-1")
+	h.WaitFor("api-alpha-1")
+	s := h.WaitFor("api-bravo-1")
+	assert.NotContains(t, s, "decoy-alpha")
+}
+
+// A namespace is one row, whichever the clusters that have it.
+func TestNamespacesAreOneRowEach(t *testing.T) {
+	h := groupedDeploys(t, 200, 50)
+	h.Type(":ns\n")
+	h.WaitFor("kube-system")
+	s := h.WaitUntil("a row per namespace", func(s string) bool {
+		return strings.Contains(s, "CLUSTERS")
+	})
+	assert.Equal(t, 1, strings.Count(s, "kube-system"), "not a row per cluster:\n%s", s)
+	assert.NotContains(t, s, "\x1e")
+
+	// Using one is the fleet's namespace.
+	filterTo(h, "kube-system", 1)
+	h.Press("Enter")
+	h.WaitFor("dns-alpha-1")
+	h.WaitFor("dns-bravo-1")
+	h.WaitFor("dns-charlie-1")
+}
+
+// Describe opens the first cluster that has the object, and steps to the others.
+func TestDescribeStepsThroughTheClusters(t *testing.T) {
+	h := groupedDeploys(t, 200, 50)
+	filterTo(h, "api", 1)
+
+	h.Press("d")
+	h.WaitFor("Describe(default/api @alpha · 1/3)")
+	h.Press("tab")
+	h.WaitFor("Describe(default/api @bravo · 2/3)")
+	h.Press("tab")
+	h.WaitFor("Describe(default/api @charlie · 3/3)")
+	h.Press("tab")
+	h.WaitFor("@alpha · 1/3")
+	h.Press("backtab")
+	h.WaitFor("@charlie · 3/3")
+	h.Press("Esc")
+	h.WaitFor("CLUSTERS")
+
+	h.Press("y")
+	h.WaitFor("YAML(default/api @alpha · 1/3)")
+	h.Press("tab")
+	h.WaitFor("YAML(default/api @bravo · 2/3)")
+	h.Press("Esc")
+	h.Never("a cluster was written to", func() bool {
+		for _, n := range h.Lab.Names() {
+			if len(h.Lab.Writes(t, n, "DELETE", "/")) > 0 {
+				return true
+			}
+		}
+
+		return false
+	}, time.Second)
 }

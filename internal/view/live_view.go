@@ -43,6 +43,13 @@ type LiveView struct {
 	fullScreen                bool
 	managedField              bool
 	autoRefresh               bool
+	// members is where the view of the object of a group is, if it is one: the
+	// model of it is made again for the cluster it steps to.
+	members *memberCursor
+	modelOf func(path string) model.ResourceViewer
+	// step counts the clusters the view stepped to. Only the model of the
+	// cluster it is on has a say: it is read and written on the UI routine.
+	step uint64
 }
 
 // NewLiveView returns a live viewer.
@@ -91,7 +98,7 @@ func (v *LiveView) Init(_ context.Context) error {
 	v.bindKeys()
 	v.SetInputCapture(v.keyboard)
 	if v.model != nil {
-		v.model.AddListener(v)
+		v.listen()
 	}
 
 	return nil
@@ -104,6 +111,10 @@ func (v *LiveView) InCmdMode() bool {
 
 // ResourceFailed notifies when there is an issue.
 func (v *LiveView) ResourceFailed(err error) {
+	v.showFailure(err)
+}
+
+func (v *LiveView) showFailure(err error) {
 	v.text.SetTextAlign(tview.AlignCenter)
 	x, _, w, _ := v.GetRect()
 	v.text.SetText(cowTalk(err.Error(), x+w))
@@ -111,31 +122,85 @@ func (v *LiveView) ResourceFailed(err error) {
 
 // ResourceChanged notifies when the filter changes.
 func (v *LiveView) ResourceChanged(lines []string, matches fuzzy.Matches) {
-	v.app.QueueUpdateDraw(func() {
-		v.text.SetTextAlign(tview.AlignLeft)
-		v.currentRegion, v.maxRegions = 0, len(matches)
+	v.app.QueueUpdateDraw(func() { v.showLines(lines, matches) })
+}
 
-		if v.text.GetText(true) == "" {
-			v.text.ScrollToBeginning()
-		}
+// showLines shows what the model has, on the UI routine.
+func (v *LiveView) showLines(lines []string, matches fuzzy.Matches) {
+	v.text.SetTextAlign(tview.AlignLeft)
+	v.currentRegion, v.maxRegions = 0, len(matches)
 
-		lines = linesWithRegions(lines, matches)
-		v.text.SetText(colorizeYAML(v.app.Styles.Views().Yaml, strings.Join(lines, "\n")))
-		v.text.Highlight()
-		if v.currentRegion < v.maxRegions {
-			v.text.Highlight("search_" + strconv.Itoa(v.currentRegion))
-			v.text.ScrollToHighlight()
-		}
-		v.updateTitle()
-	})
+	if v.text.GetText(true) == "" {
+		v.text.ScrollToBeginning()
+	}
+
+	lines = linesWithRegions(lines, matches)
+	v.text.SetText(colorizeYAML(v.app.Styles.Views().Yaml, strings.Join(lines, "\n")))
+	v.text.Highlight()
+	if v.currentRegion < v.maxRegions {
+		v.text.Highlight("search_" + strconv.Itoa(v.currentRegion))
+		v.text.ScrollToHighlight()
+	}
+	v.updateTitle()
+}
+
+// memberListener hands the view what the model of one cluster says, for as long
+// as the view is on that cluster. The model of a cluster the view stepped away
+// from may still be answering: what it says then is of another cluster than the
+// title names, and is dropped. A model is never asked to forget its listener,
+// which it may be going through on another routine.
+type memberListener struct {
+	v    *LiveView
+	step uint64
+}
+
+// ResourceChanged implements model.ResourceViewerListener.
+func (l memberListener) ResourceChanged(lines []string, matches fuzzy.Matches) {
+	l.v.app.QueueUpdateDraw(func() { l.changed(lines, matches) })
+}
+
+// ResourceFailed implements model.ResourceViewerListener.
+func (l memberListener) ResourceFailed(err error) {
+	l.v.app.QueueUpdateDraw(func() { l.failed(err) })
+}
+
+// changed shows what the model has if the view is still on its cluster. It
+// runs on the UI routine, like failed.
+func (l memberListener) changed(lines []string, matches fuzzy.Matches) {
+	if l.step == l.v.step {
+		l.v.showLines(lines, matches)
+	}
+}
+
+func (l memberListener) failed(err error) {
+	if l.step == l.v.step {
+		l.v.showFailure(err)
+	}
+}
+
+// listen has the view hear its model.
+func (v *LiveView) listen() {
+	if v.members != nil {
+		v.model.AddListener(memberListener{v: v, step: v.step})
+
+		return
+	}
+	v.model.AddListener(v)
 }
 
 // BufferChanged indicates the buffer was changed.
 func (*LiveView) BufferChanged(_, _ string) {}
 
 // BufferCompleted indicates input was accepted.
-func (v *LiveView) BufferCompleted(text, _ string) {
-	v.model.Filter(text)
+func (v *LiveView) BufferCompleted(_, _ string) {
+	// On the UI routine: the buffer tells from one of its own a moment after
+	// a key, and the model is another once the user has stepped to the next
+	// cluster.
+	// What the buffer holds by then is asked, not what it told of: the user
+	// may have typed on, or cleared it, since.
+	v.app.QueueUpdateDraw(func() {
+		v.model.Filter(v.cmdBuff.GetText())
+	})
 }
 
 // BufferActive indicates the buff activity changed.
@@ -163,6 +228,9 @@ func (v *LiveView) bindKeys() {
 	}
 	if v.title == yamlAction {
 		v.actions.Add(ui.KeyM, ui.NewKeyAction("Toggle ManagedFields", v.toggleManagedCmd, true))
+	}
+	if v.members != nil && v.members.Len() > 1 {
+		v.stepKeys()
 	}
 	if _, ok := v.model.(model.EncDecResourceViewer); ok {
 		v.actions.Add(ui.KeyX, ui.NewKeyAction("Toggle Decode", v.toggleEncodedDecodedCmd, true))
@@ -237,13 +305,17 @@ func (v *LiveView) Start() {
 		var ctx context.Context
 		ctx, v.cancel = context.WithCancel(v.defaultCtx())
 
+		// A model that can't be read at all tells no listener: it is shown
+		// here, or the pane would stay blank.
 		if err := v.model.Watch(ctx); err != nil {
 			slog.Error("LiveView watcher failed", slogs.Error, err)
+			v.showFailure(err)
 		}
 		return
 	}
 	if err := v.model.Refresh(v.defaultCtx()); err != nil {
 		slog.Error("LiveView refresh failed", slogs.Error, err)
+		v.showFailure(err)
 	}
 }
 
@@ -403,7 +475,7 @@ func (v *LiveView) updateTitle() {
 	}
 	var fmat string
 	if v.model != nil {
-		fmat = fmt.Sprintf(liveViewTitleFmt, v.title, v.app.displayPath(v.model.GetPath()))
+		fmat = fmt.Sprintf(liveViewTitleFmt, v.title, v.pathTag())
 	}
 
 	var (
@@ -420,4 +492,54 @@ func (v *LiveView) updateTitle() {
 	}
 	fmat += fmt.Sprintf(ui.SearchFmt, buff)
 	v.SetTitle(ui.SkinTitle(fmat, &styles))
+}
+
+// pathTag names what the view is of. For the object of a group, it tells the
+// cluster too, and which of the clusters that have it that is.
+func (v *LiveView) pathTag() string {
+	if v.members == nil {
+		return v.app.displayPath(v.model.GetPath())
+	}
+	cluster, plain := clusterOf(v.model.GetPath())
+
+	return fmt.Sprintf("%s @%s · %s", plain, v.app.clusterLabel(cluster), v.members.Tag())
+}
+
+// stepThrough makes the view one of the object of a group: it is of the cluster
+// the cursor is on, and steps to the others. mk makes the model of the view,
+// given the path of the object on a cluster.
+func (v *LiveView) stepThrough(c *memberCursor, mk func(path string) model.ResourceViewer) {
+	v.members, v.modelOf = c, mk
+}
+
+// stepCmd steps the view to the object of the next cluster, or the previous.
+func (v *LiveView) stepCmd(d int) ui.ActionHandler {
+	return func(evt *tcell.EventKey) *tcell.EventKey {
+		if v.app.InCmdMode() {
+			return evt
+		}
+		m := v.members.Step(d)
+		if v.cancel != nil {
+			v.cancel()
+			v.cancel = nil
+		}
+		// What is shown is of the cluster left: nothing of it stays under the
+		// name of the next, should that one have nothing to show.
+		v.step++
+		v.text.Clear()
+		v.model = v.modelOf(m.Path)
+		// Searched for before it is heard and started: what it first tells
+		// is then already narrowed, and nothing unsearched can come after.
+		if text := v.cmdBuff.GetText(); text != "" {
+			v.model.Filter(text)
+		}
+		v.listen()
+		if v.managedField {
+			v.model.SetOptions(v.defaultCtx(), map[string]bool{model.ManagedFieldsOpts: true})
+		}
+		v.updateTitle()
+		v.Start()
+
+		return nil
+	}
 }

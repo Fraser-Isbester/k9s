@@ -106,22 +106,26 @@ func TestGroupRowIsToldToTheUser(t *testing.T) {
 	assert.Equal(t, id, b.GetSelectedItem(), "the group is not qualified with a cluster")
 	assert.Equal(t, []string{id}, b.GetSelectedItems())
 
-	kind, n, ok := e.app.groupInfo(b.GetTable(), id)
+	g, ok := groupTargetOf(b.GetTable().GetModel(), id)
 	require.True(t, ok)
-	assert.Equal(t, "deployment", kind)
-	assert.Equal(t, 2, n)
+	assert.Equal(t, "default/api", g.Path)
+	assert.Equal(t, []string{cA, cB}, g.clusters())
+	assert.Equal(t, pathOf(cB, "default/api"), g.Members[1].Path)
 
 	e.app.Content.Push(b)
 	t.Cleanup(func() { e.app.Content.Pop() })
 
-	// Whatever an action trips on, it is worded once.
+	// Whatever an action trips on, it is worded once, naming the action.
 	_, _, err := e.app.factoryFor(b.GetSelectedItem())
+	e.app.Flash().Err(withAction(err, "delete"))
 	e.app.Flash().Err(err)
 
 	eventually(t, "message", func() bool {
-		return len(e.flashes.matching("deployment default/api is on 2 clusters: press Shift-G for per-cluster rows")) == 1
+		return len(e.flashes.matching("Delete acts on one cluster: Shift-G shows a row per cluster")) == 1 &&
+			len(e.flashes.matching("This acts on one cluster: Shift-G shows a row per cluster")) == 1
 	})
 	assert.Empty(t, e.flashes.matching("\x1e"))
+	assert.Empty(t, e.flashes.matching("is on 2 clusters"))
 }
 
 func TestGroupingSwitches(t *testing.T) {
@@ -361,7 +365,7 @@ func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 			})
 			t.Cleanup(func() { e.app.Flash().SetHumanizer(e.app.groupRowMsg) })
 			v.Actions().Range(func(k tcell.Key, ka ui.KeyAction) {
-				if ka.Opts.OnGroups || ka.Opts.Shared || ka.Action == nil || ka.Opts.Plugin {
+				if ka.Opts.Groups != ui.GroupRefuse || ka.Opts.Shared || ka.Action == nil || ka.Opts.Plugin {
 					return
 				}
 				// What the table does with its own columns and looks, for any row.
@@ -382,12 +386,14 @@ func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 				told = nil
 			})
 
-			// Enter runs what the view makes of a row.
+			// Enter reads: a row no cluster answers for opens nothing, and is
+			// told so, but it is never refused to read.
 			if b, ok := v.(*Browser); ok {
 				tbl.Select(1, 0)
+				told = nil
 				b.enterCmd(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
-				require.ErrorIs(t, told, client.ErrGroupRow, "enter was not refused")
-				assert.Equal(t, pages, e.app.Content.GetPageCount(), "enter opened a page")
+				require.NoError(t, told, "enter was refused")
+				assert.Equal(t, pages, e.app.Content.GetPageCount(), "enter opened a page of a row of no cluster")
 			}
 		})
 	}
@@ -422,7 +428,7 @@ func TestGroupRowHasNoEnvForPluginsAndHotkeys(t *testing.T) {
 	require.ErrorIs(t, err, client.ErrGroupRow)
 	assert.Nil(t, env, "no CONTEXT, CLUSTER or NAME of the primary")
 
-	const refused = "default/api is on several clusters"
+	const refused = "acts on one cluster"
 	refusals := func() int { return len(e.flashes.matching(refused)) }
 
 	t.Run("plugin", func(t *testing.T) {

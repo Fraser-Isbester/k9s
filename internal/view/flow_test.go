@@ -227,7 +227,7 @@ func TestShiftIShowsTheInboundTrafficOfTheService(t *testing.T) {
 		act, ok := sv.Actions().Get(ui.KeyShiftI)
 		require.True(t, ok)
 		assert.Equal(t, "Inbound", act.Description)
-		assert.True(t, act.Opts.OnGroups, "a row for the service on several clusters is what the view is of")
+		assert.NotEqual(t, ui.GroupRefuse, act.Opts.Groups, "a row for the service on several clusters is what the view is of")
 
 		tv := NewTraffic(client.TrafficGVR)
 		require.NoError(t, tv.Init(istioCtx(a)))
