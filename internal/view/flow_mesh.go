@@ -156,7 +156,7 @@ func (c *meshFlowCluster) Membership(svc flow.ServiceRef) (pods []flow.PodInfo, 
 	}
 	for _, o := range oo {
 		if p, isU := o.(*unstructured.Unstructured); isU && podCounts(p) {
-			pods = append(pods, flow.PodInfo{Name: p.GetName(), Ready: podReady(p), Sidecar: podHasSidecar(p), Workload: podWorkload(p, owners)})
+			pods = append(pods, flow.PodInfo{Name: p.GetName(), Ready: podReady(p), Workload: podWorkload(p, owners)})
 		}
 	}
 	slices.SortFunc(pods, func(a, b flow.PodInfo) int { return strings.Compare(a.Name, b.Name) })
@@ -230,24 +230,6 @@ func podCounts(p *unstructured.Unstructured) bool {
 	phase, _, _ := unstructured.NestedString(p.Object, "status", "phase")
 
 	return phase != "Succeeded" && phase != "Failed"
-}
-
-// sidecarContainer is the name of the container of the mesh's proxy.
-const sidecarContainer = "istio-proxy"
-
-// podHasSidecar is true if the pod runs the proxy of the mesh, as a container
-// or as a native sidecar, which is an init container that is restarted.
-func podHasSidecar(p *unstructured.Unstructured) bool {
-	for _, field := range []string{"containers", "initContainers"} {
-		cc, _, _ := unstructured.NestedSlice(p.Object, "spec", field)
-		for _, c := range cc {
-			if m, ok := c.(map[string]any); ok && m["name"] == sidecarContainer {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 func podReady(p *unstructured.Unstructured) bool {
@@ -338,10 +320,5 @@ func (c *meshFlowCluster) Sampler(spec client.TrafficSpec) model.FlowSampler { /
 		return notConnected{}
 	}
 
-	// Prometheus, if it can speak for the service: it is cheaper, and it
-	// survives the pods. Else the sidecars, which need nothing configured.
-	return &source.Strategy{Tiers: []source.Source{
-		&source.Istio{Q: ms, Spec: spec, Status: ms.Status},
-		&source.Sidecar{Scraper: newPodScraper(c.member.Factory.Client()), Spec: spec},
-	}}
+	return &source.Strategy{Tiers: []source.Source{&source.Istio{Q: ms, Spec: spec, Status: ms.Status}}}
 }

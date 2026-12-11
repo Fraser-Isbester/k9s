@@ -238,9 +238,6 @@ type Member struct {
 type PodInfo struct {
 	Name  string
 	Ready bool
-	// Sidecar is true if the pod runs the mesh's proxy, which serves its own
-	// stats.
-	Sidecar bool
 	// Workload is what runs the pod, blank when it is not known.
 	Workload Workload
 }

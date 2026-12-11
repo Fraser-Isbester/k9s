@@ -16,7 +16,6 @@ import (
 	"github.com/derailed/k9s/internal/e2e"
 	"github.com/derailed/k9s/internal/fakecluster"
 	"github.com/stretchr/testify/assert"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // flowConfig binds alpha and bravo to a Prometheus behind the API server, and
@@ -78,34 +77,11 @@ func (f *flowFleet) seed(name string, c *fakecluster.Cluster) {
 	e2e.SeedSelectorService(c, "shop", "web", map[string]string{"app": "web"})
 	pods := map[string][]string{"alpha": {"a1b2c", "a3d4e"}, "bravo": {"b1b2c", "b3d4e"}, "charlie": {"c1b2c"}}[name]
 	for _, p := range pods {
-		pod := e2e.SidecarPod("shop", "web-v1-6f8d9c7b54-"+p, webLabels, true)
-		if name == "charlie" {
-			// Not in the mesh: nothing to read, and no Prometheus to ask.
-			withoutSidecar(pod)
-		}
-		c.Add(pod)
+		c.Add(e2e.SidecarPod("shop", "web-v1-6f8d9c7b54-"+p, webLabels, true))
 	}
 	if x, ok := f.exporters[name]; ok {
 		c.SetPrometheus("monitoring", "http:prometheus:9090", x.Answer)
 	}
-}
-
-// withoutSidecar takes the proxy out of a pod.
-func withoutSidecar(p *unstructured.Unstructured) {
-	drop := func(list any) []any {
-		var out []any
-		for _, c := range list.([]any) {
-			if c.(map[string]any)["name"] != "istio-proxy" {
-				out = append(out, c)
-			}
-		}
-
-		return out
-	}
-	spec, _ := p.Object["spec"].(map[string]any)
-	st, _ := p.Object["status"].(map[string]any)
-	spec["containers"] = drop(spec["containers"])
-	st["containerStatuses"] = drop(st["containerStatuses"])
 }
 
 func startFlowFleet(t *testing.T, cols, rows int, config string) (*e2e.Harness, *flowFleet) {
@@ -125,7 +101,7 @@ func startFlowFleet(t *testing.T, cols, rows int, config string) (*e2e.Harness, 
 var (
 	flowTitle  = regexp.MustCompile(`flow\(shop/web\)`)
 	bravoNoRPS = regexp.MustCompile(`bravo\s+failed`)
-	charlieNo  = regexp.MustCompile(`charlie\s+no data . no prometheus source; no sidecars`)
+	charlieNo  = regexp.MustCompile(`charlie\s+no data . no prometheus source`)
 )
 
 // The flow view follows a service across the fleet: a lane per cluster with

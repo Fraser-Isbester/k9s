@@ -51,16 +51,15 @@ type Cluster struct {
 	name string
 	srv  *httptest.Server
 
-	mx         sync.Mutex
-	rv         int64
-	uid        int64
-	reachable  bool
-	latency    time.Duration
-	denied     map[string]struct{}
-	forbidden  map[string]struct{}
-	proxies    map[string]http.Handler
-	podProxies map[string]http.Handler
-	reqs       []Request
+	mx        sync.Mutex
+	rv        int64
+	uid       int64
+	reachable bool
+	latency   time.Duration
+	denied    map[string]struct{}
+	forbidden map[string]struct{}
+	proxies   map[string]http.Handler
+	reqs      []Request
 
 	// groups lists group versions in registration order, the first version
 	// registered for a group being its preferred one.

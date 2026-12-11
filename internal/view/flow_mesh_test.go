@@ -273,35 +273,3 @@ func TestMeshFlowClusterNotReadyDoesNotUseTheNetworkForItsIdentity(t *testing.T)
 	assert.Empty(t, mc.MeshID(context.Background()), "nothing is known of it")
 	assert.Len(t, c.Requests(), before, "and nothing was asked")
 }
-
-// A pod runs the mesh's proxy as a container, or as a native sidecar, which is
-// an init container: both are read. Others are not.
-func TestMeshFlowClusterTellsWhichPodsRunASidecar(t *testing.T) {
-	c, mc := alphaFlowCluster(t)
-	withContainers := func(name, field, container string) *unstructured.Unstructured {
-		p := meshPod(name, true, "Running")
-		p.Object["spec"] = map[string]any{field: []any{map[string]any{"name": container}}}
-
-		return p
-	}
-	c.Add(meshSvc(map[string]any{"app": "reviews"}),
-		withContainers("reviews-a", "containers", "istio-proxy"),
-		withContainers("reviews-b", "initContainers", "istio-proxy"),
-		withContainers("reviews-c", "containers", "app"),
-		meshPod("reviews-d", true, "Running"))
-
-	got := map[string]bool{}
-	require.Eventually(t, func() bool {
-		pods, synced, err := mc.Membership(reviews)
-		if err != nil || !synced || len(pods) != 4 {
-			return false
-		}
-		for _, p := range pods {
-			got[p.Name] = p.Sidecar
-		}
-
-		return true
-	}, 5*time.Second, 10*time.Millisecond)
-
-	assert.Equal(t, map[string]bool{"reviews-a": true, "reviews-b": true, "reviews-c": false, "reviews-d": false}, got)
-}
