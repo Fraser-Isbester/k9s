@@ -188,6 +188,18 @@ func (b *Band) Trend() Trend {
 	return TrendFlat
 }
 
+// first is the oldest reading there is. What was not read before it says
+// nothing of the band: it may have been serving, unseen.
+func (b *Band) first() Measure {
+	for _, m := range b.Values {
+		if m.Known() {
+			return m
+		}
+	}
+
+	return Measure{}
+}
+
 func (b *Band) peak() float64 {
 	var peak float64
 	for _, m := range b.Values {
@@ -207,7 +219,7 @@ const (
 	StatusSteady   Status = iota
 	StatusUp              // rising
 	StatusDown            // falling
-	StatusNew             // not serving at the start of the series, serving now
+	StatusNew             // seen carrying nothing first, serving now
 	StatusDraining        // falling, and under half its peak
 	StatusDrained         // an observed zero now, after serving in the series
 )
@@ -221,7 +233,7 @@ func (b *Band) Status() Status {
 	if !ok {
 		return StatusSteady
 	}
-	if first, ok := b.Values[0].Get(); last > 0 && (!ok || first <= 0) {
+	if first, ok := b.first().Get(); last > 0 && ok && first <= 0 {
 		return StatusNew
 	}
 	if last <= 0 {
