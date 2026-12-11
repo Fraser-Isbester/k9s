@@ -643,14 +643,16 @@ func TestTitleTallyAndFaultFlash(t *testing.T) {
 
 		return ok == 1
 	})
-	// Stale rows expire, and the cluster fails in the table too.
-	for range 3 {
+	// Stale rows expire, and the cluster fails in the table too: it is stale
+	// while its last rows are held, and offline once they are let go.
+	eventually(t, "beta's rows expire", func() bool {
 		time.Sleep(60 * time.Millisecond)
 		_ = b.GetModel().Refresh(ctx)
 		e.app.checkFleet(t.Context())
-	}
-	b.UpdateTitle()
-	assert.Contains(t, b.GetTitle(), "1/2 · 1 stale")
+		b.UpdateTitle()
+
+		return strings.Contains(b.GetTitle(), "1/2 · 1 offline")
+	})
 	ff := e.flashes.matching(cB)
 	require.Len(t, ff, 1, "one warning for one outage: %v", ff)
 	assert.Equal(t, model.FlashWarn, ff[0].level)
