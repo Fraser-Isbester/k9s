@@ -317,12 +317,6 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 		}
 	case p.IsNamespaceCmd():
 		return c.namespaceCmd(p)
-	case p.IsDirCmd():
-		if a, ok := p.DirArg(); !ok {
-			c.app.Flash().Errf("Invalid command. Use `dir xxx`")
-		} else if err := c.app.dirCmd(a, pushCmd); err != nil {
-			c.app.Flash().Err(err)
-		}
 	default:
 		return false
 	}

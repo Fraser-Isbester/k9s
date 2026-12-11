@@ -15,12 +15,6 @@ import (
 )
 
 func init() {
-	dao.MetaFor(nil).RegisterMeta(client.DirGVR.String(), &metav1.APIResource{
-		Name:         "dirs",
-		SingularName: "dir",
-		Kind:         "Directory",
-		Categories:   []string{"k9s"},
-	})
 	dao.MetaFor(nil).RegisterMeta(client.PodGVR.String(), &metav1.APIResource{
 		Name:         "pods",
 		SingularName: "pod",
@@ -70,14 +64,6 @@ func init() {
 		Categories:   []string{"k9s"},
 	})
 
-	dao.MetaFor(nil).RegisterMeta(client.RefGVR.String(), &metav1.APIResource{
-		Name:         "references",
-		SingularName: "reference",
-		Namespaced:   true,
-		Kind:         "References",
-		Verbs:        []string{"get", "list", "watch", "delete"},
-		Categories:   []string{"k9s"},
-	})
 	dao.MetaFor(nil).RegisterMeta(client.AliGVR.String(), &metav1.APIResource{
 		Name:         "aliases",
 		SingularName: "alias",

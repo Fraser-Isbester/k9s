@@ -219,30 +219,23 @@ func TestEnvOfPinnedMetaRowsIsThePins(t *testing.T) {
 		assert.Equal(t, "default", env["NAMESPACE"])
 	})
 
-	for name, gvr := range map[string]*client.GVR{"rbac": client.RbacGVR, "reference": client.RefGVR} {
-		t.Run(name, func(t *testing.T) {
-			var v ResourceViewer
-			if gvr == client.RbacGVR {
-				v = NewRbac(gvr)
-			} else {
-				v = NewReference(gvr)
-			}
-			require.NoError(t, v.Init(e.ctx()))
-			b := browserOf(t, v)
-			b.pinTo(cB)
+	t.Run("rbac", func(t *testing.T) {
+		v := NewRbac(client.RbacGVR)
+		require.NoError(t, v.Init(e.ctx()))
+		b := browserOf(t, v)
+		b.pinTo(cB)
 
-			assert.Equal(t, cB, b.GetTable().RowCluster("cluster-admin"))
-			env, err := b.GetTable().defaultEnv()
-			require.NoError(t, err)
-			sameEnv(t, cfgB, env)
-			assert.Equal(t, cB, env["CONTEXT"])
-		})
-	}
+		assert.Equal(t, cB, b.GetTable().RowCluster("cluster-admin"))
+		env, err := b.GetTable().defaultEnv()
+		require.NoError(t, err)
+		sameEnv(t, cfgB, env)
+		assert.Equal(t, cB, env["CONTEXT"])
+	})
 }
 
 func TestDefaultEnvOfPinToLostClusterFails(t *testing.T) {
 	e := newRouteEnv(t)
-	v := NewReference(client.RefGVR)
+	v := NewRbac(client.RbacGVR)
 	require.NoError(t, v.Init(e.ctx()))
 	b := browserOf(t, v)
 	b.pinTo("gone")

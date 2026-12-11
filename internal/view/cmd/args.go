@@ -40,13 +40,7 @@ func newArgs(p *Interpreter, aa []string) args {
 			}
 
 		case strings.Index(a, filterFlag) == 0:
-			if p.IsDirCmd() {
-				if _, ok := arguments[topicKey]; !ok {
-					arguments[topicKey] = a
-				}
-			} else {
-				arguments[filterKey] = strings.ToLower(a[1:])
-			}
+			arguments[filterKey] = strings.ToLower(a[1:])
 
 		case strings.Index(a, contextFlag) == 0:
 			arguments[contextKey] = a[1:]
@@ -65,11 +59,6 @@ func newArgs(p *Interpreter, aa []string) args {
 			switch {
 			case p.IsContextCmd():
 				arguments[contextKey] = a
-
-			case p.IsDirCmd():
-				if _, ok := arguments[topicKey]; !ok {
-					arguments[topicKey] = a
-				}
 
 			case p.IsXrayCmd():
 				if _, ok := arguments[topicKey]; ok {

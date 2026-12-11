@@ -10,11 +10,10 @@ import (
 // accessors maps a resource to a constructor. Every lookup builds a fresh
 // instance so that no accessor is ever shared between callers.
 var accessors = Accessors{
-	client.WkGVR:  newAccessor[Workload],
-	client.CtGVR:  newAccessor[Context],
-	client.CoGVR:  newAccessor[Container],
-	client.PfGVR:  newAccessor[PortForward],
-	client.DirGVR: newAccessor[Dir],
+	client.WkGVR: newAccessor[Workload],
+	client.CtGVR: newAccessor[Context],
+	client.CoGVR: newAccessor[Container],
+	client.PfGVR: newAccessor[PortForward],
 
 	client.SvcGVR:  newAccessor[Service],
 	client.PodGVR:  newAccessor[Pod],

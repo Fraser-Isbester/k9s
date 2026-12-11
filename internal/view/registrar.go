@@ -78,9 +78,6 @@ func miscViewers(vv MetaViewers) {
 	vv[client.AliGVR] = MetaViewer{
 		viewerFn: NewAlias,
 	}
-	vv[client.RefGVR] = MetaViewer{
-		viewerFn: NewReference,
-	}
 	vv[client.MeshGVR] = MetaViewer{
 		viewerFn: NewMesh,
 	}

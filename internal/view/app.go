@@ -708,25 +708,6 @@ func (a *App) cowCmd(msg string) {
 	dialog.ShowError(&d, a.Content.Pages, msg)
 }
 
-func (a *App) dirCmd(path string, pushCmd bool) error {
-	slog.Debug("Exec Dir command", slogs.Path, path)
-	_, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if path == "." {
-		dir, err := os.Getwd()
-		if err == nil {
-			path = dir
-		}
-	}
-	if pushCmd {
-		a.cmdHistory.Push("dir " + path)
-	}
-
-	return a.inject(NewDir(path), true)
-}
-
 func (a *App) quitCmd(evt *tcell.EventKey) *tcell.EventKey {
 	noExit := a.Config.K9s.NoExitOnCtrlC
 	if a.InCmdMode() {

@@ -12,7 +12,6 @@ const (
 	KeyLabels        ContextKey = "labels"
 	KeyFields        ContextKey = "fields"
 	KeyTable         ContextKey = "table"
-	KeyDir           ContextKey = "dir"
 	KeyPath          ContextKey = "path"
 	KeySubject       ContextKey = "subject"
 	KeyGVR           ContextKey = "gvr"

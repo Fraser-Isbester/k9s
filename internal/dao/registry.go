@@ -46,7 +46,7 @@ var stdGroups = sets.New[string](
 	"v1",
 )
 
-var scalableRes = sets.New(client.DpGVR, client.StsGVR, client.RsGVR, client.RcGVR)
+var scalableRes = sets.New(client.DpGVR, client.StsGVR, client.RsGVR)
 
 // ResourceMetas represents a collection of resource metadata.
 type ResourceMetas map[*client.GVR]*metav1.APIResource
@@ -251,19 +251,6 @@ func loadK9s(m ResourceMetas) {
 		SingularName: "workload",
 		Namespaced:   true,
 		ShortNames:   []string{"wk"},
-		Categories:   []string{k9sCat},
-	}
-	m[client.DirGVR] = &metav1.APIResource{
-		Name:         "dirs",
-		Kind:         "Dir",
-		SingularName: "dir",
-		Categories:   []string{k9sCat},
-	}
-	m[client.RefGVR] = &metav1.APIResource{
-		Name:         "references",
-		Kind:         "References",
-		SingularName: "reference",
-		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
 	m[client.AliGVR] = &metav1.APIResource{

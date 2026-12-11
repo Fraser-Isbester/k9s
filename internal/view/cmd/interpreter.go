@@ -251,11 +251,6 @@ func (c *Interpreter) IsNamespaceCmd() bool {
 	return namespaceCmd.Has(c.cmd)
 }
 
-// IsDirCmd returns true if dir cmd is detected.
-func (c *Interpreter) IsDirCmd() bool {
-	return dirCmd.Has(c.cmd)
-}
-
 // IsRBACCmd returns true if rbac cmd is detected.
 func (c *Interpreter) IsRBACCmd() bool {
 	return c.cmd == canCmd
@@ -273,16 +268,6 @@ func (c *Interpreter) ContextArg() (string, bool) {
 // ResetContextArg deletes context arg.
 func (c *Interpreter) ResetContextArg() {
 	delete(c.args, contextKey)
-}
-
-// DirArg returns the directory is present.
-func (c *Interpreter) DirArg() (string, bool) {
-	if !c.IsDirCmd() {
-		return "", false
-	}
-	d, ok := c.args[topicKey]
-
-	return d, ok && d != ""
 }
 
 // CowArg returns the cow message.
