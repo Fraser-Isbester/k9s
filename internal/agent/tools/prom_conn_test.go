@@ -88,7 +88,7 @@ func TestPromToolsUseTheConnectionsMetricsSource(t *testing.T) {
 
 	// A query that names no cluster would tell the fleet's figure as east's.
 	refused := call("prom_query", `{"cluster":"east","query":"sum(up)"}`)
-	assert.Contains(t, refused, `every selector must carry {cluster=\"east\"}`)
+	assert.Contains(t, refused, `up reads every cluster of the source: it must carry {cluster=\"east\"}`)
 	assert.Equal(t, int32(1), instants.Load(), "the refused query is not sent")
 
 	// Repeated calls share the connection's server and its cache.
