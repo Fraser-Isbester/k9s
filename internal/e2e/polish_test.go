@@ -67,7 +67,7 @@ func TestMeshColumnsFitSmallScreens(t *testing.T) {
 
 			assert.Regexp(t, `CLUSTER\S* +HEALTH +EW +PEERS +NETWORK +ISTIO`, s)
 			assert.Contains(t, s, "1.22.3 (default)", "the version is not cut")
-			assert.Regexp(t, `charlie +ready +ok +0 +net-charlie`, s)
+			assert.Regexp(t, `charlie +live +ok +0 +net-charlie`, s)
 			assert.NotContains(t, s, "MESH-ID", "the mesh ID is for wide screens")
 			h.Golden(sz.name)
 		})
