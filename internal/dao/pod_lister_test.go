@@ -55,9 +55,9 @@ func (f *podListerFactory) ForResource(string, *client.GVR) (informers.GenericIn
 func (f *podListerFactory) CanForResource(string, *client.GVR, []string) (informers.GenericInformer, error) {
 	return nil, nil
 }
-func (f *podListerFactory) WaitForCacheSync()              {}
-func (f *podListerFactory) DeleteForwarder(string) error   { return nil }
-func (f *podListerFactory) Forwarders() watch.Forwarders   { return nil }
+func (f *podListerFactory) WaitForCacheSync()            {}
+func (f *podListerFactory) DeleteForwarder(string) error { return nil }
+func (f *podListerFactory) Forwarders() watch.Forwarders { return nil }
 
 func toUnstructured(t *testing.T, obj any) *unstructured.Unstructured {
 	t.Helper()
