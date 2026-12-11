@@ -107,7 +107,7 @@ func (s *StatefulSet) Pods(fqn string) ([]string, error) {
 		return nil, err
 	}
 
-	return podsFromSelector(s.Factory, sts.Namespace, sts.Spec.Selector.MatchLabels)
+	return podsOfWorkload(s.Factory, sts.Namespace, sts.Spec.Selector)
 }
 
 func (s *StatefulSet) getStatefulSet(fqn string) (*appsv1.StatefulSet, error) {

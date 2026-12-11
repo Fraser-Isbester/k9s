@@ -129,7 +129,7 @@ func (d *DaemonSet) Pods(fqn string) ([]string, error) {
 		return nil, err
 	}
 
-	return podsFromSelector(d.Factory, ds.Namespace, ds.Spec.Selector.MatchLabels)
+	return podsOfWorkload(d.Factory, ds.Namespace, ds.Spec.Selector)
 }
 
 // GetInstance returns a daemonset instance.

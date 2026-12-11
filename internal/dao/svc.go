@@ -10,6 +10,7 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -59,7 +60,23 @@ func (s *Service) Pods(fqn string) ([]string, error) {
 		return nil, err
 	}
 
-	return podsFromSelector(s.Factory, svc.Namespace, svc.Spec.Selector)
+	// No selector selects no pod: as a label selector it would match them all.
+	if len(svc.Spec.Selector) == 0 {
+		return nil, fmt.Errorf("service %s has no selector", fqn)
+	}
+
+	return podsFromSelector(s.Factory, svc.Namespace, labels.Set(svc.Spec.Selector).AsSelector())
+}
+
+// podsOfWorkload returns the pods the whole selector of a workload matches,
+// expressions included.
+func podsOfWorkload(f Factory, ns string, ls *metav1.LabelSelector) ([]string, error) {
+	sel, err := metav1.LabelSelectorAsSelector(ls)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromSelector(f, ns, sel)
 }
 
 // GetInstance returns a service instance.
@@ -82,7 +99,7 @@ func (s *Service) GetInstance(fqn string) (*v1.Service, error) {
 // Helpers...
 
 func podFromSelector(f Factory, ns string, sel map[string]string) (string, error) {
-	pp, err := podsFromSelector(f, ns, sel)
+	pp, err := podsFromSelector(f, ns, labels.Set(sel).AsSelector())
 	if err != nil {
 		return "", err
 	}
@@ -91,8 +108,8 @@ func podFromSelector(f Factory, ns string, sel map[string]string) (string, error
 }
 
 // podsFromSelector returns the pods a selector matches: one at least, or an error.
-func podsFromSelector(f Factory, ns string, sel map[string]string) ([]string, error) {
-	oo, err := f.List(client.PodGVR, ns, true, labels.Set(sel).AsSelector())
+func podsFromSelector(f Factory, ns string, sel labels.Selector) ([]string, error) {
+	oo, err := f.List(client.PodGVR, ns, true, sel)
 	if err != nil {
 		return nil, err
 	}

@@ -93,7 +93,7 @@ func (d *Deployment) Pods(fqn string) ([]string, error) {
 		return nil, err
 	}
 
-	return podsFromSelector(d.Factory, dp.Namespace, dp.Spec.Selector.MatchLabels)
+	return podsOfWorkload(d.Factory, dp.Namespace, dp.Spec.Selector)
 }
 
 // GetInstance fetch a matching deployment.

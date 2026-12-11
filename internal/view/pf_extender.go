@@ -73,14 +73,14 @@ func (p *PortForwardExtender) portFwdCmd(evt *tcell.EventKey) *tcell.EventKey {
 
 // forwardedMember returns the first cluster of a group that forwards a port of
 // the object, and the pod that is forwarded there.
-func (p *PortForwardExtender) forwardedMember(g groupTarget) (rowRef, string, bool) {
+func (p *PortForwardExtender) forwardedMember(g groupTarget) (r rowRef, pod string, ok bool) {
 	for _, m := range g.have() {
-		r, err := p.App().ref(m.Path)
+		ref, err := p.App().ref(m.Path)
 		if err != nil {
 			continue
 		}
-		if pod, ok, err := p.forwardedPod(&r); err == nil && ok {
-			return r, pod, true
+		if name, found, err := p.forwardedPod(&ref); err == nil && found {
+			return ref, name, true
 		}
 	}
 
@@ -89,15 +89,15 @@ func (p *PortForwardExtender) forwardedMember(g groupTarget) (rowRef, string, bo
 
 // forwardedPod returns the first pod of a row that has a forward: any replica
 // of a workload may hold it, not only the one a new forward would go to.
-func (p *PortForwardExtender) forwardedPod(r *rowRef) (string, bool, error) {
+func (p *PortForwardExtender) forwardedPod(r *rowRef) (pod string, ok bool, err error) {
 	pods, err := p.fetchPodNames(r)
 	if err != nil {
 		return "", false, err
 	}
 	ff := r.Factory.Forwarders()
-	for _, pod := range pods {
-		if ff.IsPodForwarded(pod) {
-			return pod, true, nil
+	for _, name := range pods {
+		if ff.IsPodForwarded(name) {
+			return name, true, nil
 		}
 	}
 
