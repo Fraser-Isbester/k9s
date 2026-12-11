@@ -31,6 +31,8 @@ type renderer struct {
 	// src is the words of each source of the flows, see labelSources.
 	src   map[srcKey]string
 	spark SparkFunc
+	// reasonMax is the rows the reason of the selected lane may take, see body.
+	reasonMax int
 }
 
 // Render paints s into a w x h canvas and returns what each cell shows, for
@@ -171,7 +173,15 @@ func (r *renderer) body() {
 	total := 0
 	for i := range r.s.Lanes {
 		plans[i] = r.planPods(i)
-		heights[i] = 1 + plans[i].rows
+	}
+	// The reason of the selected lane takes the rows there are, and no more:
+	// a lane that does not fit is not drawn at all.
+	r.reasonMax = maxReasonLines
+	if sel := r.cur.Lane; sel >= 0 && sel < len(plans) {
+		r.reasonMax = min(r.reasonMax, statusY-y-plans[sel].rows)
+	}
+	for i := range r.s.Lanes {
+		heights[i] = 1 + plans[i].rows + max(len(r.reasonLines(i))-1, 0)
 		total += heights[i]
 	}
 

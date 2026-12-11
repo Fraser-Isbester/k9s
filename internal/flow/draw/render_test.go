@@ -385,3 +385,56 @@ func TestRenderSurvivesAHeatOutOfRange(t *testing.T) {
 
 	assert.NotPanics(t, func() { Render(&s, cur, 120, 40, testPalette()) })
 }
+
+func TestSelectedLaneTellsItsReasonInFull(t *testing.T) {
+	const why = "no Prometheus reachable for this cluster (tried: discovery: list services forbidden; " +
+		"forbidden: monitoring/prometheus-operated, monitoring/prometheus-k8s +3; 6 not found)"
+	p := testPalette()
+	for _, sz := range sizes {
+		if sz.h < 30 {
+			continue // compact: the lanes are one row each, and say less
+		}
+		t.Run(fmt.Sprintf("%dx%d", sz.w, sz.h), func(t *testing.T) {
+			s, _ := fixture("down")
+			s.Lanes[1].State, s.Lanes[1].Reason = flow.LaneFailed, why
+			text := func(lane int) string {
+				c, _ := Render(&s, Cursor{Lane: lane, Pod: -1}, sz.w, sz.h, p)
+				return strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(strings.Join(rows(c), " "))), " ")
+			}
+			// Its rows are shared with the trend: the words are all there, in order.
+			sel := text(1)
+			at := 0
+			for _, word := range strings.Fields("failed · " + why) {
+				k := strings.Index(sel[at:], word)
+				require.GreaterOrEqual(t, k, 0, "selected, the reason is read whole: %q is missing", word)
+				at += k + len(word)
+			}
+			assert.NotContains(t, text(0), "6 not found", "elsewhere it keeps to its row")
+			assert.Contains(t, text(0), "failed · no Prometheus")
+		})
+	}
+}
+
+func TestSelectedLaneIsShownWhateverItsReasonTakes(t *testing.T) {
+	s, _ := fixture("down")
+	s.Lanes = s.Lanes[1:2]
+	s.Lanes[0].State = flow.LaneFailed
+	s.Lanes[0].Reason = "no Prometheus reachable for this cluster (tried: discovery: list services forbidden; " +
+		"forbidden: monitoring/prometheus-operated, monitoring/prometheus-k8s +3; 6 not found)"
+	for h := 4; h <= 12; h++ {
+		for _, w := range []int{60, 70, 80, 90, 100, 110, 120} {
+			c, _ := Render(&s, Cursor{Pod: -1}, w, h, testPalette())
+			if LayoutFor(&s, w, h) == Compact || h < 5 {
+				continue // one row a lane, or no room for one
+			}
+			assert.Contains(t, strings.Join(rows(c), "\n"), "failed · no Prometheus", "%dx%d", w, h)
+		}
+	}
+}
+
+func TestWrap(t *testing.T) {
+	assert.Equal(t, []string{"one two", "three"}, wrap("one two three", 8, 4))
+	assert.Equal(t, []string{"one two", "three f…"}, wrap("one two three four five", 8, 2))
+	assert.Equal(t, []string{"short"}, wrap("short", 8, 4))
+	assert.Equal(t, []string{"abcdefg…", "x"}, wrap("abcdefghijkl x", 8, 4))
+}

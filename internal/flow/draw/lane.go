@@ -38,7 +38,9 @@ func (r *renderer) accent(l *flow.Lane) tcell.Color {
 func (r *renderer) lane(y, i int, plan podPlan) {
 	l := &r.s.Lanes[i]
 	c := r.cols
-	r.mark(image.Rect(r.x0, y, r.end, y+1+plan.rows), Hit{Lane: i, Pod: -1})
+	why := r.reasonLines(i)
+	more := max(len(why)-1, 0)
+	r.mark(image.Rect(r.x0, y, r.end, y+1+more+plan.rows), Hit{Lane: i, Pod: -1})
 
 	selected := r.cur.Lane == i
 	nameSt := r.fg(r.p.lane(l.Cluster.Name))
@@ -51,7 +53,7 @@ func (r *renderer) lane(y, i int, plan podPlan) {
 	if l.State.HasData() {
 		r.numbers(y, l)
 	} else {
-		r.unavailable(y, l)
+		r.unavailable(y, l, why)
 	}
 	r.trend(y, l)
 	if r.mode == Wide {
@@ -66,7 +68,7 @@ func (r *renderer) lane(y, i int, plan podPlan) {
 		r.text(c.right+2, y, note, r.fg(r.p.Pending))
 		return
 	}
-	r.pods(y+1, i, plan)
+	r.pods(y+1+more, i, plan)
 }
 
 // numbers draws the readings of a lane that has some.
@@ -149,29 +151,95 @@ func (r *renderer) noShare(l *flow.Lane) string {
 }
 
 // unavailable says why a lane has no numbers, in the place they would be.
-func (r *renderer) unavailable(y int, l *flow.Lane) {
-	c := r.cols
+// why, if it has lines, is the text in full, see reasonLines.
+func (r *renderer) unavailable(y int, l *flow.Lane, why []string) {
 	st := r.fg(r.p.Pending)
+	if l.State == flow.LaneDown || l.State == flow.LaneFailed {
+		st = r.fg(r.p.Err)
+	}
+	x, room := r.cols.bar.x, r.unavailableRoom()
+	if len(why) == 0 {
+		r.fit(x, y, room, unavailableText(l), st)
+		return
+	}
+	for k, line := range why {
+		r.fit(x, y+k, room, line, st)
+	}
+}
+
+// unavailableText is the state of a lane without numbers, and why.
+func unavailableText(l *flow.Lane) string {
 	word := "pending"
 	switch l.State {
 	case flow.LaneDown:
-		word, st = "down", r.fg(r.p.Err)
+		word = "down"
 	case flow.LaneNoData:
 		word = "no data"
 	case flow.LaneFailed:
-		word, st = "failed", r.fg(r.p.Err)
+		word = "failed"
 	default:
 	}
-	text := word
 	if l.Reason != "" {
-		text += " · " + l.Reason
+		word += " · " + l.Reason
 	}
-	room := c.right - c.bar.x
+
+	return word
+}
+
+// unavailableRoom is the columns the text of a lane without numbers has.
+func (r *renderer) unavailableRoom() int {
+	c := r.cols
 	if r.mode == Wide && c.src.w > 0 {
 		// The source and the age are drawn after: the reason ends before them.
-		room = c.src.x - 1 - c.bar.x
+		return c.src.x - 1 - c.bar.x
 	}
-	r.fit(c.bar.x, y, room, text, st)
+
+	return c.right - c.bar.x
+}
+
+// maxReasonLines bounds the rows the reason of the selected lane may take.
+const maxReasonLines = 4
+
+// reasonLines is the reason of lane i in full, on as many rows as it takes,
+// when it is the selected one and its row cuts it: what a lane can't tell is
+// then read whole, by moving to it. It is nil for a lane that needs one row.
+func (r *renderer) reasonLines(i int) []string {
+	l := &r.s.Lanes[i]
+	room := r.unavailableRoom()
+	if r.cur.Lane != i || r.mode == Compact || l.State.HasData() || room < 8 || r.reasonMax < 2 {
+		return nil
+	}
+	text := unavailableText(l)
+	if width(text) <= room {
+		return nil
+	}
+
+	return wrap(text, room, r.reasonMax)
+}
+
+// wrap breaks s at its spaces into at most n lines of w columns. A word
+// longer than a line is cut, as is what is left over after the last line.
+func wrap(s string, w, n int) []string {
+	var lines []string
+	line := ""
+	words := strings.Fields(s)
+	for k, word := range words {
+		switch {
+		case line == "":
+			line = word
+		case width(line)+1+width(word) <= w:
+			line += " " + word
+		default:
+			if len(lines) == n-1 {
+				// The last line: the rest goes on it, to be cut where it shows.
+				return append(lines, cut(line+" "+strings.Join(words[k:], " "), w))
+			}
+			lines = append(lines, cut(line, w))
+			line = word
+		}
+	}
+
+	return append(lines, cut(line, w))
 }
 
 func (r *renderer) trend(y int, l *flow.Lane) {
