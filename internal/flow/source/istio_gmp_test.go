@@ -221,3 +221,17 @@ func TestBoundSourceKeepsTheConfiguredWindow(t *testing.T) {
 
 	assert.Equal(t, time.Minute, got.Window)
 }
+
+// A source whose series move slowly is not asked again for as long as it
+// says its answers hold, however often the view samples.
+func TestSourceIsNotAskedAgainWhileItsAnswerHolds(t *testing.T) {
+	tg := gmpTarget()
+	q := gmpMeshed(&tg)
+	src := gmpSource(q)
+	src.FreshFor = 15 * time.Second
+
+	require.Equal(t, flow.LaneLive, src.Sample(context.Background(), tg).State)
+
+	require.NotEmpty(t, q.batches)
+	assert.Equal(t, 15*time.Second, q.batches[len(q.batches)-1].MaxAge)
+}

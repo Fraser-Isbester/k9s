@@ -302,6 +302,8 @@ func TestFlowTiersWithoutABinding(t *testing.T) {
 	assert.True(t, tt[0].Own, "GMP is a source of its own")
 	assert.False(t, tt[1].Own)
 	assert.Equal(t, 4*time.Minute, tt[0].Spec.Window, "GMP samples sparsely")
+	assert.Equal(t, client.GMPFreshFor, tt[0].FreshFor, "and is not asked more often than its series move")
+	assert.Zero(t, tt[1].FreshFor)
 	assert.Equal(t, time.Minute, tt[1].Spec.Window, "the other source keeps the configured window")
 }
 

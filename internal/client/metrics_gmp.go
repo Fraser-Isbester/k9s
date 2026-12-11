@@ -28,6 +28,11 @@ const (
 	// leaves enough samples in.
 	GMPMinWindow = 4 * time.Minute
 
+	// GMPFreshFor is how long an answer of GMP is as good as a new one: its
+	// series move no more often, and every query is billed to a quota that a
+	// fleet of many clusters shares.
+	GMPFreshFor = 15 * time.Second
+
 	gmpTimeout   = 10 * time.Second
 	gmpTokenWait = 15 * time.Second
 

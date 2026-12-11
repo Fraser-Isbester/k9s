@@ -339,7 +339,7 @@ func flowTiers(ms *client.MetricsServer, spec client.TrafficSpec, ref *client.GK
 	q := client.NewGMPQuerier(ref)
 
 	return []source.Source{
-		&source.Istio{Q: q, Spec: spec, Status: q.Status, Own: true, Matchers: q.Matchers()},
+		&source.Istio{Q: q, Spec: spec, Status: q.Status, Own: true, Matchers: q.Matchers(), FreshFor: client.GMPFreshFor},
 		bound,
 	}
 }

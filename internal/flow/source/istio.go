@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/client/prom"
@@ -38,6 +39,10 @@ type Istio struct {
 	Own bool
 	// Matchers are the label matchers of an Own source, without braces.
 	Matchers string
+	// FreshFor is how long an answer is as good as a new one, for a source
+	// whose series change less often than the view samples: it is not asked
+	// again before. Zero is half the interval between samples.
+	FreshFor time.Duration
 }
 
 // Basis implements Source.
@@ -172,7 +177,7 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	}
 	spec := i.Spec.Normalized()
 	sel := i.sel(&t)
-	o := client.Batch{MaxAge: spec.Interval / 2, MixedClusters: tellsClustersApart(&t)}
+	o := client.Batch{MaxAge: max(spec.Interval/2, i.FreshFor), MixedClusters: tellsClustersApart(&t)}
 
 	qq := []string{
 		prom.TrafficInbound(spec.Metrics, sel, spec.Window),
