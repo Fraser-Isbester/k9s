@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/credentials"
 	"github.com/derailed/k9s/internal/client/prom"
 )
@@ -153,13 +154,31 @@ func (g *GMPQuerier) Get(ctx context.Context, path string, params url.Values) ([
 	return body, nil
 }
 
+// adc holds the application default credentials once they are found: they
+// cache and renew their token, where detecting them anew for every query costs
+// a round trip to the token endpoint each time. A failure is not kept, so that
+// logging in does not take a restart.
+var adc struct {
+	mx    sync.Mutex
+	creds *auth.Credentials
+}
+
 func defaultADCToken(ctx context.Context) (string, error) {
-	creds, err := credentials.DetectDefault(&credentials.DetectOptions{
-		Scopes: []string{gmpScope},
-	})
-	if err != nil {
-		return "", err
+	adc.mx.Lock()
+	creds := adc.creds
+	if creds == nil {
+		var err error
+		creds, err = credentials.DetectDefault(&credentials.DetectOptions{
+			Scopes: []string{gmpScope},
+		})
+		if err != nil {
+			adc.mx.Unlock()
+			return "", err
+		}
+		adc.creds = creds
 	}
+	adc.mx.Unlock()
+
 	tok, err := creds.Token(ctx)
 	if err != nil {
 		return "", err
