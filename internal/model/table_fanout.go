@@ -660,6 +660,17 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	if err != nil {
 		return fetched{err: err, denied: isDenied(err)}
 	}
+	// A cache that is still filling was read in part: its rows are not what
+	// the cluster holds, and none is not a cluster without the object. It is
+	// waited for, for as long as the listing may take, and read again.
+	if !cacheSynced(factory, t.gvr) {
+		if !awaitCache(ctx, factory, t.gvr) {
+			return fetched{err: errNotSynced}
+		}
+		if oo, err = t.list(ctx, meta.DAO); err != nil {
+			return fetched{err: err, denied: isDenied(err)}
+		}
+	}
 	var rc *model1.RenderCache
 	if cr.busy.TryLock() {
 		defer cr.busy.Unlock()
@@ -678,6 +689,32 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	}
 
 	return fetched{header: hdr, rows: rows}
+}
+
+// errNotSynced tells that the cache of a cluster did not fill in time.
+var errNotSynced = errors.New("the cluster is still loading")
+
+// cacheSynced tells if the caches a listing read the resource from hold all
+// of it. A resource that is read from no cache is as synced as it gets.
+func cacheSynced(f dao.Factory, gvr *client.GVR) bool {
+	s, ok := f.(interface{ ReadSynced(gvr *client.GVR) bool })
+
+	return !ok || s.ReadSynced(gvr)
+}
+
+// awaitCache waits for the cache of a resource to sync, until ctx ends.
+func awaitCache(ctx context.Context, f dao.Factory, gvr *client.GVR) bool {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for !cacheSynced(f, gvr) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+
+	return true
 }
 
 func isDenied(err error) bool {

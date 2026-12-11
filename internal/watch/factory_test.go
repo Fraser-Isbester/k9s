@@ -6,11 +6,13 @@ package watch
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -77,4 +79,25 @@ func TestTerminateDuringDialLeavesNoInformers(t *testing.T) {
 	f.mx.RLock()
 	defer f.mx.RUnlock()
 	assert.Empty(t, f.factories, "no factory was installed behind the termination")
+}
+
+func TestReadSyncedIsOfWhatWasListed(t *testing.T) {
+	dial := fake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{client.RsGVR.GVR(): "ReplicaSetList"},
+	)
+	f := NewFactory(dynConn{dial: dial})
+	t.Cleanup(f.Terminate)
+
+	assert.True(t, f.ReadSynced(client.RsGVR), "a resource that was never listed has no cache to wait for")
+	f.mx.RLock()
+	assert.Empty(t, f.factories, "asking creates no informer")
+	f.mx.RUnlock()
+
+	_, err := f.List(client.RsGVR, "ns1", false, labels.Everything())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return f.ReadSynced(client.RsGVR) }, 5*time.Second, 5*time.Millisecond)
+
+	f.Terminate()
+	assert.True(t, f.ReadSynced(client.RsGVR), "what a terminated factory read is forgotten")
 }

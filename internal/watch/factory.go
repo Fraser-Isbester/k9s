@@ -45,6 +45,9 @@ type Factory struct {
 	// metas are the watches of metadata, see SubscribeMeta.
 	mmx   sync.Mutex
 	metas map[string]*metaWatch
+	// reads holds the informers List read from, by resource and namespace:
+	// what was read of one that had not synced was not all of it.
+	reads map[readKey]informers.GenericInformer
 	// stops counts terminations, under mx: a dial that one overtakes must not
 	// leave informers behind it.
 	stops uint64
@@ -111,6 +114,7 @@ func (f *Factory) Terminate() {
 		delete(f.nsStops, k)
 	}
 	f.nsLRU = nil
+	clear(f.reads)
 	for k := range f.factories {
 		delete(f.factories, k)
 	}
@@ -145,6 +149,8 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 		return nil, err
 	}
 
+	f.noteRead(gvr, ns, inf)
+
 	// Sampled before reading: a cache that syncs meanwhile has not been read
 	// whole, and its answer must not pass for the synced one.
 	synced := inf.Informer().HasSynced()
@@ -163,6 +169,34 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 		return inf.Lister().List(lbls)
 	}
 	return inf.Lister().ByNamespace(ns).List(lbls)
+}
+
+// readKey names what a List read.
+type readKey struct{ gvr, ns string }
+
+func (f *Factory) noteRead(gvr *client.GVR, ns string, inf informers.GenericInformer) {
+	k := readKey{gvr: gvr.String(), ns: ns}
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	if f.reads == nil {
+		f.reads = make(map[readKey]informers.GenericInformer)
+	}
+	f.reads[k] = inf
+}
+
+// ReadSynced tells if every cache List read the resource from is synced. It
+// is true of a resource that was never listed: it creates no informer, unlike
+// HasSynced, and so can be asked of a resource that has none.
+func (f *Factory) ReadSynced(gvr *client.GVR) bool {
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+	for k, inf := range f.reads {
+		if k.gvr == gvr.String() && !inf.Informer().HasSynced() {
+			return false
+		}
+	}
+
+	return true
 }
 
 // HasSynced checks if given informer is up to date.
@@ -502,6 +536,12 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 				delete(f.nsStops, evict)
 			}
 			delete(f.factories, evict)
+			// Its informers are stopped, and will not sync.
+			for k := range f.reads {
+				if k.ns == evict {
+					delete(f.reads, k)
+				}
+			}
 			// Its subscriptions went with it: whoever watches rebinds.
 			f.gen.Add(1)
 		}
