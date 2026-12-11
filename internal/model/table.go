@@ -435,7 +435,7 @@ func (t *Table) updater(ctx context.Context) {
 		first = false
 		err := backoff.Retry(func() error {
 			if err := t.refresh(rctx, force); err != nil {
-				slog.Error("Refresh failed", slogs.GVR, t.gvr)
+				slog.Error("Refresh failed", slogs.GVR, t.gvr, slogs.Error, err)
 				return err
 			}
 			return nil
