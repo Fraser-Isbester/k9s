@@ -6,7 +6,6 @@ package view
 import (
 	"github.com/derailed/k9s/internal/config"
 	"github.com/derailed/k9s/internal/flow/draw"
-	"github.com/derailed/k9s/internal/tchart"
 	"github.com/derailed/tcell/v2"
 )
 
@@ -25,7 +24,6 @@ func paletteFrom(s *config.Styles, laneColors map[string]string) draw.Palette {
 		Warn:      status.PendingColor.Color(),
 		Highlight: status.HighlightColor.Color(),
 		Lanes:     make(map[string]tcell.Color, len(laneColors)),
-		Spark:     tchart.Spark,
 	}
 	p.Dim = mixColors(p.Fg, p.Bg, 0.5)
 	lo, hi := p.Fg, p.Err

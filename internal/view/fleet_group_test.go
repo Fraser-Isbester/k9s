@@ -302,9 +302,6 @@ func TestGroupedBrowserShowsOneRowPerObject(t *testing.T) {
 // is refused: nothing is opened, and nothing is made of the row on the current context.
 func TestEveryViewRefusesActionsOnAGroupRow(t *testing.T) {
 	e := newRouteEnv(t).grouped()
-	// Image scans add actions of their own to the views.
-	withScanner(t)
-	e.app.Config.K9s.ImageScans.Enable = true
 	// What a cluster would have told of the resources.
 	for gvr, namespaced := range map[*client.GVR]bool{
 		client.RoGVR: true, client.RobGVR: true, client.CrGVR: false, client.CrbGVR: false,

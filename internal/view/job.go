@@ -22,10 +22,8 @@ type Job struct {
 func NewJob(gvr *client.GVR) ResourceViewer {
 	var j Job
 
-	j.ResourceViewer = NewVulnerabilityExtender(
-		NewOwnerExtender(
-			NewLogsExtender(NewBrowser(gvr), j.logOptions),
-		),
+	j.ResourceViewer = NewOwnerExtender(
+		NewLogsExtender(NewBrowser(gvr), j.logOptions),
 	)
 	j.GetTable().SetEnterFn(j.showPods)
 	j.GetTable().SetSortCol("AGE", true)

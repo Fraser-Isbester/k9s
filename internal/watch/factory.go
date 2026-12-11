@@ -45,6 +45,9 @@ type Factory struct {
 	// metas are the watches of metadata, see SubscribeMeta.
 	mmx   sync.Mutex
 	metas map[string]*metaWatch
+	// reads holds the informers List read from, by resource and namespace:
+	// what was read of one that had not synced was not all of it.
+	reads map[readKey]informers.GenericInformer
 	// stops counts terminations, under mx: a dial that one overtakes must not
 	// leave informers behind it.
 	stops uint64
@@ -111,6 +114,7 @@ func (f *Factory) Terminate() {
 		delete(f.nsStops, k)
 	}
 	f.nsLRU = nil
+	clear(f.reads)
 	for k := range f.factories {
 		delete(f.factories, k)
 	}
@@ -140,7 +144,7 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 	if client.IsAllNamespace(ns) {
 		ns = client.BlankNamespace
 	}
-	inf, err := f.CanForResource(ns, gvr, client.ListAccess)
+	inf, err := f.readInformer(gvr, ns)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +167,67 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 		return inf.Lister().List(lbls)
 	}
 	return inf.Lister().ByNamespace(ns).List(lbls)
+}
+
+// readKey names what a List read.
+type readKey struct{ gvr, ns string }
+
+// readTries bounds how often a read is taken again after its informer was
+// stopped under it.
+const readTries = 3
+
+// readInformer returns the informer a listing of ns reads, noted as read. An
+// informer that a termination or an eviction stopped between its making and
+// its noting is not noted: it would never sync, and hold every later listing
+// back. The read is taken again, from an informer that lives.
+func (f *Factory) readInformer(gvr *client.GVR, ns string) (informers.GenericInformer, error) {
+	for range readTries {
+		gen := f.gen.Load()
+		inf, err := f.CanForResource(ns, gvr, client.ListAccess)
+		if err != nil {
+			return nil, err
+		}
+		if f.noteRead(gvr, ns, inf, gen) {
+			return inf, nil
+		}
+	}
+
+	return nil, errTerminated
+}
+
+// noteRead records the informer a listing read, unless informers were stopped
+// since gen was taken. Both happen under mx, so the two cannot interleave.
+func (f *Factory) noteRead(gvr *client.GVR, ns string, inf informers.GenericInformer, gen uint64) bool {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	if f.gen.Load() != gen {
+		return false
+	}
+	if f.reads == nil {
+		f.reads = make(map[readKey]informers.GenericInformer)
+	}
+	f.reads[readKey{gvr: gvr.String(), ns: ns}] = inf
+
+	return true
+}
+
+// ReadState names the cache the last List of the resource in ns read from,
+// nil when there is none, and tells if it is synced now. The name is the same
+// for as long as the cache is: one made anew has another. Other namespaces are
+// not asked: one that cannot fill says nothing of this one. It creates no
+// informer, unlike HasSynced, and so can be asked of a resource that has none.
+func (f *Factory) ReadState(gvr *client.GVR, ns string) (read any, synced bool) {
+	if client.IsAllNamespace(ns) {
+		ns = client.BlankNamespace
+	}
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+	inf, ok := f.reads[readKey{gvr: gvr.String(), ns: ns}]
+	if !ok {
+		return nil, false
+	}
+
+	return inf, inf.Informer().HasSynced()
 }
 
 // HasSynced checks if given informer is up to date.
@@ -502,6 +567,12 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 				delete(f.nsStops, evict)
 			}
 			delete(f.factories, evict)
+			// Its informers are stopped, and will not sync.
+			for k := range f.reads {
+				if k.ns == evict {
+					delete(f.reads, k)
+				}
+			}
 			// Its subscriptions went with it: whoever watches rebinds.
 			f.gen.Add(1)
 		}

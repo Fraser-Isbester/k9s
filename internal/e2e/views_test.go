@@ -35,22 +35,6 @@ func TestLogsAcrossClusters(t *testing.T) {
 	h.WaitFor("CLUSTER")
 }
 
-// The pulse of a fleet cycles through the fleet and each of its members.
-func TestPulseCyclesThroughTheClusters(t *testing.T) {
-	h := startFleet(t, e2e.Options{Seed: seedMesh})
-	allReady(h)
-
-	h.Type(":pulse\n")
-	h.WaitFor("Pulses(fleet) [default] ⎈3/3")
-	for _, title := range []string{"Pulses(alpha)", "Pulses(bravo)", "Pulses(charlie)", "Pulses(fleet)"} {
-		h.Press("c")
-		h.WaitFor(title)
-	}
-
-	h.Type(":pulse @charlie\n")
-	h.WaitFor("Pulses(charlie)")
-}
-
 var sameRow = regexp.MustCompile(`Deployment +same +3/3`)
 
 // Drift lists what differs first, narrows to it with t, and opens the workload
@@ -108,7 +92,7 @@ func TestLightSkin(t *testing.T) {
 	allReady(h)
 	for _, v := range []struct{ cmd, wait string }{
 		{":pods", "web-alpha-1"}, {":ctx", "HEALTH"}, {":mesh", "net-alpha"}, {":traffic shop", "traffic(shop)"},
-		{":drift default", "drift(default)"}, {":no", "n1"}, {":pulse", "Pulses("},
+		{":drift default", "drift(default)"}, {":no", "n1"},
 	} {
 		h.Type(v.cmd + "\n")
 		s := h.WaitFor(v.wait)

@@ -13,9 +13,6 @@ var accessors = Accessors{
 	client.WkGVR:  newAccessor[Workload],
 	client.CtGVR:  newAccessor[Context],
 	client.CoGVR:  newAccessor[Container],
-	client.ScnGVR: newAccessor[ImageScan],
-	client.SdGVR:  newAccessor[ScreenDump],
-	client.BeGVR:  newAccessor[Benchmark],
 	client.PfGVR:  newAccessor[PortForward],
 	client.DirGVR: newAccessor[Dir],
 

@@ -30,10 +30,6 @@ const (
 )
 
 var (
-	//go:embed templates/benchmarks.yaml
-	// benchmarkTpl tracks benchmark default config template
-	benchmarkTpl []byte
-
 	//go:embed templates/aliases.yaml
 	// aliasesTpl tracks aliases default config template
 	aliasesTpl []byte
@@ -53,9 +49,6 @@ var (
 
 	// AppSkinsDir tracks skins data directory.
 	AppSkinsDir string
-
-	// AppBenchmarksDir tracks benchmarks results directory.
-	AppBenchmarksDir string
 
 	// AppDumpsDir tracks screen dumps data directory.
 	AppDumpsDir string
@@ -131,13 +124,6 @@ func initK9sEnvLocs() error {
 	if err := data.EnsureFullPath(AppDumpsDir, data.DefaultDirMod); err != nil {
 		slog.Warn("Unable to create screen-dumps dir", slogs.Dir, AppDumpsDir, slogs.Error, err)
 	}
-	AppBenchmarksDir = filepath.Join(AppConfigDir, "benchmarks")
-	if err := data.EnsureFullPath(AppBenchmarksDir, data.DefaultDirMod); err != nil {
-		slog.Warn("Unable to create benchmarks dir",
-			slogs.Dir, AppBenchmarksDir,
-			slogs.Error, err,
-		)
-	}
 	AppSkinsDir = filepath.Join(AppConfigDir, "skins")
 	if err := data.EnsureFullPath(AppSkinsDir, data.DefaultDirMod); err != nil {
 		slog.Warn("Unable to create skins dir",
@@ -192,14 +178,6 @@ func initXDGLocs() error {
 		return err
 	}
 
-	AppBenchmarksDir, err = xdg.StateFile(filepath.Join(AppName, "benchmarks"))
-	if err != nil {
-		slog.Warn("No benchmarks dir detected",
-			slogs.Dir, AppBenchmarksDir,
-			slogs.Error, err,
-		)
-	}
-
 	dataDir, err := xdg.DataFile(AppName)
 	if err != nil {
 		return err
@@ -245,26 +223,6 @@ func DumpsDir(cluster, context string) (string, error) {
 	dir := filepath.Join(AppDumpsDir, data.SanitizeContextSubpath(cluster, context))
 
 	return dir, data.EnsureDirPath(dir, data.DefaultDirMod)
-}
-
-// EnsureBenchmarksDir generates a valid benchmark results directory.
-func EnsureBenchmarksDir(cluster, context string) (string, error) {
-	dir := filepath.Join(AppBenchmarksDir, data.SanitizeContextSubpath(cluster, context))
-
-	return dir, data.EnsureDirPath(dir, data.DefaultDirMod)
-}
-
-// EnsureBenchmarksCfgFile generates a valid benchmark file.
-func EnsureBenchmarksCfgFile(cluster, context string) (string, error) {
-	f := filepath.Join(AppContextDir(cluster, context), "benchmarks.yaml")
-	if err := data.EnsureDirPath(f, data.DefaultDirMod); err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
-		return f, os.WriteFile(f, benchmarkTpl, data.DefaultFileMod)
-	}
-
-	return f, nil
 }
 
 // EnsureAliasesCfgFile generates a valid aliases file.

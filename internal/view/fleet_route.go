@@ -553,5 +553,5 @@ func (a *App) currentTag() string {
 // singleClusterGVRs are the views that show the current context's cluster only.
 var singleClusterGVRs = []*client.GVR{
 	client.HmhGVR, client.WkGVR,
-	client.BeGVR, client.PolGVR, client.DirGVR, client.ScnGVR,
+	client.PolGVR, client.DirGVR,
 }

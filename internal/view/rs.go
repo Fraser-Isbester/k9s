@@ -22,9 +22,7 @@ type ReplicaSet struct {
 func NewReplicaSet(gvr *client.GVR) ResourceViewer {
 	r := ReplicaSet{
 		ResourceViewer: NewOwnerExtender(
-			NewVulnerabilityExtender(
-				NewBrowser(gvr),
-			),
+			NewBrowser(gvr),
 		),
 	}
 	r.AddBindKeysFn(r.bindKeys)

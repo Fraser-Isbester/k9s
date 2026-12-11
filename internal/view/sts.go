@@ -20,13 +20,11 @@ type StatefulSet struct {
 func NewStatefulSet(gvr *client.GVR) ResourceViewer {
 	var s StatefulSet
 	s.ResourceViewer = NewPortForwardExtender(
-		NewVulnerabilityExtender(
-			NewRestartExtender(
-				NewScaleExtender(
-					NewImageExtender(
-						NewOwnerExtender(
-							NewLogsExtender(NewBrowser(gvr), s.logOptions),
-						),
+		NewRestartExtender(
+			NewScaleExtender(
+				NewImageExtender(
+					NewOwnerExtender(
+						NewLogsExtender(NewBrowser(gvr), s.logOptions),
 					),
 				),
 			),

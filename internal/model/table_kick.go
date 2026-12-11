@@ -198,8 +198,6 @@ type changeWatch struct {
 	// want tells what to watch, and kick is called when it changes.
 	want func(context.Context) map[subKey]*client.GVR
 	kick func()
-	// gate counts the changes the watches of metadata tell of.
-	gate *changeGate
 }
 
 // update subscribes to the informers the listing of the table reads from, on
@@ -222,16 +220,7 @@ func (w *changeWatch) update(ctx context.Context) {
 			err    error
 		)
 		if k.meta {
-			var synced func() bool
-			cancel, synced, err = k.f.SubscribeMeta(gvr, k.ns, func(key string) {
-				if key != "" {
-					w.gate.events.Add(1)
-				}
-				w.kick()
-			})
-			if err == nil {
-				w.gate.add(k, synced)
-			}
+			cancel, _, err = k.f.SubscribeMeta(gvr, k.ns, func(string) { w.kick() })
 		} else {
 			cancel, err = k.f.Subscribe(gvr, k.ns, func(string) { w.kick() })
 		}
@@ -256,9 +245,6 @@ func (w *changeWatch) drop(k subKey, cancel func()) {
 		cancel()
 	}
 	delete(w.subs, k)
-	if k.meta {
-		w.gate.remove(k)
-	}
 	w.t.nsubs.Add(-1)
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/derailed/k9s/internal/model1"
 	"github.com/derailed/k9s/internal/render"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 var (
@@ -106,7 +107,6 @@ type clusterRender struct {
 	busy  sync.Mutex
 	rc    *model1.RenderCache
 	epoch string
-	src   listSource
 }
 
 // fanState tracks the state of a table merged across a fleet.
@@ -295,12 +295,11 @@ func (t *Table) fanoutTimings() (timeout, ttl time.Duration) {
 
 // fetched is the outcome of listing one cluster.
 type fetched struct {
-	header   model1.Header
-	rows     model1.Rows
-	err      error
-	skipped  bool
-	denied   bool
-	notReady bool
+	header  model1.Header
+	rows    model1.Rows
+	err     error
+	skipped bool
+	denied  bool
 }
 
 // reconcileFleet merges what the feeds of the clusters hold behind a cluster
@@ -598,7 +597,7 @@ func (t *Table) fetchCluster(
 		if err == nil {
 			err = errNotReady
 		}
-		return fetched{notReady: true, err: err}
+		return fetched{err: err}
 	}
 	if _, err := s.Meta().MetaFor(t.gvr); err != nil {
 		return fetched{skipped: true, err: errNoResource}
@@ -658,7 +657,9 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	}
 	meta.Renderer.SetViewSetting(vs)
 
-	oo, err := t.listMemoized(ctx, meta.DAO, &cr.src, includeObj)
+	oo, err := listWhole(ctx, factory, t.gvr, t.listNamespace(), func() ([]runtime.Object, error) {
+		return t.list(ctx, meta.DAO)
+	})
 	if err != nil {
 		return fetched{err: err, denied: isDenied(err)}
 	}
@@ -680,6 +681,67 @@ func (t *Table) listCluster(ctx context.Context, s *fleet.Session, factory dao.F
 	}
 
 	return fetched{header: hdr, rows: rows}
+}
+
+// errNotSynced tells that the cache of a cluster did not fill in time.
+var errNotSynced = errors.New("the cluster is still loading")
+
+// listWhole lists a resource of one cluster, and takes no cache that is
+// still filling for all the cluster holds: its rows are not the cluster's, and
+// none is not a cluster without the object. Such a cache is waited for, for as
+// long as the listing may take, and read again. What is read from no cache is
+// as whole as it gets.
+func listWhole(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string, list func() ([]runtime.Object, error)) ([]runtime.Object, error) {
+	for {
+		// Asked before the read as well as after: only a cache that was synced
+		// before it, and is the same one after, was read whole. One that
+		// synced meanwhile was not, nor one made anew under the read, its
+		// predecessor stopped.
+		before, whole := readState(f, gvr, ns)
+		oo, err := list()
+		if err != nil {
+			return nil, err
+		}
+		after, _ := readState(f, gvr, ns)
+		if after == before && (after == nil || whole) {
+			return oo, nil
+		}
+		if !awaitCache(ctx, f, gvr, ns) {
+			return nil, errNotSynced
+		}
+	}
+}
+
+// readState names the cache a listing of ns read the resource from, nil when
+// it read from none, and tells if that cache is synced.
+func readState(f dao.Factory, gvr *client.GVR, ns string) (cache any, synced bool) {
+	s, ok := f.(interface {
+		ReadState(gvr *client.GVR, ns string) (any, bool)
+	})
+	if !ok {
+		return nil, false
+	}
+
+	return s.ReadState(gvr, ns)
+}
+
+// awaitCache waits for the cache of a resource to sync, until ctx ends.
+func awaitCache(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string) bool {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if ctx.Err() != nil {
+			return false
+		}
+		if cache, synced := readState(f, gvr, ns); cache == nil || synced {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
 }
 
 func isDenied(err error) bool {
@@ -708,11 +770,7 @@ func (t *Table) updateStatuses(statuses []ClusterStatus) {
 }
 
 func (t *Table) fireClustersChanged(statuses []ClusterStatus) {
-	t.mx.RLock()
-	ll := t.listeners
-	t.mx.RUnlock()
-
-	for _, l := range ll {
+	for _, l := range t.getListeners() {
 		if cl, ok := l.(ClusterStatusListener); ok {
 			cl.TableClustersChanged(statuses)
 		}
@@ -727,23 +785,6 @@ type clusterPart struct {
 	name   string
 	header model1.Header
 	rows   model1.Rows
-}
-
-// mergeClusters merges per cluster tables into one: see mergeHeaders and
-// qualify.
-func mergeClusters(parts []clusterPart, clusterPos int) (model1.Header, model1.Rows) {
-	hdr, dst, pos := mergeHeaders(parts, clusterPos)
-
-	var total int
-	for _, p := range parts {
-		total += len(p.rows)
-	}
-	rows := make(model1.Rows, 0, total)
-	for k, p := range parts {
-		rows = append(rows, qualify(p, dst[k], pos, len(hdr))...)
-	}
-
-	return hdr, rows
 }
 
 // mergeHeaders returns the header of a merged table, and where each column of

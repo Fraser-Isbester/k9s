@@ -20,12 +20,10 @@ type DaemonSet struct {
 func NewDaemonSet(gvr *client.GVR) ResourceViewer {
 	var d DaemonSet
 	d.ResourceViewer = NewPortForwardExtender(
-		NewVulnerabilityExtender(
-			NewRestartExtender(
-				NewImageExtender(
-					NewOwnerExtender(
-						NewLogsExtender(NewBrowser(gvr), d.logOptions),
-					),
+		NewRestartExtender(
+			NewImageExtender(
+				NewOwnerExtender(
+					NewLogsExtender(NewBrowser(gvr), d.logOptions),
 				),
 			),
 		),

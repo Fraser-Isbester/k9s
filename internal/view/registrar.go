@@ -72,17 +72,8 @@ func miscViewers(vv MetaViewers) {
 	vv[client.CoGVR] = MetaViewer{
 		viewerFn: NewContainer,
 	}
-	vv[client.ScnGVR] = MetaViewer{
-		viewerFn: NewImageScan,
-	}
 	vv[client.PfGVR] = MetaViewer{
 		viewerFn: NewPortForward,
-	}
-	vv[client.SdGVR] = MetaViewer{
-		viewerFn: NewScreenDump,
-	}
-	vv[client.BeGVR] = MetaViewer{
-		viewerFn: NewBenchmark,
 	}
 	vv[client.AliGVR] = MetaViewer{
 		viewerFn: NewAlias,
@@ -104,9 +95,6 @@ func miscViewers(vv MetaViewers) {
 	}
 	vv[client.GpuGVR] = MetaViewer{
 		viewerFn: NewGPU,
-	}
-	vv[client.PuGVR] = MetaViewer{
-		viewerFn: NewPulse,
 	}
 }
 

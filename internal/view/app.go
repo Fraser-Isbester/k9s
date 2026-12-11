@@ -27,7 +27,6 @@ import (
 	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/ui/dialog"
 	"github.com/derailed/k9s/internal/view/cmd"
-	"github.com/derailed/k9s/internal/vul"
 	"github.com/derailed/k9s/internal/watch"
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
@@ -169,33 +168,14 @@ func (a *App) Init(version string, _ int) error {
 
 	a.layout(ctx)
 	a.initSignals()
-
-	if a.Config.K9s.ImageScans.Enable {
-		a.initImgScanner(version)
-	}
 	a.ReloadStyles()
 
 	return nil
 }
 
-func (*App) stopImgScanner() {
-	if vul.ImgScanner != nil {
-		vul.ImgScanner.Stop()
-	}
-}
-
 func (a *App) clearHistory() {
 	a.cmdHistory.Clear()
 	a.filterHistory.Clear()
-}
-
-func (a *App) initImgScanner(version string) {
-	defer func(t time.Time) {
-		slog.Debug("Scanner init time", slogs.Elapsed, time.Since(t))
-	}(time.Now())
-
-	vul.ImgScanner = vul.NewImageScanner(a.Config.K9s.ImageScans, slog.Default())
-	go vul.ImgScanner.Init("k9s", version)
 }
 
 func (a *App) layout(ctx context.Context) {
@@ -598,7 +578,6 @@ func (a *App) BailOut(exitCode int) {
 		slog.Error("Unable to nuke k9s shell pod", slogs.Error, err)
 	}
 
-	a.stopImgScanner()
 	a.closeFleet()
 	a.factory.Terminate()
 	a.App.BailOut(exitCode)
@@ -641,11 +620,6 @@ func (a *App) Status(l model.FlashLevel, msg string) {
 			a.setIndicator(l, msg)
 		}
 	})
-}
-
-// IsBenchmarking check if benchmarks are active.
-func (a *App) IsBenchmarking() bool {
-	return a.Logo().IsBenchmarking()
 }
 
 // ClearStatus reset logo back to normal.

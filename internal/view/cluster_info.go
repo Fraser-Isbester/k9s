@@ -182,7 +182,7 @@ func (c *ClusterInfo) setDefCon(cpu, mem int, keepFlash bool) {
 		c.app.Status(flashLevel(l), fmt.Sprintf(defconFmt, flashMessage(l), "Memory"))
 		set = true
 	}
-	if !set && !keepFlash && !c.app.IsBenchmarking() {
+	if !set && !keepFlash {
 		c.app.ClearStatus(true)
 	}
 }

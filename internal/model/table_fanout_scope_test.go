@@ -26,10 +26,8 @@ func TestFleetFansOutClusterResourcesOnly(t *testing.T) {
 	}
 
 	for _, gvr := range []*client.GVR{
-		client.WkGVR, client.RefGVR, client.DirGVR, client.PuGVR,
-		client.CoGVR, client.ScnGVR, client.CtGVR, client.SdGVR,
-		client.RbacGVR, client.PolGVR, client.UsrGVR, client.GrpGVR,
-		client.BeGVR, client.AliGVR, client.XGVR,
+		client.WkGVR, client.RefGVR, client.DirGVR, client.CoGVR, client.CtGVR,
+		client.RbacGVR, client.PolGVR, client.UsrGVR, client.GrpGVR, client.AliGVR,
 	} {
 		t.Run("not merged "+gvr.String(), func(t *testing.T) {
 			ta := e.table(gvr)

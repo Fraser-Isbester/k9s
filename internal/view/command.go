@@ -4,7 +4,6 @@
 package view
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -100,19 +99,6 @@ func (c *Command) Reset(path string, nuke bool) error {
 	return nil
 }
 
-var allowedCmds = sets.New[*client.GVR](
-	client.PodGVR,
-	client.SvcGVR,
-	client.DpGVR,
-	client.DsGVR,
-	client.StsGVR,
-	client.RsGVR,
-)
-
-func allowedXRay(gvr *client.GVR) bool {
-	return allowedCmds.Has(gvr)
-}
-
 func (c *Command) contextCmd(p *cmd.Interpreter, pushCmd bool) error {
 	ct, ok := p.ContextArg()
 	if !ok {
@@ -155,35 +141,6 @@ func (c *Command) aliasCmd(p *cmd.Interpreter, pushCmd bool) error {
 	v.SetFilter(filter, true)
 
 	return c.exec(p, client.AliGVR, v, false, pushCmd)
-}
-
-func (c *Command) xrayCmd(p *cmd.Interpreter, pushCmd bool) error {
-	arg, cns, ok := p.XrayArgs()
-	if !ok {
-		return errors.New("invalid command. use `xray xxx`")
-	}
-	if c.alias == nil {
-		return fmt.Errorf("no connection available")
-	}
-	gvr, ok := c.alias.Resolve(cmd.NewInterpreter(arg))
-	if !ok {
-		return fmt.Errorf("invalid resource name: %q", arg)
-	}
-	if !allowedXRay(gvr) {
-		return fmt.Errorf("unsupported resource %q", arg)
-	}
-	ns := c.app.Config.ActiveNamespace()
-	if cns != "" {
-		ns = cns
-	}
-	if err := c.app.Config.SetActiveNamespace(client.CleanseNamespace(ns)); err != nil {
-		return err
-	}
-	if err := c.app.switchNS(ns); err != nil {
-		return err
-	}
-
-	return c.exec(p, client.XGVR, NewXray(gvr), true, pushCmd)
 }
 
 // flowCmd shows where the traffic of a service comes in across the fleet.
@@ -248,9 +205,7 @@ func (c *Command) runPinned(p *cmd.Interpreter, fqn, cluster string, clearStack,
 		p.Merge(comd)
 	}
 
-	// A pulse of a member of the fleet takes the member as its scope: it does
-	// not make it the selection.
-	if _, ok := p.HasContext(); ok && !c.app.scopesPulse(gvr, p) {
+	if _, ok := p.HasContext(); ok {
 		if err := c.app.useContextArg(p); err != nil {
 			// Nothing changed: tell about it and leave the current view be.
 			c.app.Flash().Err(err)
@@ -338,10 +293,6 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 		_ = c.app.helpCmd(nil)
 	case p.IsAliasCmd():
 		if err := c.aliasCmd(p, pushCmd); err != nil {
-			c.app.Flash().Err(err)
-		}
-	case p.IsXrayCmd():
-		if err := c.xrayCmd(p, pushCmd); err != nil {
 			c.app.Flash().Err(err)
 		}
 	case p.IsRBACCmd():

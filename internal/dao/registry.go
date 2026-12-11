@@ -253,23 +253,10 @@ func loadK9s(m ResourceMetas) {
 		ShortNames:   []string{"wk"},
 		Categories:   []string{k9sCat},
 	}
-	m[client.PuGVR] = &metav1.APIResource{
-		Name:         "pulses",
-		Kind:         "Pulse",
-		SingularName: "pulse",
-		ShortNames:   []string{"hz", "pu"},
-		Categories:   []string{k9sCat},
-	}
 	m[client.DirGVR] = &metav1.APIResource{
 		Name:         "dirs",
 		Kind:         "Dir",
 		SingularName: "dir",
-		Categories:   []string{k9sCat},
-	}
-	m[client.XGVR] = &metav1.APIResource{
-		Name:         "xrays",
-		Kind:         "XRays",
-		SingularName: "xray",
 		Categories:   []string{k9sCat},
 	}
 	m[client.RefGVR] = &metav1.APIResource{
@@ -344,22 +331,6 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
-	m[client.SdGVR] = &metav1.APIResource{
-		Name:         "screendumps",
-		Kind:         "ScreenDumps",
-		SingularName: "screendump",
-		ShortNames:   []string{"sd"},
-		Verbs:        []string{verbDelete},
-		Categories:   []string{k9sCat},
-	}
-	m[client.BeGVR] = &metav1.APIResource{
-		Name:         "benchmarks",
-		Kind:         "Benchmarks",
-		SingularName: "benchmark",
-		ShortNames:   []string{"be"},
-		Verbs:        []string{verbDelete},
-		Categories:   []string{k9sCat},
-	}
 	m[client.PfGVR] = &metav1.APIResource{
 		Name:         "portforwards",
 		Namespaced:   true,
@@ -373,13 +344,6 @@ func loadK9s(m ResourceMetas) {
 		Name:         "containers",
 		Kind:         "Containers",
 		SingularName: "container",
-		Verbs:        []string{},
-		Categories:   []string{k9sCat},
-	}
-	m[client.ScnGVR] = &metav1.APIResource{
-		Name:         "scans",
-		Kind:         "Scans",
-		SingularName: "scan",
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}

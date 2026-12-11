@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
-	"github.com/derailed/k9s/internal/vul"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -127,7 +126,6 @@ func HydrateCached(ns string, oo []runtime.Object, rr Rows, r Renderer, c *Rende
 	var (
 		hdr         = r.Header(ns)
 		ageIdx, tcs = scanTimeCols(hdr)
-		scanned     = vul.ImgScanner != nil && hdr.hasVS()
 	)
 	for j := range mm {
 		if !mm[j].cache {
@@ -140,7 +138,7 @@ func HydrateCached(ns string, oo []runtime.Object, rr Rows, r Renderer, c *Rende
 			c.entries[mm[j].id] = e
 		}
 		e.key, e.row, e.pass = mm[j].key, *row, c.pass
-		e.staleAt = staleAt(r, oo[mm[j].idx], row, ageIdx, tcs, scanned, now, floor)
+		e.staleAt = staleAt(r, oo[mm[j].idx], row, ageIdx, tcs, false, now, floor)
 		touched++
 	}
 	if len(c.entries) > touched {
@@ -200,16 +198,6 @@ func scanTimeCols(h Header) (ageIdx int, other bool) {
 	}
 
 	return ageIdx, other
-}
-
-func (h Header) hasVS() bool {
-	for i := range h {
-		if h[i].VS {
-			return true
-		}
-	}
-
-	return false
 }
 
 // renderKeyOf names an object and the version of it that is rendered.

@@ -693,10 +693,6 @@ func testOtherPaths(t *testing.T, foreign func(string) string, want error) {
 			_, err := init(new(dao.Container), f, client.CoGVR).List(ctxWith(f, internal.KeyPath, foreign("default/web")), "")
 			return err
 		},
-		"image-scan-list": func(f *watch.Factory) error {
-			_, err := init(new(dao.ImageScan), f, client.ScnGVR).List(ctxWith(f, internal.KeyPath, foreign("default/web"), internal.KeyGVR, client.PodGVR), "")
-			return err
-		},
 		"rbac-list": func(f *watch.Factory) error {
 			_, err := init(new(dao.Rbac), f, client.RoGVR).List(ctxWith(f, internal.KeyPath, foreign("default/role"), internal.KeyGVR, client.RoGVR), "")
 			return err

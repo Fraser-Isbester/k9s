@@ -27,11 +27,6 @@ k9s:
     limits:
       cpu: 100m
       memory: 100Mi
-  imageScans:
-    enable: false
-    exclusions:
-      namespaces: []
-      labels: {}
   logger:
     tail: 100
     buffer: 5000

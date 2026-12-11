@@ -308,22 +308,7 @@ func (c *Configurator) RefreshStyles(s synchronizer) {
 	if c.Styles == nil {
 		c.Styles = config.NewStyles()
 	}
-	defer c.loadSkinFile(s)
-
-	cl, ct, ok := c.activeConfig()
-	if !ok {
-		return
-	}
-	// !!BOZO!! Lame move out!
-	if bc, err := config.EnsureBenchmarksCfgFile(cl, ct); err != nil {
-		slog.Warn("No benchmark config file found",
-			slogs.Cluster, cl,
-			slogs.Context, ct,
-			slogs.Error, err,
-		)
-	} else {
-		c.BenchFile = bc
-	}
+	c.loadSkinFile(s)
 }
 
 func (c *Configurator) loadSkinFile(synchronizer) {

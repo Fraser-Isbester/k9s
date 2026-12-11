@@ -8,11 +8,11 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/render"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -42,22 +42,37 @@ func (*Devices) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 	opts := optsFrom(ctx)
 	members := env.Members()
 
-	invs := make([]Inventory, len(members))
-	var wg sync.WaitGroup
+	sessions := make([]*fleet.Session, len(members))
+	bySession := make(map[*fleet.Session]*Member, len(members))
 	for i := range members {
-		wg.Go(func() { invs[i] = env.Collect(ctx, &members[i]) })
+		s := new(fleet.Session)
+		sessions[i] = s
+		bySession[s] = &members[i]
 	}
-	wg.Wait()
+	summary := fleet.NewCollector[Inventory](0, env.timeout()).Collect(ctx, sessions, func(cctx context.Context, s *fleet.Session) (Inventory, error) {
+		inv := env.Collect(cctx, bySession[s])
+		return inv, inv.Err
+	})
+
+	invs := make([]Inventory, len(summary.Results))
+	for i, r := range summary.Results {
+		inv := r.Value
+		if r.Err != nil && inv.Name == "" {
+			m := &members[i]
+			inv = Inventory{Name: m.Name, Display: orStr(m.Display, m.Name), Err: r.Err, Limits: DefaultLimits()}
+		}
+		invs[i] = inv
+	}
 
 	now := env.now()
-	fleet := len(members) > 1
+	multi := len(members) > 1
 	var oo []runtime.Object
 	for i := range invs {
 		inv := &invs[i]
 		if inv.Err != nil {
 			continue
 		}
-		oo = appendEntries(oo, inv, fleet, opts, now)
+		oo = appendEntries(oo, inv, multi, opts, now)
 	}
 
 	if opts.Stats != nil {
@@ -84,14 +99,14 @@ func (*Devices) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 	return oo, nil
 }
 
-func appendEntries(oo []runtime.Object, inv *Inventory, fleet bool, opts *Opts, now time.Time) []runtime.Object {
+func appendEntries(oo []runtime.Object, inv *Inventory, multi bool, opts *Opts, now time.Time) []runtime.Object {
 	entries := make([]*render.GPUEntry, 0, len(inv.Devices))
 	for i := range inv.Devices {
 		d := &inv.Devices[i]
 		if opts.IdleOnly && !opts.ByNode && d.Idle != Idle {
 			continue
 		}
-		entries = append(entries, entryOf(inv, d, fleet, now))
+		entries = append(entries, entryOf(inv, d, multi, now))
 	}
 	if opts.ByNode {
 		entries = groupByNode(entries)
@@ -106,9 +121,9 @@ func appendEntries(oo []runtime.Object, inv *Inventory, fleet bool, opts *Opts, 
 	return oo
 }
 
-func entryOf(inv *Inventory, d *Device, fleet bool, now time.Time) *render.GPUEntry {
+func entryOf(inv *Inventory, d *Device, multi bool, now time.Time) *render.GPUEntry {
 	e := &render.GPUEntry{
-		Name: inv.Name, Cluster: inv.Display, Fleet: fleet,
+		Name: inv.Name, Cluster: inv.Display, Fleet: multi,
 		Node: nodeOf(d), NodeUnmatched: d.NodeName == "" && !d.AllocOnly,
 		Index: d.Index, Seq: d.Seq, Model: shortModel(d.Model),
 		Have: d.Have, Util: d.Util, MemUsed: d.MemUsed, MemTotal: d.MemTotal, TempC: d.TempC, PowerW: d.PowerW,

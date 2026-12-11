@@ -10,6 +10,7 @@ import (
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/fleet"
 )
 
 const (
@@ -69,6 +70,27 @@ func (e *Env) rootNS() string {
 	}
 
 	return DefaultRootNS
+}
+
+// collectMembers fans out fn across members using fleet.Collector with bounded
+// concurrency and per-cluster timeouts, preserving member order.
+func collectMembers[T any](
+	ctx context.Context,
+	timeout time.Duration,
+	members []Member,
+	fn func(context.Context, *Member) (T, error),
+) fleet.CollectSummary[T] {
+	sessions := make([]*fleet.Session, len(members))
+	bySession := make(map[*fleet.Session]*Member, len(members))
+	for i := range members {
+		s := new(fleet.Session)
+		sessions[i] = s
+		bySession[s] = &members[i]
+	}
+
+	return fleet.NewCollector[T](0, timeout).Collect(ctx, sessions, func(cctx context.Context, s *fleet.Session) (T, error) {
+		return fn(cctx, bySession[s])
+	})
 }
 
 // WithEnv adds the env to a model context.

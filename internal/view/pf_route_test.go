@@ -6,8 +6,6 @@ package view
 import (
 	"net"
 	"net/http"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -212,9 +210,8 @@ func TestShowPortForwardsPinnedToRowCluster(t *testing.T) {
 	})
 
 	// The same view, pinned to a cluster, lists that cluster's forwards only.
-	e.app.BenchFile = filepath.Join(t.TempDir(), "benchmarks.yaml")
 	pv := NewPortForward(client.PfGVR)
-	pv.SetContextFn(pinned(cB, pv.(*PortForward).portForwardContext))
+	pv.SetContextFn(pinned(cB, nil))
 	require.NoError(t, pv.Init(e.ctx()))
 	b := browserOf(t, pv)
 	loadRows(t, b, 1)
@@ -222,7 +219,6 @@ func TestShowPortForwardsPinnedToRowCluster(t *testing.T) {
 
 	// Unpinned, it lists every cluster, each row owned by its cluster.
 	pv = NewPortForward(client.PfGVR)
-	pv.SetContextFn(pv.(*PortForward).portForwardContext)
 	require.NoError(t, pv.Init(e.ctx()))
 	b = browserOf(t, pv)
 	loadRows(t, b, 2)
@@ -293,28 +289,6 @@ func TestPortForwardIsNotGatedByReadOnly(t *testing.T) {
 
 	require.NoError(t, startFwdCB(b, pathOf(cB, "default/web"), tunnel(freePort(t))))
 	eventually(t, "beta forwarding", func() bool { return forwardedOn(t, e, cB) })
-}
-
-func TestBenchSetsFollowTheRowContext(t *testing.T) {
-	e := newRouteEnv(t)
-
-	a, err := e.app.benchFor(pathOf(cA, "default/web"))
-	require.NoError(t, err)
-	b, err := e.app.benchFor(pathOf(cB, "default/web"))
-	require.NoError(t, err)
-	assert.Equal(t, cA, a.Context)
-	assert.Equal(t, cB, b.Context)
-	assert.NotEqual(t, a.File, b.File)
-	assert.NotEqual(t, a.Dir, b.Dir)
-	assert.True(t, strings.HasSuffix(b.Dir, cB), b.Dir)
-	assert.FileExists(t, b.File)
-
-	_, err = e.app.benchFor(pathOf("ghost", "default/web"))
-	require.ErrorContains(t, err, `unknown cluster "ghost"`)
-
-	own, err := e.app.benchFor("default/web")
-	require.NoError(t, err)
-	assert.Equal(t, cA, own.Context, "a path of no cluster is the active context's")
 }
 
 func TestPortForwardsViewTitleNamesNoCluster(t *testing.T) {
