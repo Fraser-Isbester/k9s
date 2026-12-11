@@ -715,6 +715,36 @@ func TestPromDiscoveryPrefersLabelledServices(t *testing.T) {
 	assert.Equal(t, "prometheus (discovered obs/http:my-prom:9091)", e.mx.Status().Source)
 }
 
+func TestPromDiscoveryNamesAForbiddenListing(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.Service, s.Discover, s.Fallback = nil, true, false
+	})
+	e.cluster.Forbid("services")
+
+	_, err := e.mx.FetchPodsMetrics(context.Background(), "team-a")
+
+	var de *client.DiscoveryError
+	require.ErrorAs(t, err, &de)
+	require.Error(t, de.Listing)
+	assert.Contains(t, de.Error(), "list services forbidden")
+}
+
+func TestPromDiscoveryNamesTheCandidatesThatAreForbidden(t *testing.T) {
+	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
+		s.Service, s.Discover, s.Fallback = nil, true, false
+	})
+	e.cluster.Deny("get", "services/proxy")
+
+	_, err := e.mx.FetchPodsMetrics(context.Background(), "team-a")
+
+	var de *client.DiscoveryError
+	require.ErrorAs(t, err, &de)
+	require.NoError(t, de.Listing)
+	require.NotEmpty(t, de.Failed)
+	assert.Equal(t, "forbidden", de.Failed[0].Cause)
+	assert.Contains(t, de.Error(), "forbidden: monitoring/prometheus-operated, monitoring/prometheus-k8s +")
+}
+
 func TestPromDiscoveryFindsNothing(t *testing.T) {
 	e := newPromEnv(t, false, func(s *client.MetricsSpec) {
 		s.Service, s.Discover, s.Fallback = nil, true, false
@@ -723,7 +753,9 @@ func TestPromDiscoveryFindsNothing(t *testing.T) {
 
 	_, err := e.mx.FetchPodsMetrics(context.Background(), "team-a")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no Prometheus found")
+	var de *client.DiscoveryError
+	require.ErrorAs(t, err, &de)
+	assert.Contains(t, err.Error(), "none of 11 services is a Prometheus")
 	assert.Equal(t, client.MetricsFailed, e.mx.Status().State)
 	n := e.proxyRequests()
 	require.Positive(t, n)

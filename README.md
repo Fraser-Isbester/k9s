@@ -719,8 +719,9 @@ Clipboard behavior can also be controlled via environment variables:
 listed in the hints of the services of a fleet, and works, unlisted, in `:traffic`; with one context it says so.
 
 A cluster that cannot be read says so by name and why, and is never shown as zero, nor as another cluster's figures:
-`no data` (no Prometheus source, or the service is not there), `failed` (the query or the pods could not be read, with
-the cause), `down`, `slow` or pending. A cluster whose source stops answering shows its last figures marked `stale` and
+`no data` (`no Prometheus reachable for this cluster (tried: …)`, naming what was tried: no binding, or a discovery that
+found nothing; or the service is not there), `failed` (the query could not be read, or discovery was refused, with the
+cause), `down`, `slow` or pending. A cluster whose source stops answering shows its last figures marked `stale` and
 without a share, for as long as the source allows (`staleAfter`); after that it says why it has no data. Shares are of
 the clusters that answered now, and the footer names the split: `share of 1/3 clusters · 1 stale · 1 no data`. A flow
 into or out of a stale cluster is marked `~`. A source is only read by its own cluster.

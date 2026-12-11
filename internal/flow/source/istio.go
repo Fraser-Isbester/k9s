@@ -13,10 +13,13 @@ import (
 	"github.com/derailed/k9s/internal/flow"
 )
 
+// discovery starts what a discovery that found nothing says.
+const discovery = "discovery: "
+
 const (
-	// noSource is why a cluster whose metrics come from metrics-server has no
-	// Istio data: the mesh's series live in Prometheus.
-	noSource = "no prometheus source"
+	// noSource is what was tried on a cluster whose metrics come from
+	// metrics-server: the mesh's series live in Prometheus, and none is bound.
+	noSource = "k9s.metrics: none bound, discovery off"
 )
 
 // Istio reads the requests the mesh counted, as the sidecars of the service
@@ -98,14 +101,17 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 		return false, "", i.Spec.Err
 	}
 	if !t.HasProm || i.Q == nil {
-		return false, noSource, nil
+		return false, "", &Unreachable{Tried: noSource}
 	}
 	spec := i.Spec.Normalized()
 	o := client.Batch{MixedClusters: tellsClustersApart(&t)}
 	aa, err := i.Q.QueryBatch(ctx, o, prom.TrafficPresent(spec.Metrics, i.sel(&t), spec.Lookback))
+	var de *client.DiscoveryError
 	switch {
 	case errors.Is(err, client.ErrNoQuerySource):
-		return false, noSource, nil
+		return false, "", &Unreachable{Tried: noSource}
+	case errors.As(err, &de):
+		return false, "", &Unreachable{Tried: discovery + de.Error(), Err: de}
 	case err != nil:
 		return false, "", err
 	case len(aa) == 1 && readingOf(&aa[0]) == staleEmpty:
@@ -123,7 +129,7 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	// The cluster may have lost its Prometheus since this tier was chosen.
 	if !t.HasProm || i.Q == nil {
-		return noData(&t, flow.BasisRequests, "", noSource)
+		return noData(&t, flow.BasisRequests, "", unreachableReason([]string{noSource}))
 	}
 	spec := i.Spec.Normalized()
 	sel := i.sel(&t)
@@ -143,10 +149,14 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	}
 	aa, err := i.Q.QueryBatch(ctx, o, qq...)
 	src := i.source()
+	var de *client.DiscoveryError
 	switch {
 	case errors.Is(err, client.ErrMetricsPending):
 		// Not an answer yet: the caller may still hold a good one.
 		return pending(&t, flow.BasisRequests, src)
+	case errors.As(err, &de):
+		return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneFailed, Source: src,
+			Reason: unreachableReason([]string{discovery + de.Error()})}
 	case err != nil:
 		return failed(&t, flow.BasisRequests, src, err)
 	case len(aa) != len(qq):

@@ -11,7 +11,7 @@
 │     2 pods  ■▪                                                                                                                                                                                       │
 │   bravo     ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  38%      92.0   0.0%   12ms  85ms  prom               ~age                                     ███                                     │
 │     2 pods  ▪▫                                                                                                                                                                                       │
-│   charlie   no data · no prometheus source                                                       –                   –                                       ···                                     │
+│   charlie   no data · no Prometheus reachable for this cluster (tried: k9s.metrics: none bound,… –                   –                                       ···                                     │
 │      1 pod  ·                                                                                                                                                                                        │
 │                                                                                                                                                                                                      │
 │ FLOWS  from     → alpha  → bravo  → charlie                                                                                                                                                          │

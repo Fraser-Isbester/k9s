@@ -5,16 +5,20 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/derailed/k9s/internal/client/prom"
 	"golang.org/x/sync/singleflight"
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -49,6 +53,84 @@ const kubePrometheusStack = "kube-prometheus-stack-prometheus"
 
 func httpSvc(ns, name, port string) ServiceRef {
 	return ServiceRef{Namespace: ns, Name: name, Port: port, Scheme: schemeHTTP}
+}
+
+// DiscoveryError is why discovery found no Prometheus, with what kept it from
+// looking where it could not: a Service listing that was refused, a candidate
+// that answered 403. A Service that is not there is only counted.
+type DiscoveryError struct {
+	// Listing is why the Services could not be listed, nil if they could.
+	Listing error
+	// Failed are the candidates that could not be asked, by cause.
+	Failed []CandidateFailure
+	// Tried is the number of Services asked, Failed included.
+	Tried int
+}
+
+// CandidateFailure is a Service that discovery could not ask.
+type CandidateFailure struct {
+	Ref ServiceRef
+	// Cause is one short phrase: "forbidden", "timeout"...
+	Cause string
+}
+
+// maxNamed is how many Services of one cause an error names.
+const maxNamed = 2
+
+// Error implements error. It is one line that says what was not possible, so
+// that a lane does not read as if there were simply no Prometheus.
+func (e *DiscoveryError) Error() string {
+	var parts []string
+	if e.Listing != nil {
+		parts = append(parts, "list services "+causeOf(e.Listing))
+	}
+	var causes []string
+	by := make(map[string][]string)
+	for _, f := range e.Failed {
+		if _, seen := by[f.Cause]; !seen {
+			causes = append(causes, f.Cause)
+		}
+		by[f.Cause] = append(by[f.Cause], f.Ref.Namespace+"/"+f.Ref.Name)
+	}
+	for _, c := range causes {
+		names := by[c]
+		more := ""
+		if len(names) > maxNamed {
+			more = fmt.Sprintf(" +%d", len(names)-maxNamed)
+			names = names[:maxNamed]
+		}
+		parts = append(parts, c+": "+strings.Join(names, ", ")+more)
+	}
+	if rest := e.Tried - len(e.Failed); rest > 0 {
+		if len(parts) == 0 {
+			parts = append(parts, fmt.Sprintf("none of %d services is a Prometheus", rest))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d not found", rest))
+		}
+	}
+
+	return strings.Join(parts, "; ")
+}
+
+// causeOf is the short phrase for why a request failed.
+func causeOf(err error) string {
+	var st *prom.StatusError
+	switch {
+	case apierrors.IsForbidden(err):
+		return "forbidden"
+	case errors.As(err, &st) && st.Status == http.StatusForbidden:
+		return "forbidden"
+	case errors.As(err, &st):
+		return fmt.Sprintf("http status %d", st.Status)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(msg); len(r) > 40 {
+		msg = string(r[:39]) + "…"
+	}
+
+	return msg
 }
 
 // discoverer finds a Prometheus Service of the cluster. It only reads Service
@@ -109,12 +191,18 @@ func (d *discoverer) found() *ServiceRef {
 
 func (d *discoverer) search(ctx context.Context) {
 	var found *ServiceRef
-	tried := 0
-	for _, c := range d.candidates(ctx) {
-		tried++
-		if d.probe(ctx, c) {
+	derr := new(DiscoveryError)
+	cc, listing := d.candidates(ctx)
+	derr.Listing = listing
+	for _, c := range cc {
+		derr.Tried++
+		ok, cause := d.probe(ctx, c)
+		if ok {
 			found = &c
 			break
+		}
+		if cause != "" {
+			derr.Failed = append(derr.Failed, CandidateFailure{Ref: c, Cause: cause})
 		}
 	}
 
@@ -122,16 +210,25 @@ func (d *discoverer) search(ctx context.Context) {
 	defer d.mx.Unlock()
 	d.at, d.ref, d.err = time.Now(), found, nil
 	if found == nil {
-		d.err = fmt.Errorf("no Prometheus found in the cluster (%d services tried)", tried)
+		d.err = derr
 	}
 }
 
-func (d *discoverer) candidates(ctx context.Context) []ServiceRef {
-	var cc []ServiceRef
-	if dial, err := d.conn.Dial(); err == nil {
+// candidates are the Services to ask, and why the cluster could not be listed
+// for them, if it could not.
+func (d *discoverer) candidates(ctx context.Context) ([]ServiceRef, error) {
+	var (
+		cc      []ServiceRef
+		listing error
+	)
+	dial, err := d.conn.Dial()
+	if err != nil {
+		listing = err
+	} else {
 		for _, sel := range discoverySelectors {
 			ll, err := dial.CoreV1().Services(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: sel})
 			if err != nil {
+				listing = err
 				break
 			}
 			for i := range ll.Items {
@@ -153,7 +250,7 @@ func (d *discoverer) candidates(ctx context.Context) []ServiceRef {
 		}
 	}
 
-	return cc
+	return cc, listing
 }
 
 // pickPort prefers the port a Prometheus UI usually listens on.
@@ -173,14 +270,25 @@ func pickPort(pp []v1.ServicePort) int32 {
 	return pp[0].Port
 }
 
-func (d *discoverer) probe(ctx context.Context, ref ServiceRef) bool {
+// probe asks a candidate. A candidate that is not there, which is what most
+// are, has no cause: one that could not be asked says why.
+func (d *discoverer) probe(ctx context.Context, ref ServiceRef) (ok bool, cause string) {
 	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
 	defer cancel()
 
 	c := prom.New(&serviceDoer{conn: d.conn, ref: ref, prefix: d.prefix}, discoverTimeout)
 	vv, _, err := c.Instant(ctx, "vector(1)", time.Time{})
+	var st *prom.StatusError
+	switch {
+	case err == nil && len(vv) > 0:
+		return true, ""
+	case err == nil:
+		return false, "answered nothing"
+	case errors.As(err, &st) && (st.Status == http.StatusNotFound || st.Status == http.StatusServiceUnavailable):
+		return false, ""
+	}
 
-	return err == nil && len(vv) > 0
+	return false, causeOf(err)
 }
 
 // discoverDoer queries whatever Service the discoverer settles on.

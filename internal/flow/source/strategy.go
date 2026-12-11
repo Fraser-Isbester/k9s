@@ -4,6 +4,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -124,9 +125,21 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 		}
 	}
 
-	var why []string
+	var (
+		why   []string
+		tried []string
+		cause error
+	)
 	for i, tier := range s.Tiers {
 		ok, w, err := tier.Probe(ctx, t)
+		var un *Unreachable
+		if errors.As(err, &un) {
+			// Not there to be asked: the next tier may be, and what was tried
+			// here is told in the end if none is.
+			tried = append(tried, un.Tried)
+			cause = cmp.Or(cause, un.Err)
+			continue
+		}
 		if err != nil {
 			// Not remembered: the next sample asks again. A source that is
 			// still answering is pending, one that failed has failed: neither
@@ -147,6 +160,21 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 			return tier.Sample(ctx, t)
 		}
 		why = append(why, w)
+	}
+
+	if len(tried) > 0 && len(why) == 0 {
+		// No tier is there to be asked: that is the reason, and what was
+		// tried says why. A tier that was asked and had nothing to tell has
+		// a reason of its own, below, for the cluster does have a source.
+		reason := unreachableReason(tried)
+		if cause != nil {
+			// Something went wrong where it was tried: not a cluster with
+			// nothing to say. Not remembered, so that it is asked again.
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisNone, State: flow.LaneFailed, Reason: reason}
+		}
+		s.remember(k, choice{tier: -1, why: reason})
+
+		return noData(&t, flow.BasisNone, "", reason)
 	}
 
 	reason := strings.Join(why, "; ")

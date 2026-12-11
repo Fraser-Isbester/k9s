@@ -16,6 +16,8 @@ import (
 	"github.com/derailed/k9s/internal/flow/source"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 func newIstio(q source.Querier) *source.Istio {
@@ -247,11 +249,21 @@ func TestIstioProbe(t *testing.T) {
 		"no prometheus": {
 			q:   newQuerier,
 			t:   func(t source.Target) source.Target { t.HasProm = false; return t },
-			why: "no prometheus source",
+			err: "none bound",
 		},
 		"source runs no queries": {
 			q:   func() *fakeQuerier { return newQuerier().on(present, reply{err: client.ErrNoQuerySource}) },
-			why: "no prometheus source",
+			err: "none bound",
+		},
+		"discovery denied": {
+			q: func() *fakeQuerier {
+				return newQuerier().on(present, reply{err: &client.DiscoveryError{
+					Listing: apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("no")),
+					Failed:  []client.CandidateFailure{{Ref: client.ServiceRef{Namespace: "monitoring", Name: "prometheus-k8s"}, Cause: "forbidden"}},
+					Tried:   3,
+				}})
+			},
+			err: "discovery: list services forbidden; forbidden: monitoring/prometheus-k8s; 2 not found",
 		},
 		"error": {
 			q:   func() *fakeQuerier { return newQuerier().on(present, reply{err: errors.New("connection refused")}) },

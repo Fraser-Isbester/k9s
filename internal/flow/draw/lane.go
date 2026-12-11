@@ -166,7 +166,12 @@ func (r *renderer) unavailable(y int, l *flow.Lane) {
 	if l.Reason != "" {
 		text += " · " + l.Reason
 	}
-	r.fit(c.bar.x, y, c.right-c.bar.x, text, st)
+	room := c.right - c.bar.x
+	if r.mode == Wide && c.src.w > 0 {
+		// The source and the age are drawn after: the reason ends before them.
+		room = c.src.x - 1 - c.bar.x
+	}
+	r.fit(c.bar.x, y, room, text, st)
 }
 
 func (r *renderer) trend(y int, l *flow.Lane) {

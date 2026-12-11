@@ -46,7 +46,9 @@ type Source interface {
 	Basis() flow.Basis
 	// Probe tells whether the source can speak for the target. (true, "")
 	// means it can, (false, why) that it definitely can not, and an error that
-	// it could not be told.
+	// it could not be told. A source that is not there to be asked, or can not
+	// be reached, says it with an *Unreachable: the strategy names it in the
+	// reason of the lane.
 	Probe(ctx context.Context, t Target) (ok bool, why string, err error)
 	// Sample reads the target. It never fails silently: what could not be read
 	// is the state and the reason of the sample.
@@ -64,6 +66,30 @@ func reasonOf(err error) string {
 	}
 
 	return msg
+}
+
+// Unreachable is what a probe returns when its source can not be asked at all:
+// it is not set up, or what was tried to find it did not lead to one. Tried is
+// one short phrase naming the source and why it is not there, which a strategy
+// joins with those of the other sources into the reason of the lane. A source
+// that is added later gives its own.
+type Unreachable struct {
+	// Tried says what was tried and what came of it, e.g. "k9s.metrics: none bound".
+	Tried string
+	// Err is set when something went wrong, as opposed to there being nothing
+	// to try: the lane then fails instead of having no data.
+	Err error
+}
+
+// Error implements error.
+func (u *Unreachable) Error() string { return u.Tried }
+
+// Unwrap implements the interface errors uses.
+func (u *Unreachable) Unwrap() error { return u.Err }
+
+// unreachableReason is the reason of a lane that no source can speak for.
+func unreachableReason(tried []string) string {
+	return "no Prometheus reachable for this cluster (tried: " + strings.Join(tried, "; ") + ")"
 }
 
 // noData is the sample of a cluster that has nothing to tell of the service.

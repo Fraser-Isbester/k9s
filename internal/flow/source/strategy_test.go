@@ -137,14 +137,14 @@ func TestStrategyReprobeErrorOfAnotherTierStaysFailed(t *testing.T) {
 }
 
 func TestStrategyNoTierCanSpeak(t *testing.T) {
-	a := &tier{basis: flow.BasisRequests, why: "no prometheus source"}
+	a := &tier{basis: flow.BasisRequests, why: "no series"}
 	b := &tier{basis: flow.BasisCPU, why: "no metrics"}
 	s := &source.Strategy{Tiers: []source.Source{a, b}}
 
 	got := s.Sample(context.Background(), target())
 
 	assert.Equal(t, flow.LaneNoData, got.State)
-	assert.Equal(t, "no prometheus source; no metrics", got.Reason)
+	assert.Equal(t, "no series; no metrics", got.Reason)
 	assert.Equal(t, target().Cluster, got.Cluster)
 }
 
@@ -228,8 +228,63 @@ func TestStrategyOverIstioWithoutPrometheus(t *testing.T) {
 	got := s.Sample(context.Background(), tg)
 
 	assert.Equal(t, flow.LaneNoData, got.State)
-	assert.Equal(t, "no prometheus source", got.Reason)
+	assert.Equal(t, "no Prometheus reachable for this cluster (tried: k9s.metrics: none bound, discovery off)", got.Reason)
 	assert.Zero(t, q.count(), "a cluster without Prometheus is not queried")
+}
+
+// Each tier that is not there says what was tried, and the lane names them all.
+func TestStrategyNamesWhatEveryTierTried(t *testing.T) {
+	a := &tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "first: not set"}}
+	b := &tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "second: nothing there"}}
+	s := &source.Strategy{Tiers: []source.Source{a, b}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.Equal(t, "no Prometheus reachable for this cluster (tried: first: not set; second: nothing there)", got.Reason)
+	assert.Equal(t, 1, b.probes, "one that is not there does not stop the next")
+}
+
+// What went wrong while trying is a failure, not a cluster with nothing to tell.
+func TestStrategyFailsWhereTryingWentWrong(t *testing.T) {
+	a := &tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "first: not set"}}
+	b := &tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "second: forbidden", Err: errors.New("forbidden")}}
+	s := &source.Strategy{Tiers: []source.Source{a, b}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneFailed, got.State)
+	assert.Equal(t, "no Prometheus reachable for this cluster (tried: first: not set; second: forbidden)", got.Reason)
+}
+
+// A tier that was reachable and had nothing to tell is a source the cluster
+// has: the lane does not claim that no Prometheus is reachable.
+func TestStrategyReachableWithNothingIsNotUnreachable(t *testing.T) {
+	a := &tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "first: not set"}}
+	b := &tier{basis: flow.BasisRequests, why: "no istio_requests_total for this service"}
+	s := &source.Strategy{Tiers: []source.Source{a, b}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.Equal(t, "no istio_requests_total for this service", got.Reason)
+}
+
+// A discovery that was refused is named, not turned into a generic message.
+func TestStrategyOverIstioNamesADeniedDiscovery(t *testing.T) {
+	tg := target()
+	q := newQuerier().on(prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback), reply{err: &client.DiscoveryError{
+		Listing: errors.New("forbidden"),
+		Failed:  []client.CandidateFailure{{Ref: client.ServiceRef{Namespace: "gmp", Name: "frontend"}, Cause: "forbidden"}},
+		Tried:   4,
+	}})
+	s := &source.Strategy{Tiers: []source.Source{newIstio(q)}}
+
+	got := s.Sample(context.Background(), tg)
+
+	assert.Equal(t, flow.LaneFailed, got.State)
+	assert.Equal(t, "no Prometheus reachable for this cluster (tried: discovery: list services forbidden; forbidden: gmp/frontend; 3 not found)", got.Reason)
+	assert.NotContains(t, got.Reason, "sidecar")
 }
 
 func TestStrategyOverIstioNegativeProbe(t *testing.T) {
@@ -259,6 +314,6 @@ func TestStrategyOverIstioUnboundPrometheusIsNoData(t *testing.T) {
 	got := s.Sample(context.Background(), tg)
 
 	assert.Equal(t, flow.LaneNoData, got.State)
-	assert.Equal(t, "no prometheus source", got.Reason)
+	assert.Equal(t, "no Prometheus reachable for this cluster (tried: k9s.metrics: none bound, discovery off)", got.Reason)
 	assert.Equal(t, before, q.count(), "the source that was unbound is not queried")
 }
