@@ -367,3 +367,25 @@ func TestIstioUnscopedSampleIsRefusedWhenTheServiceIsOnSeveralClusters(t *testin
 	assert.Equal(t, flow.LaneLive, s.State)
 	assert.Len(t, q.queries, 4)
 }
+
+func TestIstioProbeNamesWhatWasTriedOnlyWithoutASource(t *testing.T) {
+	tg := target()
+	present := prom.TrafficPresent(spec.Metrics, sel(&tg), spec.Lookback)
+
+	// No source to ask: a failure that names where one was looked for.
+	i := newIstio(newQuerier().on(present, reply{err: client.ErrNoQuerySource}))
+	i.Tried = "GKE GMP"
+	ok, _, err := i.Probe(context.Background(), tg)
+	require.Error(t, err)
+	assert.False(t, ok)
+	assert.Contains(t, err.Error(), "no reachable prometheus (tried GKE GMP)")
+
+	// A source that answered with no series has no traffic to tell: it did
+	// answer, and is not told as unreachable.
+	i = newIstio(newQuerier().on(present, reply{vec: prom.Vector{}}))
+	i.Tried = "GKE GMP"
+	s := &source.Strategy{Tiers: []source.Source{i}}
+	smp := s.Sample(context.Background(), tg)
+	assert.Equal(t, flow.LaneNoData, smp.State)
+	assert.Contains(t, smp.Reason, "no istio_requests_total for this service")
+}

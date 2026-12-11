@@ -62,11 +62,11 @@ func parallelRender(n int, fn func(i int) error) error {
 
 func Hydrate(ns string, oo []k8sruntime.Object, rr Rows, re Renderer) error {
 	return parallelRender(len(oo), func(i int) error {
-		err := handleRenderErr(re.Render(oo[i], ns, &rr[i]))
-		if err == nil && rr[i].Age.IsZero() {
-			populateCreationTimestamp(oo[i], &rr[i])
-		}
-		return err
+		// Before it is rendered: a renderer that has an age of its own for
+		// the row, or none on purpose, has the last word.
+		populateCreationTimestamp(oo[i], &rr[i])
+
+		return handleRenderErr(re.Render(oo[i], ns, &rr[i]))
 	})
 }
 

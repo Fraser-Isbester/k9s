@@ -5,6 +5,7 @@ package ui
 
 import (
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/derailed/k9s/internal/model1"
@@ -170,7 +171,7 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 		}
 
 		if h.IsTimeCol(c) {
-			if !re.Row.CreationTimestamp().IsZero() {
+			if isAgeCol(h, c) && !re.Row.CreationTimestamp().IsZero() {
 				field = re.Row.FormatAge(now)
 			} else if formatted, ok := formatPaintAge(field, now); ok {
 				field = formatted
@@ -213,6 +214,13 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 		t.SetCell(r, col, cell)
 		col++
 	}
+}
+
+// isAgeCol tells if a column shows the age of its row. Other time columns,
+// such as the duration of a job or the last schedule of a cron job, tell a
+// time of their own: the age of the row is not theirs.
+func isAgeCol(h model1.Header, c int) bool {
+	return h.IsTimeCol(c) && strings.EqualFold(h[c].Name, "AGE")
 }
 
 // refreshVisibleAges updates AGE cells for only the currently visible viewport
@@ -264,7 +272,7 @@ func (t *Table) refreshVisibleAges() {
 				continue
 			}
 			var formatted string
-			if !re.Row.CreationTimestamp().IsZero() {
+			if isAgeCol(hdr, ac.fieldIdx) && !re.Row.CreationTimestamp().IsZero() {
 				formatted = re.Row.FormatAge(now)
 			} else {
 				var ok bool

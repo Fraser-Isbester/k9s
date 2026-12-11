@@ -342,6 +342,27 @@ func (t *Table) publishSnapshot(ver uint64, data *model1.TableData, statuses []C
 	t.maybeFireSyncStatus(syncSt)
 }
 
+// publishStatus tells how the clusters are doing over the table that is
+// already published: its rows and version are left as they are. A table of one
+// cluster has no statuses of its own: what it was told as, loading included,
+// stands until its rows are published.
+func (t *Table) publishStatus() {
+	cur := t.snap.Load()
+	statuses := t.ClusterStatuses()
+	if cur == nil || len(statuses) == 0 {
+		return
+	}
+	now := time.Now()
+	st, stale := syncStatusFromClusters(statuses, cur.SyncStatus.LastDeltaAt)
+	if cur.SyncStatus.Equal(st) {
+		return
+	}
+	next := *cur
+	next.SyncStatus, next.Clusters, next.StaleSet, next.UpdatedAt = st, statuses, stale, now
+	t.snap.Store(&next)
+	t.maybeFireSyncStatus(st)
+}
+
 func (t *Table) maybeFireSyncStatus(st SyncStatus) {
 	if prev := t.lastSyncSt.Load(); prev != nil && prev.Equal(st) {
 		return
@@ -463,13 +484,18 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 	if err := t.reconcile(ctx); err != nil {
 		t.publishEmptied()
 		t.failed.Store(true)
+		t.publishStatus()
 		return err
 	}
+	// How the clusters are doing is told whether or not their rows changed: a
+	// cluster turns stale, or ends its first list, without a row moving.
 	if t.fan.holding.Load() {
+		t.publishStatus()
 		return nil
 	}
 	chg, ok := t.changes(force)
 	if !ok {
+		t.publishStatus()
 		return nil
 	}
 	data := t.Peek()

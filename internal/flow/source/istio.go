@@ -29,6 +29,9 @@ type Istio struct {
 	Spec client.TrafficSpec
 	// Status tells how the metrics source of the cluster is doing. It may be nil.
 	Status func() client.MetricsStatus
+	// Tried names what was looked for a source in. When set, a cluster that
+	// has none fails with it instead of having nothing to tell.
+	Tried string
 }
 
 // Basis implements Source.
@@ -98,14 +101,14 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 		return false, "", i.Spec.Err
 	}
 	if !t.HasProm || i.Q == nil {
-		return false, noSource, nil
+		return i.without()
 	}
 	spec := i.Spec.Normalized()
 	o := client.Batch{MixedClusters: tellsClustersApart(&t)}
 	aa, err := i.Q.QueryBatch(ctx, o, prom.TrafficPresent(spec.Metrics, i.sel(&t), spec.Lookback))
 	switch {
 	case errors.Is(err, client.ErrNoQuerySource):
-		return false, noSource, nil
+		return i.without()
 	case err != nil:
 		return false, "", err
 	case len(aa) == 1 && readingOf(&aa[0]) == staleEmpty:
@@ -116,6 +119,17 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 	}
 
 	return true, "", nil
+}
+
+// without is the outcome of probing a cluster that has no source to ask. With
+// Tried set it is a failure that names what was looked for: only a source that
+// answered can say a service has no traffic.
+func (i *Istio) without() (ok bool, why string, err error) {
+	if i.Tried != "" {
+		return false, "", (&Unreachable{Tried: i.Tried}).err()
+	}
+
+	return false, noSource, nil
 }
 
 // Sample implements Source. The four readings are one batch, so that the

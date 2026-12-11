@@ -390,10 +390,11 @@ func (f *Factory) ForResource(ns string, gvr *client.GVR) (informers.GenericInfo
 	if client.IsClusterWide(ns) {
 		ns = client.BlankNamespace
 	}
+	// Asked of this resource, not of the factory: that pods can be listed
+	// everywhere says nothing of secrets, whose cluster-wide informer would be
+	// refused and stay empty.
 	if ns != client.BlankNamespace {
-		if f.isClusterWide() {
-			ns = client.BlankNamespace
-		} else if allowed, err := f.canI(client.BlankNamespace, gvr, "", client.ListAccess); err == nil && allowed {
+		if allowed, err := f.canI(client.BlankNamespace, gvr, "", client.ListAccess); err == nil && allowed {
 			ns = client.BlankNamespace
 		}
 	}
@@ -458,13 +459,6 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 		f.mx.Unlock()
 		return fac, stopCh, nil
 	}
-	if ns != client.BlankNamespace {
-		if fac, ok := f.factories[client.BlankNamespace]; ok {
-			stopCh := f.stopChanForLocked(client.BlankNamespace)
-			f.mx.Unlock()
-			return fac, stopCh, nil
-		}
-	}
 	f.mx.Unlock()
 
 	dial, err := f.client.DynDial()
@@ -481,9 +475,6 @@ func (f *Factory) ensureFactory(ns string) (di.DynamicSharedInformerFactory, cha
 		return fac, f.stopChanForLocked(ns), nil
 	}
 	if ns != client.BlankNamespace {
-		if fac, ok := f.factories[client.BlankNamespace]; ok {
-			return fac, f.stopChanForLocked(client.BlankNamespace), nil
-		}
 		if f.maxNS > 0 && len(f.nsLRU) >= f.maxNS {
 			evict := f.nsLRU[0]
 			f.nsLRU = f.nsLRU[1:]

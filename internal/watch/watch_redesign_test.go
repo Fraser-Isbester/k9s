@@ -249,3 +249,40 @@ func TestNamespaceInformerLRU(t *testing.T) {
 	assert.NotNil(t, f.FactoryFor("ns2"))
 	assert.NotNil(t, f.FactoryFor("ns3"))
 }
+
+// scopedConn lets everything be listed in a namespace, and only some
+// resources be listed cluster-wide.
+type scopedConn struct {
+	dynConn
+	wide map[*client.GVR]bool
+}
+
+func (c *scopedConn) CanI(ns string, gvr *client.GVR, _ string, _ []string) (bool, error) {
+	return ns != client.BlankNamespace || c.wide[gvr], nil
+}
+
+func TestClusterWideIsDecidedPerResource(t *testing.T) {
+	dial := fake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			client.RsGVR.GVR():  "ReplicaSetList",
+			client.SecGVR.GVR(): "SecretList",
+		},
+	)
+	f := NewFactory(&scopedConn{dynConn: dynConn{dial: dial}, wide: map[*client.GVR]bool{client.RsGVR: true}})
+	f.Start("ns1")
+	t.Cleanup(f.Terminate)
+
+	// Replica sets may be listed everywhere: they share the cluster-wide informer.
+	_, err := f.List(client.RsGVR, "ns1", false, labels.Everything())
+	require.NoError(t, err)
+	// Secrets may not: that a cluster-wide factory exists does not move them
+	// to an informer whose list would be refused.
+	_, err = f.List(client.SecGVR, "ns1", false, labels.Everything())
+	require.NoError(t, err)
+
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+	assert.Contains(t, f.factories, client.BlankNamespace)
+	assert.Contains(t, f.factories, "ns1")
+}

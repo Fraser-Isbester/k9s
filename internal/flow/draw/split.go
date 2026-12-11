@@ -97,7 +97,12 @@ func (r *renderer) splitBody(scale SplitScale) {
 		}
 	}
 
-	for i := range r.s.Lanes {
+	// More lanes than rows: start far enough down for the selected one to show.
+	first := 0
+	if rows := r.c.H - 1 - y; rows > 0 && r.cur.Lane >= rows {
+		first = min(r.cur.Lane, len(r.s.Lanes)-1) - rows + 1
+	}
+	for i := first; i < len(r.s.Lanes); i++ {
 		if y >= r.c.H-1 {
 			break
 		}

@@ -351,15 +351,13 @@ func (c *meshFlowCluster) Sampler(spec client.TrafficSpec) model.FlowSampler { /
 			if gke, ok := client.GKEFromConfig(cl.Config()); ok {
 				gmp := client.NewGMPQuerier(gke)
 				return &source.Strategy{Tiers: []source.Source{
-					&source.Istio{Q: gmp, Spec: spec, Status: gmp.Status},
-					&source.Unreachable{Tried: "GKE GMP"},
+					&source.Istio{Q: gmp, Spec: spec, Status: gmp.Status, Tried: "GKE GMP"},
 				}}
 			}
 		}
 	}
 
 	return &source.Strategy{Tiers: []source.Source{
-		&source.Istio{Q: ms, Spec: spec, Status: ms.Status},
-		&source.Unreachable{Tried: "in-cluster prometheus"},
+		&source.Istio{Q: ms, Spec: spec, Status: ms.Status, Tried: "in-cluster prometheus"},
 	}}
 }

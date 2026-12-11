@@ -4,6 +4,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -37,9 +38,8 @@ type GMPQuerier struct {
 	minInterval time.Duration
 	now         func() time.Time
 
-	mu     sync.Mutex
-	lastAt time.Time
-	cache  map[string]Answer
+	mu    sync.Mutex
+	cache map[string]Answer
 }
 
 // NewGMPQuerier creates a zero-config GMP PromQL querier for a GKE cluster.
@@ -63,36 +63,33 @@ func (g *GMPQuerier) Status() MetricsStatus {
 	return MetricsStatus{Source: "gmp", Kind: PrometheusKind}
 }
 
-// QueryBatch executes PromQL instant queries against GMP, enforcing the 15s rate limit.
+// QueryBatch executes PromQL instant queries against GMP. An expression is
+// sent upstream at most once per rate limit window: within it, its last answer
+// is served, with the time it was read.
 func (g *GMPQuerier) QueryBatch(ctx context.Context, _ Batch, qq ...string) ([]Answer, error) {
 	if len(qq) == 0 {
 		return nil, nil
 	}
 	now := g.now()
+	out := make([]Answer, len(qq))
+	var missing []int
 
 	g.mu.Lock()
-	if !g.lastAt.IsZero() && now.Sub(g.lastAt) < g.minInterval {
-		cached := make([]Answer, 0, len(qq))
-		allHit := true
-		for _, q := range qq {
-			a, ok := g.cache[q]
-			if !ok {
-				allHit = false
-				break
-			}
-			cached = append(cached, a)
+	for i, q := range qq {
+		if a, ok := g.cache[q]; ok && now.Sub(a.At) < g.minInterval {
+			out[i] = a
+			continue
 		}
-		if allHit {
-			g.mu.Unlock()
-			return cached, nil
-		}
+		missing = append(missing, i)
 	}
 	g.mu.Unlock()
+	if len(missing) == 0 {
+		return out, nil
+	}
 
 	cl := prom.New(g, gmpQueryTimeout)
-	out := make([]Answer, len(qq))
-	for i, q := range qq {
-		vec, _, err := cl.Instant(ctx, q, time.Time{})
+	for _, i := range missing {
+		vec, _, err := cl.Instant(ctx, qq[i], time.Time{})
 		if err != nil {
 			return nil, sanitizeGMPError(err)
 		}
@@ -100,9 +97,15 @@ func (g *GMPQuerier) QueryBatch(ctx context.Context, _ Batch, qq ...string) ([]A
 	}
 
 	g.mu.Lock()
-	g.lastAt = now
-	for i, q := range qq {
-		g.cache[q] = out[i]
+	// What is too old to be served again is dropped: expressions change with
+	// what is looked at, and the cache must not grow with them.
+	for q, a := range g.cache {
+		if now.Sub(a.At) >= g.minInterval {
+			delete(g.cache, q)
+		}
+	}
+	for _, i := range missing {
+		g.cache[qq[i]] = out[i]
 	}
 	g.mu.Unlock()
 
@@ -148,10 +151,12 @@ func (g *GMPQuerier) Get(ctx context.Context, path string, params url.Values) ([
 			b = strings.ReplaceAll(b, tok, "[REDACTED]")
 			msg += ": " + b[:min(len(b), 200)]
 		}
-		return body, &prom.StatusError{Status: resp.StatusCode, Msg: msg}
+		// The body is parsed for its error by the caller: the token is kept
+		// out of it too.
+		return redactToken(body, tok), &prom.StatusError{Status: resp.StatusCode, Msg: msg}
 	}
 
-	return body, nil
+	return redactToken(body, tok), nil
 }
 
 // adc holds the application default credentials once they are found: they
@@ -185,6 +190,14 @@ func defaultADCToken(ctx context.Context) (string, error) {
 	}
 
 	return tok.Value, nil
+}
+
+func redactToken(body []byte, tok string) []byte {
+	if tok == "" || !bytes.Contains(body, []byte(tok)) {
+		return body
+	}
+
+	return bytes.ReplaceAll(body, []byte(tok), []byte("[REDACTED]"))
 }
 
 func sanitizeToken(err error, tok string) error {

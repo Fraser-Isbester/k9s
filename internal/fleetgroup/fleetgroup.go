@@ -478,16 +478,24 @@ func (g *Grouper) incremental(parts []Part) Output {
 	return g.flush(dirty)
 }
 
-// markClusterStateChange marks only the groups affected by cluster ci changing
-// state, avoiding an O(total groups) sweep on every cluster state flip.
+// markClusterStateChange marks the groups affected by cluster ci changing
+// state: its own, and those whose doubt about what it holds changes with it.
 func (g *Grouper) markClusterStateChange(ci int, prev, next PartState, dirty map[string]struct{}) {
 	c := g.cs[ci]
 	for id := range c.rows {
 		dirty[GroupID(KeyOf(id))] = struct{}{}
 	}
-	// When a cluster recovers from uncertain (PartStale/PartUnknown) to PartListed,
-	// re-aggregate any group that previously carried an uncertain '?' marker.
-	if (prev == PartStale || prev == PartUnknown) && next == PartListed {
+	uncertain := func(s PartState) bool { return s == PartStale || s == PartUnknown }
+	switch {
+	case uncertain(next) && !uncertain(prev):
+		// A cluster that may hold more than it shows puts every group in
+		// doubt, those it has no row of first: their absence is no longer
+		// certain. There is no smaller set to mark.
+		for gid := range g.groups {
+			dirty[gid] = struct{}{}
+		}
+	case uncertain(prev) && !uncertain(next):
+		// Back to certain: only the groups that were in doubt change.
 		for gid := range g.maybeGroups {
 			dirty[gid] = struct{}{}
 		}

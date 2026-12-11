@@ -30,7 +30,7 @@ func TestRowKeyRoundTrip(t *testing.T) {
 	assert.Equal(t, "coredns", plain.Name)
 }
 
-func TestSingleRowDeltaAndStateFlipDoesNotDirtyUnrelatedGroups(t *testing.T) {
+func TestSingleRowDeltaAndStateFlip(t *testing.T) {
 	g := New(testSpec, []string{"east", "west"})
 	parts := []Part{
 		part("east", 1,
@@ -51,14 +51,28 @@ func TestSingleRowDeltaAndStateFlipDoesNotDirtyUnrelatedGroups(t *testing.T) {
 	require.Len(t, out.Upserts, 1)
 	assert.Equal(t, 1, g.stats.aggregated, "only the 1 touched group should be aggregated")
 
-	// Flipping west to PartStale must ONLY re-aggregate west's own group ("shared"),
-	// NOT unrelated groups ("only-east-1", "only-east-2").
+	// West turning stale puts every group in doubt, those it has no row of
+	// too: that it does not hold them is no longer certain.
 	g.stats = stats{}
 	out = g.SetClusterState("west", PartStale)
 	assert.False(t, out.Reset)
-	require.Len(t, out.Upserts, 1)
-	assert.Equal(t, GroupID(Key{NS: "d", Name: "shared"}), out.Upserts[0].ID)
-	assert.Equal(t, 1, g.stats.aggregated, "must not mark unrelated groups dirty on cluster state flip")
+	require.Len(t, out.Upserts, 3)
+	for _, r := range out.Upserts {
+		if r.ID != GroupID(Key{NS: "d", Name: "shared"}) {
+			assert.Equal(t, "1?", r.Fields[0], "west may have it too")
+		}
+	}
+
+	// Back to listed, only the groups that were in doubt are aggregated again.
+	g.stats = stats{}
+	out = g.SetClusterState("west", PartListed)
+	assert.False(t, out.Reset)
+	assert.Equal(t, 3, g.stats.aggregated)
+	for _, r := range out.Upserts {
+		if r.ID != GroupID(Key{NS: "d", Name: "shared"}) {
+			assert.Equal(t, "1", r.Fields[0])
+		}
+	}
 
 	// O(C) single-row delete on west.
 	g.stats = stats{}

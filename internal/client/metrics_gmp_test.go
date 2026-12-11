@@ -87,3 +87,46 @@ func TestGMPQuerierRateLimitAndTokenRedaction(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), secret)
 }
+
+func TestGMPQuerierServesNoAnswerPastItsAge(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	calls := map[string]int{}
+	const secret = "ya29.super-secret-token"
+
+	g := NewGMPQuerier(GKECluster{Project: "p1", Location: "us-central1", Name: "c1"})
+	g.now = func() time.Time { return now }
+	g.tokenFn = func(context.Context) (string, error) { return secret, nil }
+	g.hc = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls[r.URL.Query().Get("query")]++
+			body := `{"status":"success","data":{"resultType":"vector","result":[]}}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		}),
+	}
+	ask := func(qq ...string) {
+		t.Helper()
+		_, err := g.QueryBatch(context.Background(), Batch{}, qq...)
+		require.NoError(t, err)
+	}
+
+	ask("a")
+	now = now.Add(16 * time.Second)
+	ask("b")
+	// Another expression read since does not make the answer of a any younger.
+	ask("a", "b")
+	assert.Equal(t, 2, calls["a"])
+	assert.Equal(t, 1, calls["b"], "b is still fresh: only a is read again")
+	assert.Len(t, g.cache, 2, "what can't be served again is not kept")
+
+	// A body that echoes the token never reaches the caller, nor its error.
+	g.hc = &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			body := `{"status":"error","errorType":"bad_data","error":"denied for ` + secret + `"}`
+			return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		}),
+	}
+	now = now.Add(time.Minute)
+	_, err := g.QueryBatch(context.Background(), Batch{}, "a")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), secret)
+}
