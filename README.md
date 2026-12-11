@@ -726,6 +726,18 @@ without a share, for as long as the source allows (`staleAfter`); after that it 
 the clusters that answered now, and the footer names the split: `share of 1/3 clusters · 1 stale · 1 no data`. A flow
 into or out of a stale cluster is marked `~`. A source is only read by its own cluster.
 
+On GKE with Google Managed Prometheus, Flow needs no configuration: a context named `gke_<project>_<location>_<cluster>`
+(by the name of its cluster in the kubeconfig, else by its own) is read from GMP directly, with no call to the API server
+(no `pods/proxy` or `services/proxy`), and only the series of that cluster. It needs `monitoring.timeSeries.list` on the
+project (`roles/monitoring.viewer`) and Application Default Credentials: `gcloud auth application-default login`. The
+token is only sent to `monitoring.googleapis.com`, and never shown. GMP samples sparsely, so its rates are read over at
+least 4 minutes whatever `window` is: the title says `1m–4m window` if the clusters of a fleet read with different
+ones. An explicit `k9s.metrics` binding for the context overrides, and then GMP is not tried; GMP is used by Flow only,
+the metrics of pods and nodes are not read through it. A cluster says why GMP could not be read, each in its own
+words: `GMP: not a GKE context`, `GMP: no Google credentials (run: gcloud auth application-default login)`,
+`GMP: Google credentials expired (…)`, `GMP: forbidden: needs monitoring.timeSeries.list on project <project>`,
+`GMP: http status <code>`.
+
 The error rate counts HTTP 5xx only: gRPC errors answered with HTTP 200 are not counted.
 
 Istio names a cluster in the mesh by its cluster ID (the `CLUSTER_ID` of istiod, which `clusterName` sets in the

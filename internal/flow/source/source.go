@@ -61,7 +61,8 @@ const slow = "slow: prometheus is still answering"
 // reasonOf words an error of the metrics source for a lane.
 func reasonOf(err error) string {
 	msg := flow.Reason(err)
-	if msg != "" && !strings.HasPrefix(msg, "prometheus") {
+	// A phrase of GMP names its source already.
+	if msg != "" && !strings.HasPrefix(msg, "prometheus") && !strings.HasPrefix(msg, "GMP:") {
 		msg = "prometheus: " + msg
 	}
 

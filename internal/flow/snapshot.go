@@ -163,11 +163,15 @@ type SharedID struct {
 type Snapshot struct {
 	// Seq orders the snapshots a model makes: a bigger one is newer. Assemble
 	// leaves it to the model.
-	Seq        uint64
-	Service    ServiceRef
-	At         time.Time
-	Interval   time.Duration
+	Seq      uint64
+	Service  ServiceRef
+	At       time.Time
+	Interval time.Duration
+	// Window is the shortest window of the rates the lanes show, WindowMax the
+	// longest: they differ when sources of the fleet read with windows of
+	// their own.
 	Window     time.Duration
+	WindowMax  time.Duration
 	ShareBasis Basis
 	Lanes      []Lane // in the order of the members given to Assemble
 	Flows      []Flow // RPS descending
@@ -188,6 +192,9 @@ type Sample struct {
 	Reason  string
 	Source  string
 	At      time.Time
+	// Window is the window of the rates the sample holds. It is zero when the
+	// sample does not tell, which is the window that was configured.
+	Window time.Duration
 
 	// Inbound is requests per second by source mesh ID. An empty non-nil map
 	// is an observed idle service; nil means it was not queried.

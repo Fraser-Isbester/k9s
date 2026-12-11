@@ -320,5 +320,40 @@ func (c *meshFlowCluster) Sampler(spec client.TrafficSpec) model.FlowSampler { /
 		return notConnected{}
 	}
 
-	return &source.Strategy{Tiers: []source.Source{&source.Istio{Q: ms, Spec: spec, Status: ms.Status}}}
+	return &source.Strategy{Tiers: flowTiers(ms, spec, c.gkeRef(ms))}
+}
+
+// flowTiers are the sources of the traffic of a cluster, the preferred first.
+// A cluster that k9s.metrics binds to a source reads that one and no other: an
+// explicit configuration overrides. Without one, Google Managed Prometheus is
+// tried first, and then the source that no binding leaves, which says why.
+// GMP is the source of Flow only: nothing else reads through it.
+func flowTiers(ms *client.MetricsServer, spec client.TrafficSpec, ref *client.GKERef) []source.Source { //nolint:gocritic // the spec is a value, as the config gives it.
+	bound := &source.Istio{Q: ms, Spec: spec, Status: ms.Status}
+	if ms.Spec() != nil {
+		return []source.Source{bound}
+	}
+
+	// GMP samples sparsely: a window shorter than this holds too few of them.
+	spec.Window = max(spec.Normalized().Window, client.GMPMinWindow)
+	q := client.NewGMPQuerier(ref)
+
+	return []source.Source{
+		&source.Istio{Q: q, Spec: spec, Status: q.Status, Own: true, Matchers: q.Matchers()},
+		bound,
+	}
+}
+
+// gkeRef tells which GKE cluster this is, nil if it is not one. The name of the
+// cluster in the kubeconfig is tried before the one of the context.
+func (c *meshFlowCluster) gkeRef(ms *client.MetricsServer) *client.GKERef {
+	var cluster string
+	if cfg := ms.Connection.Config(); cfg != nil && cfg.Flags() != nil {
+		cluster, _ = cfg.CurrentClusterName()
+	}
+	if ref, ok := client.GKEOf(cluster, c.member.Context); ok {
+		return &ref
+	}
+
+	return nil
 }

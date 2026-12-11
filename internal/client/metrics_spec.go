@@ -4,6 +4,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -240,13 +241,15 @@ type MetricsStatus struct {
 	Since time.Time
 	// Default is set for the default metrics-server source: there is nothing to tell the user.
 	Default bool
+	// Label names the source in Short, instead of "prom".
+	Label string
 }
 
 // Short renders the state in a few characters: "prom", "prom stale", "ms fallback", "prom ✗".
 func (s MetricsStatus) Short() string { //nolint:gocritic // a status is a value to read.
 	base := "ms"
 	if s.Kind == PrometheusKind {
-		base = "prom"
+		base = cmp.Or(s.Label, "prom")
 	}
 	switch s.State {
 	case MetricsStale:

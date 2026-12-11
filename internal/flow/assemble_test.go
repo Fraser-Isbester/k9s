@@ -503,3 +503,32 @@ func TestPodCellsDropFiguresThatAreNoLoad(t *testing.T) {
 		}
 	}
 }
+
+// The window the screen states is the one the lanes with figures read with: a
+// source with a window of its own must not be shown as having the configured one.
+func TestAssembleWindows(t *testing.T) {
+	long := live("west", map[string]float64{"x": 1}, nil)
+	long.Window = 4 * time.Minute
+	plain := live("east", map[string]float64{"x": 1}, nil)
+	failed := Sample{Cluster: ref("down"), State: LaneFailed, Window: 9 * time.Minute}
+	members := []Member{member("east"), member("west"), member("down")}
+
+	tests := map[string]struct {
+		samples map[string]Sample
+		lo, hi  time.Duration
+	}{
+		"no samples":        {samples: nil, lo: time.Minute, hi: time.Minute},
+		"configured":        {samples: bySample(plain), lo: time.Minute, hi: time.Minute},
+		"own window":        {samples: bySample(long), lo: 4 * time.Minute, hi: 4 * time.Minute},
+		"differing":         {samples: bySample(plain, long), lo: time.Minute, hi: 4 * time.Minute},
+		"no data is no use": {samples: bySample(plain, failed), lo: time.Minute, hi: time.Minute},
+	}
+	for k, tt := range tests {
+		t.Run(k, func(t *testing.T) {
+			s := Assemble(svc, t0, 5*time.Second, time.Minute, members, tt.samples, nil)
+
+			assert.Equal(t, tt.lo, s.Window)
+			assert.Equal(t, tt.hi, s.WindowMax)
+		})
+	}
+}

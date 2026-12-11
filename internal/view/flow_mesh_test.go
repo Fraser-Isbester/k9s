@@ -13,6 +13,7 @@ import (
 	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/fakecluster"
 	"github.com/derailed/k9s/internal/flow"
+	"github.com/derailed/k9s/internal/flow/source"
 	"github.com/derailed/k9s/internal/istio"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -272,4 +273,113 @@ func TestMeshFlowClusterNotReadyDoesNotUseTheNetworkForItsIdentity(t *testing.T)
 
 	assert.Empty(t, mc.MeshID(context.Background()), "nothing is known of it")
 	assert.Len(t, c.Requests(), before, "and nothing was asked")
+}
+
+// istioTiers are the tiers of what a Sampler reads with.
+func istioTiers(t *testing.T, s model.FlowSampler) []*source.Istio {
+	t.Helper()
+
+	st, ok := s.(*source.Strategy)
+	require.True(t, ok, "%T", s)
+	out := make([]*source.Istio, len(st.Tiers))
+	for i, tier := range st.Tiers {
+		out[i], ok = tier.(*source.Istio)
+		require.True(t, ok, "%T", tier)
+	}
+
+	return out
+}
+
+// With no k9s.metrics binding for the context, the tiers are GMP and then the
+// source that no binding leaves, which tells why.
+func TestFlowTiersWithoutABinding(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	require.Nil(t, mc.metrics().Spec())
+
+	tt := istioTiers(t, mc.Sampler(client.TrafficSpec{Window: time.Minute}))
+
+	require.Len(t, tt, 2)
+	assert.True(t, tt[0].Own, "GMP is a source of its own")
+	assert.False(t, tt[1].Own)
+	assert.Equal(t, 4*time.Minute, tt[0].Spec.Window, "GMP samples sparsely")
+	assert.Equal(t, time.Minute, tt[1].Spec.Window, "the other source keeps the configured window")
+}
+
+func TestFlowTiersWindowOfGMP(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	ms := mc.metrics()
+	ref := client.GKERef{Project: "p", Location: "l", Cluster: "c"}
+
+	for name, tc := range map[string]struct{ cfg, want time.Duration }{
+		"unset":   {cfg: 0, want: 4 * time.Minute},
+		"short":   {cfg: 30 * time.Second, want: 4 * time.Minute},
+		"exact":   {cfg: 4 * time.Minute, want: 4 * time.Minute},
+		"longer":  {cfg: 10 * time.Minute, want: 10 * time.Minute},
+		"default": {cfg: time.Minute, want: 4 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tt := flowTiers(ms, client.TrafficSpec{Window: tc.cfg}, &ref)
+
+			require.Len(t, tt, 2)
+			assert.Equal(t, tc.want, tt[0].(*source.Istio).Spec.Window)
+		})
+	}
+}
+
+func TestFlowTiersGMPIsScopedToTheCluster(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	ref := client.GKERef{Project: "acme", Location: "us-east1", Cluster: "apps"}
+
+	tt := flowTiers(mc.metrics(), client.TrafficSpec{}, &ref)
+
+	g := tt[0].(*source.Istio)
+	assert.Equal(t, `cluster="apps",location="us-east1",project_id="acme"`, g.Matchers)
+	assert.Equal(t, "gmp", g.Status().Short())
+}
+
+// An explicit k9s.metrics binding overrides: GMP is not even built.
+func TestFlowTiersWithABindingNeverTriesGMP(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	mc.member.Context = "gke_acme_us-east1_apps"
+	bindMetrics(mc.member.Factory.Client(), &client.MetricsSpec{Name: "prom", Kind: client.PrometheusKind, URL: "http://prom.invalid"})
+
+	tt := istioTiers(t, mc.Sampler(client.TrafficSpec{Window: time.Minute}))
+
+	require.Len(t, tt, 1)
+	assert.False(t, tt[0].Own)
+	assert.Equal(t, time.Minute, tt[0].Spec.Window)
+}
+
+func TestFlowTiersNotGKE(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	s := mc.Sampler(client.TrafficSpec{Window: time.Minute})
+
+	got := s.Sample(context.Background(), mc.Target(reviews))
+
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.Equal(t, "no Prometheus reachable for this cluster (tried: GMP: not a GKE context; k9s.metrics: none bound, discovery off)", got.Reason)
+}
+
+// GMP is for Flow only: the metrics of pods and nodes stay with the source they
+// had.
+func TestFlowTiersLeaveTheMetricsOfTheClusterAlone(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	ms := mc.metrics()
+	mc.Sampler(client.TrafficSpec{})
+
+	assert.Nil(t, ms.Spec())
+	assert.True(t, ms.Status().Default, "still metrics-server")
+	assert.Equal(t, "metrics-server", string(ms.Status().Kind))
+}
+
+func TestMeshFlowClusterGKERef(t *testing.T) {
+	_, mc := alphaFlowCluster(t)
+	ms := mc.metrics()
+
+	assert.Nil(t, mc.gkeRef(ms), "a cluster that is not a GKE's")
+
+	mc.member.Context = "gke_acme_us-east1_apps"
+	ref := mc.gkeRef(ms)
+	require.NotNil(t, ref)
+	assert.Equal(t, client.GKERef{Project: "acme", Location: "us-east1", Cluster: "apps"}, *ref)
 }

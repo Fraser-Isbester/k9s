@@ -157,6 +157,8 @@ type promBackend struct {
 	fallback MetricsBackend
 	status   *statusTracker
 	err      error
+	// desc, if set, is what Describe says of the source.
+	desc string
 }
 
 // checkClusters refuses series of several clusters, unless matchers pick one.
@@ -240,6 +242,8 @@ func (*promBackend) Kind() MetricsKind { return PrometheusKind }
 // Describe implements MetricsBackend.
 func (b *promBackend) Describe() string {
 	switch {
+	case b.desc != "":
+		return b.desc
 	case b.disc != nil:
 		if ref := b.disc.found(); ref != nil {
 			return "prometheus (discovered " + ref.String() + ")"

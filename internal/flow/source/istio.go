@@ -32,18 +32,53 @@ type Istio struct {
 	Spec client.TrafficSpec
 	// Status tells how the metrics source of the cluster is doing. It may be nil.
 	Status func() client.MetricsStatus
+	// Own is set for a source that is the cluster's own, not the one its
+	// k9s.metrics binding says: what the target tells of that binding (whether
+	// it has one, its matchers) is not about it, and Matchers are used instead.
+	Own bool
+	// Matchers are the label matchers of an Own source, without braces.
+	Matchers string
 }
 
 // Basis implements Source.
 func (*Istio) Basis() flow.Basis { return flow.BasisRequests }
 
-func (*Istio) sel(t *Target) prom.TrafficSel {
+func (i *Istio) sel(t *Target) prom.TrafficSel {
 	return prom.TrafficSel{
 		Namespace: t.Service.Namespace,
 		Service:   t.Service.Name,
 		MeshID:    t.Cluster.MeshID,
-		Matchers:  t.Matchers,
+		Matchers:  i.matchers(t),
 	}
+}
+
+func (i *Istio) matchers(t *Target) string {
+	if i.Own {
+		return i.Matchers
+	}
+
+	return t.Matchers
+}
+
+// hasQ is true if the source can run queries.
+func (i *Istio) hasQ(t *Target) bool {
+	return i.Q != nil && (i.Own || t.HasProm)
+}
+
+// gmpUnreachable tells if err says that GMP is not there to be asked.
+func gmpUnreachable(err error) (*Unreachable, bool) {
+	var ge *client.GMPError
+	if !errors.As(err, &ge) {
+		return nil, false
+	}
+	switch ge.Kind {
+	case client.GMPNotGKE:
+		return &Unreachable{Tried: ge.Phrase}, true
+	case client.GMPNoCredentials:
+		return &Unreachable{Tried: ge.Phrase, Err: ge}, true
+	}
+
+	return nil, false
 }
 
 // errSeveralDestinations is the refusal of readings that no selector scoped to
@@ -100,7 +135,7 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 	if i.Spec.Err != nil {
 		return false, "", i.Spec.Err
 	}
-	if !t.HasProm || i.Q == nil {
+	if !i.hasQ(&t) {
 		return false, "", &Unreachable{Tried: noSource}
 	}
 	spec := i.Spec.Normalized()
@@ -113,6 +148,10 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 	case errors.As(err, &de):
 		return false, "", &Unreachable{Tried: discovery + de.Error(), Err: de}
 	case err != nil:
+		if un, ok := gmpUnreachable(err); ok {
+			return false, "", un
+		}
+
 		return false, "", err
 	case len(aa) == 1 && readingOf(&aa[0]) == staleEmpty:
 		// The source is failing: that it holds nothing is not an answer.
@@ -128,7 +167,7 @@ func (i *Istio) Probe(ctx context.Context, t Target) (ok bool, why string, err e
 // status of the source is settled once for all of them.
 func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:gocritic // a value is what the interface passes, and nothing changes it.
 	// The cluster may have lost its Prometheus since this tier was chosen.
-	if !t.HasProm || i.Q == nil {
+	if !i.hasQ(&t) {
 		return noData(&t, flow.BasisRequests, "", unreachableReason([]string{noSource}))
 	}
 	spec := i.Spec.Normalized()
@@ -157,6 +196,8 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	case errors.As(err, &de):
 		return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneFailed, Source: src,
 			Reason: unreachableReason([]string{discovery + de.Error()})}
+	case isNotGKE(err):
+		return noData(&t, flow.BasisRequests, "", unreachableReason([]string{err.Error()}))
 	case err != nil:
 		return failed(&t, flow.BasisRequests, src, err)
 	case len(aa) != len(qq):
@@ -182,6 +223,7 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 		Basis:   flow.BasisRequests,
 		State:   flow.LaneLive,
 		Source:  src,
+		Window:  spec.Window,
 		At:      aa[0].At,
 		Inbound: bySource(aa[0].Vec),
 	}
@@ -246,4 +288,11 @@ func latencies(vec prom.Vector) (p50, p99 flow.Measure) {
 	}
 
 	return p50, p99
+}
+
+// isNotGKE is true if err says that the cluster has no GMP to ask.
+func isNotGKE(err error) bool {
+	var ge *client.GMPError
+
+	return errors.As(err, &ge) && ge.Kind == client.GMPNotGKE
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"time"
 
 	"github.com/derailed/k9s/internal/flow"
 	"github.com/derailed/tcell/v2"
@@ -134,7 +135,7 @@ func (r *renderer) title(room int) string {
 	basis := r.s.ShareBasis.String()
 
 	full := fmt.Sprintf("%s[%s · %s", head, n, basis)
-	if w := span(r.s.Window); w != "" {
+	if w := windowSpan(r.s.Window, r.s.WindowMax); w != "" {
 		full += " · " + w + " window"
 	}
 	if iv := span(r.s.Interval); iv != "" {
@@ -355,4 +356,15 @@ func podValue(b flow.Basis, v float64) string {
 	}
 
 	return rate(v) + " rps"
+}
+
+// windowSpan renders the window of the rates, or the range of them when the
+// lanes do not read with the same.
+func windowSpan(lo, hi time.Duration) string {
+	a, b := span(lo), span(hi)
+	if a == "" || hi <= lo || b == "" {
+		return a
+	}
+
+	return a + "–" + b
 }

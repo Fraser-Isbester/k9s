@@ -29,16 +29,41 @@ func Assemble(svc ServiceRef, at time.Time, iv, win time.Duration,
 		Service:    svc,
 		At:         at,
 		Interval:   iv,
-		Window:     win,
 		ShareBasis: shareBasis(lanes),
 		Lanes:      lanes,
 	}
+	s.Window, s.WindowMax = windows(win, members, samples)
 	applyShares(&s)
 	applyHeat(&s)
 	s.Flows, s.Ambiguous, s.UnknownIDs = flows(lanes, inbound)
 	s.Coverage = coverage(&s)
 
 	return s
+}
+
+// windows tells the windows of the rates that are shown: those of the lanes
+// that have figures, the configured one for a sample that does not tell. With
+// no figures, it is the configured window.
+func windows(win time.Duration, members []Member, samples map[string]Sample) (lo, hi time.Duration) {
+	for i := range members {
+		smp, ok := samples[members[i].Ref.Name]
+		if !ok || !smp.State.HasData() {
+			continue
+		}
+		w := smp.Window
+		if w <= 0 {
+			w = win
+		}
+		if lo == 0 || w < lo {
+			lo = w
+		}
+		hi = max(hi, w)
+	}
+	if lo == 0 {
+		return win, win
+	}
+
+	return lo, hi
 }
 
 func newLane(m *Member, samples map[string]Sample, hist map[string]*Ring) (l Lane, inbound map[string]float64) {
