@@ -15,7 +15,7 @@ var rules = strings.Join([]string{
 	"Rules:",
 	`- Every cluster tool needs an explicit "cluster" argument: the kube context name, exactly as list_clusters returns it. ` +
 		"Never guess it and never assume a default cluster. If the user did not say which cluster is meant, ask, or call list_clusters. " +
-		"The <k9s> block at the start of a user message lists the clusters and what the user is looking at.",
+		"The <k9s> block in the system prompt lists the clusters and what the user is looking at.",
 	"- Prefer reading to changing. Look before you change: get the object, check events and logs, then act. " +
 		"Make the smallest change that solves the problem.",
 	"- Changes are shown to the user for confirmation, with the exact cluster and object. " +

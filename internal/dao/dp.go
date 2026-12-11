@@ -31,6 +31,7 @@ var (
 	_ Restartable     = (*Deployment)(nil)
 	_ Scalable        = (*Deployment)(nil)
 	_ Controller      = (*Deployment)(nil)
+	_ PodLister       = (*Deployment)(nil)
 	_ ContainsPodSpec = (*Deployment)(nil)
 	_ ImageLister     = (*Deployment)(nil)
 )
@@ -84,6 +85,16 @@ func (d *Deployment) Pod(fqn string) (string, error) {
 	}
 
 	return podFromSelector(d.Factory, dp.Namespace, dp.Spec.Selector.MatchLabels)
+}
+
+// Pods returns all pods matching the deployment selector.
+func (d *Deployment) Pods(fqn string) ([]string, error) {
+	dp, err := d.GetInstance(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromLabelSelector(d.Factory, dp.Namespace, dp.Spec.Selector)
 }
 
 // GetInstance fetch a matching deployment.

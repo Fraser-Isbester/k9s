@@ -303,6 +303,14 @@ func (c *meshFlowCluster) Target(svc flow.ServiceRef) source.Target {
 	if ms := c.metrics(); ms != nil {
 		if sp := ms.Spec(); sp != nil {
 			t.HasProm, t.Matchers, t.StaleAfter = true, sp.Matchers, sp.StaleWindow()
+			return t
+		}
+	}
+	if c.member.Factory != nil {
+		if cl := c.member.Factory.Client(); cl != nil {
+			if gke, ok := client.GKEFromConfig(cl.Config()); ok {
+				t.HasProm, t.Matchers = true, gke.Matchers()
+			}
 		}
 	}
 
@@ -338,10 +346,20 @@ func (c *meshFlowCluster) Sampler(spec client.TrafficSpec) model.FlowSampler { /
 		return notConnected{}
 	}
 
-	// Prometheus, if it can speak for the service: it is cheaper, and it
-	// survives the pods. Else the sidecars, which need nothing configured.
+	if ms.Spec() == nil {
+		if cl := c.member.Factory.Client(); cl != nil {
+			if gke, ok := client.GKEFromConfig(cl.Config()); ok {
+				gmp := client.NewGMPQuerier(gke)
+				return &source.Strategy{Tiers: []source.Source{
+					&source.Istio{Q: gmp, Spec: spec, Status: gmp.Status},
+					&source.Unreachable{Tried: "GKE GMP"},
+				}}
+			}
+		}
+	}
+
 	return &source.Strategy{Tiers: []source.Source{
 		&source.Istio{Q: ms, Spec: spec, Status: ms.Status},
-		&source.Sidecar{Scraper: newPodScraper(c.member.Factory.Client()), Spec: spec},
+		&source.Unreachable{Tried: "in-cluster prometheus"},
 	}}
 }

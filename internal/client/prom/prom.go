@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const queryPath = "api/v1/query"
+const (
+	queryPath      = "api/v1/query"
+	queryRangePath = "api/v1/query_range"
+)
 
 // Doer fetches a path of the Prometheus HTTP API, relative to its root.
 // On a non 2xx answer it returns the body it got along with a *StatusError, so
@@ -75,4 +78,33 @@ func (c *Client) Instant(ctx context.Context, q string, at time.Time) (Vector, [
 	}
 
 	return Parse(body)
+}
+
+// Range runs a range query from start to end with step. It sends
+// timeout=<c.timeout> so the server gives up when the client does.
+func (c *Client) Range(ctx context.Context, q string, start, end time.Time, step time.Duration) (Matrix, []string, error) {
+	params := url.Values{
+		"query": {q},
+		"start": {strconv.FormatFloat(float64(start.UnixMilli())/1000, 'f', 3, 64)},
+		"end":   {strconv.FormatFloat(float64(end.UnixMilli())/1000, 'f', 3, 64)},
+		"step":  {strconv.FormatFloat(step.Seconds(), 'f', -1, 64)},
+	}
+	if c.timeout > 0 {
+		params.Set("timeout", c.timeout.String())
+	}
+
+	body, err := c.do.Get(ctx, queryRangePath, params)
+	if err != nil {
+		var se *StatusError
+		if len(body) > 0 && errors.As(err, &se) {
+			var ae *APIError
+			if _, _, perr := ParseMatrix(body); errors.As(perr, &ae) {
+				ae.Status = se.Status
+				return nil, nil, ae
+			}
+		}
+		return nil, nil, err
+	}
+
+	return ParseMatrix(body)
 }

@@ -162,11 +162,20 @@ func (r *renderer) unavailable(y int, l *flow.Lane) {
 		word, st = "failed", r.fg(r.p.Err)
 	default:
 	}
-	text := word
-	if l.Reason != "" {
-		text += " · " + l.Reason
+	avail := c.right - c.bar.x
+	if l.Reason == "" {
+		r.fit(c.bar.x, y, avail, word, st)
+		return
 	}
-	r.fit(c.bar.x, y, c.right-c.bar.x, text, st)
+	reasonSt := st
+	if l.State == flow.LanePending || l.State == flow.LaneStale {
+		reasonSt = r.fg(r.p.Dim)
+	}
+	r.fit(c.bar.x, y, avail, word, st)
+	w := width(word)
+	if w < avail {
+		r.fit(c.bar.x+w, y, avail-w, " · "+l.Reason, reasonSt)
+	}
 }
 
 func (r *renderer) trend(y int, l *flow.Lane) {

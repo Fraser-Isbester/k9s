@@ -8,6 +8,8 @@ package source
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -98,4 +100,37 @@ func pending(t *Target, b flow.Basis, source, why string) flow.Sample {
 	}
 
 	return flow.Sample{Cluster: t.Cluster, Basis: b, State: flow.LanePending, Reason: why, Source: source}
+}
+
+// Unreachable is a Source for a cluster with no reachable Prometheus: it fails
+// fast with what was tried and why, rather than reporting no data.
+type Unreachable struct {
+	Tried string
+	Err   error
+}
+
+// Basis implements Source.
+func (*Unreachable) Basis() flow.Basis { return flow.BasisRequests }
+
+// Probe implements Source.
+func (u *Unreachable) Probe(_ context.Context, _ Target) (bool, string, error) { //nolint:gocritic // interface value
+	return false, "", u.err()
+}
+
+// Sample implements Source.
+func (u *Unreachable) Sample(_ context.Context, t Target) flow.Sample { //nolint:gocritic // interface value
+	return failed(&t, flow.BasisRequests, "", u.err())
+}
+
+func (u *Unreachable) err() error {
+	switch {
+	case u.Tried != "" && u.Err != nil:
+		return fmt.Errorf("no reachable prometheus (tried %s): %w", u.Tried, u.Err)
+	case u.Tried != "":
+		return fmt.Errorf("no reachable prometheus (tried %s)", u.Tried)
+	case u.Err != nil:
+		return fmt.Errorf("no reachable prometheus: %w", u.Err)
+	default:
+		return errors.New("no reachable prometheus")
+	}
 }

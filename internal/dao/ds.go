@@ -29,6 +29,7 @@ var (
 	_ Loggable        = (*DaemonSet)(nil)
 	_ Restartable     = (*DaemonSet)(nil)
 	_ Controller      = (*DaemonSet)(nil)
+	_ PodLister       = (*DaemonSet)(nil)
 	_ ContainsPodSpec = (*DaemonSet)(nil)
 	_ ImageLister     = (*DaemonSet)(nil)
 )
@@ -120,6 +121,16 @@ func (d *DaemonSet) Pod(fqn string) (string, error) {
 	}
 
 	return podFromSelector(d.Factory, ds.Namespace, ds.Spec.Selector.MatchLabels)
+}
+
+// Pods returns all pods matching the daemonset selector.
+func (d *DaemonSet) Pods(fqn string) ([]string, error) {
+	ds, err := d.GetInstance(fqn)
+	if err != nil {
+		return nil, err
+	}
+
+	return podsFromLabelSelector(d.Factory, ds.Namespace, ds.Spec.Selector)
 }
 
 // GetInstance returns a daemonset instance.

@@ -156,7 +156,7 @@ func TestOpenRunsTheFleetTools(t *testing.T) {
 	assert.Equal(t, "test-model", info.Model)
 	assert.False(t, info.WritesEnabled)
 	assert.Contains(t, info.Endpoint, "127.0.0.1")
-	assert.Equal(t, 11, info.Tools, "ten reads and the view, no writes")
+	assert.Equal(t, 13, info.Tools, "twelve reads and the view, no writes")
 
 	ended := make(chan agent.Event, 1)
 	conv.Subscribe(func(ev agent.Event) {

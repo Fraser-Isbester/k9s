@@ -32,7 +32,7 @@ func names(specs []agent.ToolSpec) []string {
 func TestSpecs(t *testing.T) {
 	reads := []string{
 		"list_clusters", "list_api_resources", "list_resources", "get_resource", "describe_resource",
-		"get_logs", "list_events", "fleet_drift", "drift_diff", "mesh_identity",
+		"get_logs", "list_events", "fleet_drift", "drift_diff", "mesh_identity", "prom_query", "fleet_metrics",
 	}
 	writes := []string{"apply_manifest", "delete_resource", "scale", "restart", "patch_resource", "label_resource", "annotate_resource"}
 
@@ -52,7 +52,7 @@ func TestSpecs(t *testing.T) {
 		assert.True(t, json.Valid(s.InputSchema), s.Name)
 		assert.NotEmpty(t, s.Description, s.Name)
 		assert.Equal(t, !strings.HasPrefix(s.Name, "list_") && !strings.HasPrefix(s.Name, "get_") && !strings.HasPrefix(s.Name, "describe_") &&
-			s.Name != "fleet_drift" && s.Name != "drift_diff" && s.Name != "mesh_identity" && s.Name != "current_view", s.Mutating, s.Name)
+			s.Name != "fleet_drift" && s.Name != "drift_diff" && s.Name != "mesh_identity" && s.Name != "prom_query" && s.Name != "fleet_metrics" && s.Name != "current_view", s.Mutating, s.Name)
 	}
 }
 

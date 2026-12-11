@@ -28,6 +28,7 @@ import (
 
 	"github.com/derailed/k9s/internal/agent"
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/client/prom"
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/xeipuuv/gojsonschema"
 )
@@ -84,6 +85,8 @@ type Options struct {
 	OnTrust func()
 	// Now returns the time. Nil uses the clock.
 	Now func() time.Time
+	// PromClient optionally overrides how a Prometheus client is obtained for a session.
+	PromClient func(sess *fleet.Session) (*prom.Client, error)
 }
 
 // Registry is the tool set over a fleet. It implements agent.ToolSet.

@@ -429,18 +429,100 @@ func TestRefusalNotice(t *testing.T) {
 	assert.Contains(t, entries(c, agent.EntryNotice)[0].Text, "declined")
 }
 
-func TestContextBlockIsPrependedButNotShown(t *testing.T) {
-	p := agenttest.NewProvider(agenttest.TextStep("ok", 0, agent.StopEnd))
+func TestContextBlockInjectedInDynamicSystemPrompt(t *testing.T) {
+	turnNum := 0
+	p := agenttest.NewProvider(
+		agenttest.TextStep("ok1", 0, agent.StopEnd),
+		agenttest.TextStep("ok2", 0, agent.StopEnd),
+	)
 	c, r := newConv(t, p, toolSet(nil), func(o *loop.Options) {
-		o.Context = func(context.Context) string { return "<k9s>clusters: a</k9s>" }
+		o.System = "base system"
+		o.Context = func(context.Context) string {
+			turnNum++
+			return "<k9s>turn:" + string(rune('0'+turnNum)) + "</k9s>"
+		}
 	})
 	require.NoError(t, c.Submit("hi"))
 	r.waitEnd(t)
+	require.NoError(t, c.Submit("next"))
+	r.waitEnd(t)
 
 	assert.Equal(t, "hi", entries(c, agent.EntryUser)[0].Text)
-	text := p.Requests()[0].Messages[0].Blocks[0].Text
-	assert.True(t, strings.HasPrefix(text, "<k9s>clusters: a</k9s>"))
-	assert.True(t, strings.HasSuffix(text, "hi"))
+	reqs := p.Requests()
+	require.Len(t, reqs, 2)
+	assert.Contains(t, reqs[0].System, "base system")
+	assert.Contains(t, reqs[0].System, "<k9s>turn:1</k9s>")
+	assert.Equal(t, "hi", reqs[0].Messages[0].Blocks[0].Text)
+
+	assert.Contains(t, reqs[1].System, "<k9s>turn:2</k9s>")
+	assert.NotContains(t, reqs[1].System, "<k9s>turn:1</k9s>")
+	assert.Equal(t, "hi", reqs[1].Messages[0].Blocks[0].Text)
+	assert.Equal(t, "next", reqs[1].Messages[2].Blocks[0].Text)
+}
+
+func TestParallelReadCallsAndSequentialMutatingCalls(t *testing.T) {
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var maxConcurrent, curConcurrent int
+	var order []string
+
+	ts := &agenttest.ToolSet{
+		Describer: func(c agent.ToolCall) agent.Action {
+			return agent.Action{Verb: c.Name, Mutating: c.Name == "write_op"}
+		},
+		Fn: func(_ context.Context, c agent.ToolCall) agent.ToolResult {
+			if c.Name == "read_op" {
+				mu.Lock()
+				curConcurrent++
+				if curConcurrent > maxConcurrent {
+					maxConcurrent = curConcurrent
+				}
+				mu.Unlock()
+				started <- c.ID
+				<-release
+				mu.Lock()
+				curConcurrent--
+				mu.Unlock()
+				return agent.ToolResult{CallID: c.ID, Text: "read:" + c.ID}
+			}
+			mu.Lock()
+			order = append(order, c.ID)
+			mu.Unlock()
+			return agent.ToolResult{CallID: c.ID, Text: "write:" + c.ID}
+		},
+	}
+
+	p := agenttest.NewProvider(
+		agenttest.ToolUseStep(
+			agent.ToolCall{ID: "r1", Name: "read_op"},
+			agent.ToolCall{ID: "r2", Name: "read_op"},
+			agent.ToolCall{ID: "w1", Name: "write_op"},
+			agent.ToolCall{ID: "w2", Name: "write_op"},
+		),
+		agenttest.TextStep("done", 0, agent.StopEnd),
+	)
+	c, r := newConv(t, p, ts)
+	require.NoError(t, c.Submit("run"))
+
+	// Both read_op calls should start concurrently before either finishes.
+	<-started
+	<-started
+	close(release)
+
+	assert.Equal(t, agent.StopEnd, r.waitEnd(t).Stop)
+	assert.Equal(t, 2, maxConcurrent, "consecutive read-only calls should run concurrently")
+	assert.Equal(t, []string{"w1", "w2"}, order, "mutating calls should run sequentially in order")
+
+	// Verify result order is strictly preserved in the follow-up request.
+	reqs := p.Requests()
+	require.Len(t, reqs, 2)
+	resBlocks := reqs[1].Messages[2].Blocks
+	require.Len(t, resBlocks, 4)
+	assert.Equal(t, "read:r1", resBlocks[0].Result.Text)
+	assert.Equal(t, "read:r2", resBlocks[1].Result.Text)
+	assert.Equal(t, "write:w1", resBlocks[2].Result.Text)
+	assert.Equal(t, "write:w2", resBlocks[3].Result.Text)
 }
 
 type fakeAuto struct {

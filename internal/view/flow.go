@@ -45,7 +45,11 @@ type Flow struct {
 	cur  draw.Cursor
 	// barsOnly asks for the compact layout on a screen that fits more.
 	barsOnly bool
-	pal      draw.Palette
+	// split toggles the time-series traffic split view.
+	split bool
+	// scale toggles shared vs per-lane scaling in traffic split view.
+	scale draw.SplitScale
+	pal   draw.Palette
 	// gen tells the watch the changes come from: what a model that was stopped
 	// had in flight is not for the view that restarted it.
 	gen  int
@@ -107,6 +111,8 @@ func (f *Flow) bindKeys() {
 		ui.KeyH:         ui.NewKeyAction("Left", f.podCmd(-1), false),
 		ui.KeyL:         ui.NewKeyAction("Right", f.podCmd(1), false),
 		ui.KeyB:         ui.NewKeyAction("Bars Only", f.barsCmd, true),
+		ui.KeyT:         ui.NewKeyAction("Traffic Split", f.splitCmd, true),
+		ui.KeyS:         ui.NewKeyAction("Scale", f.scaleCmd, true),
 		ui.KeyR:         ui.NewKeyAction("Poll Now", f.pollCmd, true),
 		ui.KeyD:         ui.NewKeyAction("Traffic", f.trafficCmd, true),
 		ui.KeyShiftD:    ui.NewKeyAction("Drift", f.driftCmd, true),
@@ -147,7 +153,11 @@ func (f *Flow) Draw(screen tcell.Screen) {
 	if f.barsOnly {
 		mode = draw.Compact
 	}
-	c, _ := draw.RenderAs(s, f.cur, w, h, f.pal, mode)
+	c, _ := draw.RenderWith(s, f.cur, w, h, f.pal, draw.Options{
+		Mode:  mode,
+		Split: f.split,
+		Scale: f.scale,
+	})
 	paintCanvas(screen, x, y, c)
 }
 
@@ -276,6 +286,29 @@ func (f *Flow) barsCmd(*tcell.EventKey) *tcell.EventKey {
 	} else {
 		f.app.Flash().Info("Showing all columns")
 	}
+
+	return nil
+}
+
+func (f *Flow) splitCmd(*tcell.EventKey) *tcell.EventKey {
+	f.split = !f.split
+	if f.split {
+		f.cur.Pod = -1
+		f.app.Flash().Infof("Traffic split (%s)", f.scale.String())
+	} else {
+		f.app.Flash().Info("Showing flow lanes")
+	}
+
+	return nil
+}
+
+func (f *Flow) scaleCmd(*tcell.EventKey) *tcell.EventKey {
+	if f.scale == draw.ScaleShared {
+		f.scale = draw.ScalePerLane
+	} else {
+		f.scale = draw.ScaleShared
+	}
+	f.app.Flash().Infof("Scale: %s", f.scale.String())
 
 	return nil
 }

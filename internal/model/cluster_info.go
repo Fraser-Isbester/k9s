@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -132,7 +133,7 @@ func (m *FleetMember) Label() string {
 	return m.Name
 }
 
-// FleetMeta describes the fleet: the primary comes first among its members.
+// FleetMeta describes the fleet's members and aggregate resource usage.
 type FleetMeta struct {
 	// Name is the fleet name, blank for an ad-hoc fleet.
 	Name    string
@@ -159,6 +160,26 @@ func (f *FleetMeta) Ready() int {
 	}
 
 	return n
+}
+
+// Status returns a concise human-readable fleet status string that degrades
+// gracefully to "syncing 0/N…" or "offline" when 0 clusters are live.
+func (f *FleetMeta) Status() string {
+	total := len(f.Members)
+	if total == 0 {
+		return "offline"
+	}
+	ready := f.Ready()
+	if ready > 0 {
+		return fmt.Sprintf("%d/%d live", ready, total)
+	}
+	for i := range f.Members {
+		if f.Members[i].Health == fleet.Connecting || f.Members[i].Health == fleet.Syncing {
+			return fmt.Sprintf("syncing 0/%d…", total)
+		}
+	}
+
+	return "offline"
 }
 
 // Label is the name of the fleet.
@@ -196,7 +217,7 @@ type FleetRef struct {
 	GPU func(context.Context) (gpu.Summary, error)
 }
 
-// FleetView lists the clusters of the fleet, the primary first.
+// FleetView lists the clusters of the fleet.
 type FleetView struct {
 	Name    string
 	Members []FleetRef
@@ -633,7 +654,11 @@ func (c *ClusterInfo) gpuTotal() gpu.Summary {
 // clusterGPU tells what the GPUs of the cluster add up to, nil if it has none
 // or they can't be told.
 func clusterGPU(fn func(context.Context) (gpu.Summary, error), f dao.Factory) *GPUMeta {
-	ctx, cancel := context.WithTimeout(context.Background(), f.Client().Config().CallTimeout())
+	timeout := fleetFetchTimeout
+	if f != nil && f.Client() != nil && f.Client().Config() != nil {
+		timeout = f.Client().Config().CallTimeout()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	sum, err := fn(ctx)
 	if err != nil {
@@ -705,7 +730,7 @@ func (c *ClusterInfo) refresh() {
 	c.mx.RUnlock()
 
 	data := NewClusterMeta()
-	if factory.Client().ConnectionOK() {
+	if factory != nil && factory.Client() != nil && cluster != nil && factory.Client().ConnectionOK() {
 		data.Context = cluster.ContextName()
 		data.Cluster = cluster.ClusterName()
 		data.User = cluster.UserName()
@@ -746,7 +771,7 @@ func (c *ClusterInfo) refresh() {
 	v1 := NewSemVer(data.K9sVer)
 
 	var latestRev string
-	if !c.cfg.SkipLatestRevCheck {
+	if c.cfg != nil && !c.cfg.SkipLatestRevCheck {
 		latestRev = c.fetchK9sLatestRev()
 	}
 	v2 := NewSemVer(latestRev)

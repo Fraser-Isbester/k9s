@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/derailed/k9s/internal/client"
+	"github.com/derailed/k9s/internal/dao"
 	"github.com/derailed/k9s/internal/slogs"
 	"github.com/derailed/k9s/internal/watch"
 )
@@ -72,7 +73,6 @@ type Fleet struct {
 	sessions map[ClusterName]*Session
 	servers  map[string]ClusterName
 	skipped  map[string]string
-	primary  ClusterName
 	closed   bool
 
 	subMx     sync.RWMutex
@@ -590,9 +590,6 @@ func (f *Fleet) Remove(name ClusterName) {
 				break
 			}
 		}
-		if f.primary == name {
-			f.primary = ""
-		}
 	}
 	f.mx.Unlock()
 
@@ -681,15 +678,30 @@ func (f *Fleet) Skipped() map[string]string {
 	return out
 }
 
-// Primary returns the primary session: the one chosen with SetPrimary or else
-// the first one. It is nil for an empty fleet.
-func (f *Fleet) Primary() *Session {
+// AnyLive returns any currently Live session (in insertion order), or nil if
+// no session in the fleet is Live.
+func (f *Fleet) AnyLive() *Session {
 	f.mx.RLock()
 	defer f.mx.RUnlock()
 
-	if s, ok := f.sessions[f.primary]; ok {
+	for _, n := range f.order {
+		if s := f.sessions[n]; s != nil && s.Health() == Live {
+			return s
+		}
+	}
+
+	return nil
+}
+
+// DefaultSession returns a currently Live session if one exists, otherwise the
+// first session in the fleet, or nil if the fleet is empty.
+func (f *Fleet) DefaultSession() *Session {
+	if s := f.AnyLive(); s != nil {
 		return s
 	}
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+
 	if len(f.order) == 0 {
 		return nil
 	}
@@ -697,17 +709,48 @@ func (f *Fleet) Primary() *Session {
 	return f.sessions[f.order[0]]
 }
 
-// SetPrimary chooses the primary session.
+// Primary returns a dynamically chosen session (any Live session, or else the
+// first session). No cluster is pinned as a special primary.
+func (f *Fleet) Primary() *Session {
+	return f.DefaultSession()
+}
+
+// SetPrimary validates that name is a member of the fleet. Clusters are equal
+// ephemeral members, so no cluster is pinned as primary.
 func (f *Fleet) SetPrimary(name ClusterName) error {
-	f.mx.Lock()
-	defer f.mx.Unlock()
+	f.mx.RLock()
+	defer f.mx.RUnlock()
 
 	if _, ok := f.sessions[name]; !ok {
 		return fmt.Errorf("unknown cluster %q", name)
 	}
-	f.primary = name
 
 	return nil
+}
+
+// Meta lazily unions API resource metadata across all currently Live sessions.
+// When no sessions are Live, it returns the static (non-discovered) entries.
+func (f *Fleet) Meta() *dao.Meta {
+	u := dao.NewMeta()
+	static := dao.MetaFor(nil)
+	for _, gvr := range static.AllGVRs() {
+		if res, err := static.MetaFor(gvr); err == nil {
+			u.RegisterMeta(gvr.String(), res)
+		}
+	}
+	for _, s := range f.Ready() {
+		sm := s.Meta()
+		for _, gvr := range sm.AllGVRs() {
+			if _, err := u.MetaFor(gvr); err == nil {
+				continue
+			}
+			if res, err := sm.MetaFor(gvr); err == nil {
+				u.RegisterMeta(gvr.String(), res)
+			}
+		}
+	}
+
+	return u
 }
 
 // Close closes every session, cancels any in-flight async dials, and waits for
@@ -718,7 +761,7 @@ func (f *Fleet) Close() {
 	for _, n := range f.order {
 		ss = append(ss, f.sessions[n])
 	}
-	f.order, f.sessions, f.servers, f.primary, f.closed = nil, make(map[ClusterName]*Session), make(map[string]ClusterName), "", true
+	f.order, f.sessions, f.servers, f.closed = nil, make(map[ClusterName]*Session), make(map[string]ClusterName), true
 	f.mx.Unlock()
 
 	f.endLife()

@@ -65,17 +65,15 @@ type fleetState struct {
 	groupPick groupChoice
 }
 
-// Fleet returns the clusters the app is connected to. The primary connection
-// is its first session.
+// Fleet returns the clusters the app is connected to.
 func (a *App) Fleet() *fleet.Fleet {
 	return a.fleet
 }
 
-// initFleet creates the fleet and adopts the primary connection and factory
-// as its first session. A connection that is not usable yet is not adopted: the
-// fleet stays empty, as k9s can run without a reachable cluster. In fleet mode
-// the configured primary is adopted all the same, as a failed member: it keeps
-// being the primary once it recovers, and actions on its rows fail clearly until then.
+// initFleet creates the fleet and adopts the initial connection and factory
+// as a regular ephemeral member. A connection that is not usable yet is not
+// adopted in single-cluster mode: the fleet stays empty, as k9s can run without
+// a reachable cluster.
 func (a *App) initFleet() {
 	conn := a.Conn()
 	a.fleet = fleet.New(conn.Config(), fleet.Options{
@@ -86,16 +84,13 @@ func (a *App) initFleet() {
 		OnReady:    a.activateSession,
 	})
 	if !conn.ConnectionOK() && !a.multiCluster() {
-		slog.Warn("Primary connection is not ready. Starting with an empty fleet")
+		slog.Warn("Initial connection is not ready. Starting with an empty fleet")
 		return
 	}
 	s, err := a.fleet.Adopt(conn, a.factory)
 	if err != nil {
-		slog.Error("Unable to adopt the primary connection", slogs.Error, err)
+		slog.Error("Unable to adopt initial connection", slogs.Error, err)
 		return
-	}
-	if err := a.fleet.SetPrimary(s.Name()); err != nil {
-		slog.Error("Unable to set the primary cluster", slogs.Error, err)
 	}
 	a.noteSeen(s.Name(), s.Health())
 }
@@ -121,12 +116,16 @@ func (a *App) isValidNS(ns string) bool {
 	return false
 }
 
-func (a *App) primarySession() *fleet.Session {
+func (a *App) defaultSession() *fleet.Session {
 	if a.fleet == nil {
 		return nil
 	}
 
-	return a.fleet.Primary()
+	return a.fleet.DefaultSession()
+}
+
+func (a *App) primarySession() *fleet.Session {
+	return a.defaultSession()
 }
 
 // factories returns the factory of every connected session, plus the app's own
@@ -230,14 +229,13 @@ func (a *App) refreshWhenDialed(ctx context.Context) {
 	}
 }
 
-// dialFleet connects the members that are not the primary and flashes a
-// summary. It returns an error only if ctx ended before dialing completed.
+// dialFleet connects all members in the selection (already-registered contexts
+// are skipped by Fleet.Dial) and flashes a summary. It returns an error only if
+// ctx ended before dialing completed.
 func (a *App) dialFleet(ctx context.Context) error {
 	sel := a.Config.FleetSelection()
-	primary := a.Conn().ActiveContext()
-	others := slices.DeleteFunc(slices.Clone(sel.Contexts), func(c string) bool { return c == primary })
 
-	err := a.fleet.Dial(ctx, others...)
+	err := a.fleet.Dial(ctx, sel.Contexts...)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -417,29 +415,33 @@ func (a *App) endCheck(n fleet.ClusterName) {
 	a.fleetMx.Unlock()
 }
 
-// goCheckFleet checks the non-primary sessions in the background.
-func (a *App) goCheckFleet(ctx context.Context) {
-	if a.fleet == nil || len(a.fleet.Sessions()) < 2 {
+// goCheckFleet checks the fleet sessions (except exclude, if non-nil) in the background.
+func (a *App) goCheckFleet(ctx context.Context, exclude *fleet.Session) {
+	if a.fleet == nil || len(a.fleet.Sessions()) == 0 {
 		return
 	}
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		a.checkFleet(ctx)
+		a.checkFleetExcept(ctx, exclude)
 	}()
 }
 
-// checkFleet health checks every session but the primary, concurrently, and
-// waits for them for a bounded time. A member that is slow keeps being checked
-// on its own, and is skipped by later rounds until it answers.
+// checkFleet health checks every session in the fleet concurrently.
 func (a *App) checkFleet(ctx context.Context) {
+	a.checkFleetExcept(ctx, nil)
+}
+
+// checkFleetExcept health checks every session (except exclude, if non-nil)
+// concurrently, and waits for them for a bounded time. A member that is slow
+// keeps being checked on its own, and is skipped by later rounds until it answers.
+func (a *App) checkFleetExcept(ctx context.Context, exclude *fleet.Session) {
 	if a.fleet == nil {
 		return
 	}
-	primary := a.fleet.Primary()
 	var round sync.WaitGroup
 	for _, s := range a.fleet.Sessions() {
-		if s == primary || !a.beginCheck(s.Name()) {
+		if s == exclude || !a.beginCheck(s.Name()) {
 			continue
 		}
 		round.Add(1)
