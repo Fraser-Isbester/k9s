@@ -188,7 +188,11 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 			field = h[c].Decorator(field)
 		}
 		if h[c].Align == tview.AlignLeft {
-			field = formatCell(field, v.pads[c])
+			if h.IsTimeCol(c) {
+				field = padAge(field, v.pads[c])
+			} else {
+				field = formatCell(field, v.pads[c])
+			}
 		}
 		if h[c].Clusters && !marked {
 			field = t.colorClusters(field)
@@ -221,6 +225,18 @@ func (t *Table) buildRow(r int, re *model1.RowEvent, h model1.Header, ns string,
 // time of their own: the age of the row is not theirs.
 func isAgeCol(h model1.Header, c int) bool {
 	return h.IsTimeCol(c) && strings.EqualFold(h[c].Name, "AGE")
+}
+
+// padAge pads a time cell to the width of its column but never cuts it: the
+// column is as wide as its fields were when the rows were rendered, and the
+// time told at paint time can be wider, as 1m30s is than 90s, or grow since.
+// The table widens the column to fit.
+func padAge(field string, width int) string {
+	if len(field) >= width || !IsASCII(field) {
+		return field
+	}
+
+	return Pad(field, width)
 }
 
 // refreshVisibleAges updates AGE cells for only the currently visible viewport
@@ -285,7 +301,7 @@ func (t *Table) refreshVisibleAges() {
 				formatted = hdr[ac.fieldIdx].Decorator(formatted)
 			}
 			if hdr[ac.fieldIdx].Align == tview.AlignLeft && ac.fieldIdx < len(v.pads) {
-				formatted = formatCell(formatted, v.pads[ac.fieldIdx])
+				formatted = padAge(formatted, v.pads[ac.fieldIdx])
 			}
 			if cell := t.GetCell(r, ac.visCol); cell != nil {
 				cell.SetText(formatted)
