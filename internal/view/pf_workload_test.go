@@ -6,6 +6,7 @@ package view
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
@@ -120,4 +121,27 @@ func TestShowPortForwardLeavesOutPodsTheRowDoesNotSelect(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The forwards of another pod are left out, though its name starts the same.
+func TestShowPortForwardListsThePodAlone(t *testing.T) {
+	e := newRouteEnv(t, withServices)
+	forwardWeb(t, e)
+	sessionOf(t, e, cB).Factory().AddForwarder(&holdingForward{
+		id: dao.PortForwardID("default/web-2", "c", "9092:80"), portMap: "9092:80", addr: "127.0.0.1",
+	})
+	b := e.browser(t, client.SvcGVR)
+	selectPath(t, b, pathOf(cB, "default/api"))
+
+	showPF(t, e, b)
+
+	pf := topBrowser(t, e)
+	defer pf.Stop()
+	loadRows(t, pf, 1)
+	assert.Never(t, func() bool {
+		pf.Refresh()
+
+		return len(rowIDs(pf)) != 1
+	}, time.Second, 50*time.Millisecond)
+	assert.Equal(t, []string{pathOf(cB, "default/web|c|9090:80")}, rowIDs(pf))
 }
