@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/duration"
 )
 
 type testPodRenderer struct{}
@@ -162,8 +163,14 @@ func TestRowFormatAge(t *testing.T) {
 	assert.Equal(t, "3m10s", r.FormatAge(base))
 	assert.Equal(t, "0s", model1.FormatDuration(0))
 	assert.Equal(t, "45s", model1.FormatDuration(45*time.Second))
-	assert.Equal(t, "2h5m", model1.FormatDuration(2*time.Hour+5*time.Minute))
+	assert.Equal(t, "125m", model1.FormatDuration(2*time.Hour+5*time.Minute))
 	assert.Equal(t, "4d", model1.FormatDuration(4*24*time.Hour))
+	assert.Equal(t, "0s", model1.FormatDuration(-time.Second))
+	// A painted age reads as the rendered one: 90s is not 1m30s, which is wider
+	// than the column the rendered ages measured.
+	for _, d := range []time.Duration{0, 45 * time.Second, 90 * time.Second, 190 * time.Second, 125 * time.Minute, 30 * time.Hour, 100 * 24 * time.Hour, 3 * 365 * 24 * time.Hour} {
+		assert.Equal(t, duration.HumanDuration(d), model1.FormatDuration(d), d)
+	}
 }
 
 // Ensure corev1/runtime imports stay valid if extended.
