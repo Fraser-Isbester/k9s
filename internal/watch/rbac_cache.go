@@ -45,6 +45,9 @@ func newRBACCache(ttl time.Duration) *rbacCache {
 	}
 }
 
+// rbacPruneAt is how many decisions are kept before the expired ones are let go.
+const rbacPruneAt = 512
+
 func makeRBACKey(ns string, gvr *client.GVR, name string, verbs []string) rbacKey {
 	return rbacKey{
 		ns:    ns,
@@ -69,6 +72,15 @@ func (c *rbacCache) get(k rbacKey) (allowed, ok bool) {
 
 func (c *rbacCache) set(k rbacKey, allowed bool) {
 	c.mx.Lock()
+	// The key names the object: without this, every short-lived pod looked at
+	// would stay for the life of the session.
+	if now := c.now(); len(c.entries) >= rbacPruneAt {
+		for key, e := range c.entries {
+			if !now.Before(e.expiresAt) {
+				delete(c.entries, key)
+			}
+		}
+	}
 	c.entries[k] = rbacEntry{
 		allowed:   allowed,
 		expiresAt: c.now().Add(c.ttl),

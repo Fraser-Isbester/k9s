@@ -277,6 +277,13 @@ func (b *promBackend) queryRange(ctx context.Context, q string, start, end time.
 	if b.err != nil {
 		return nil, nil, b.wrap(b.err)
 	}
+	// As an instant query is: a source of several clusters with no matchers
+	// to tell them apart would answer for all of them under the name of one.
+	if b.spec.Matchers == "" {
+		if _, _, err := b.run(ctx, 0, true); err != nil {
+			return nil, nil, b.wrap(err)
+		}
+	}
 	m, warns, err := b.q.client.Range(ctx, q, start, end, step)
 	if err != nil {
 		return nil, nil, b.wrap(err)

@@ -61,8 +61,8 @@ func (a *App) isFleet() bool {
 
 // resolve maps a possibly cluster qualified row path to the session that owns
 // it and the plain ns/name path. An unqualified path belongs to the current
-// context's session, or else to the only session there is: it never goes to
-// another cluster because the current one is unhealthy. An unknown cluster, or
+// context's session and to no other: it never goes to another cluster because
+// the current one is unhealthy or gone. An unknown cluster, or
 // a session that has no connection, is an error, and so is a group row, see
 // client.GroupRowError.
 func (a *App) resolve(path string) (*fleet.Session, string, error) {
@@ -79,12 +79,7 @@ func (a *App) resolve(path string) (*fleet.Session, string, error) {
 	var s *fleet.Session
 	if cluster == "" {
 		if s = a.currentSession(); s == nil {
-			// A fleet of one has no other cluster this could be mistaken for.
-			if ss := a.fleet.Sessions(); len(ss) == 1 {
-				s = ss[0]
-			} else {
-				return nil, plain, errNoSession
-			}
+			return nil, plain, errNoSession
 		}
 	} else {
 		var ok bool

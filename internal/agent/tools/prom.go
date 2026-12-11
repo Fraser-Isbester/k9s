@@ -369,17 +369,17 @@ func (r *Registry) summarizeClusterMetrics(ctx context.Context, sess *fleet.Sess
 	}
 
 	ms := client.DialMetrics(sess.Conn())
-	st := ms.Status()
-	sum.MetricsSource = st.Short()
-	if st.Err != nil {
-		sum.Error = st.Err.Error()
-	}
-
 	upQuery := "up"
 	if scope := promScope(sess); scope != "" {
 		upQuery = "up{" + scope + "}"
 	}
 	vec, err := ms.Query(qctx, upQuery)
+	// Read after the query, which is what settles it.
+	st := ms.Status()
+	sum.MetricsSource = st.Short()
+	if st.Err != nil {
+		sum.Error = st.Err.Error()
+	}
 	switch {
 	case err == nil:
 		up, total := 0, len(vec)

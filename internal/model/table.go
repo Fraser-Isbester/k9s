@@ -349,7 +349,18 @@ func (t *Table) publishSnapshot(ver uint64, data *model1.TableData, statuses []C
 func (t *Table) publishStatus() {
 	cur := t.snap.Load()
 	statuses := t.ClusterStatuses()
-	if cur == nil || len(statuses) == 0 {
+	if cur == nil {
+		return
+	}
+	if len(statuses) == 0 {
+		// A table of one cluster that was marked syncing for a change that
+		// moved no row, a sort say, has no rows to publish to settle it.
+		if cur.SyncStatus.Syncing {
+			next := *cur
+			next.SyncStatus.Syncing, next.UpdatedAt = false, time.Now()
+			t.snap.Store(&next)
+			t.maybeFireSyncStatus(next.SyncStatus)
+		}
 		return
 	}
 	now := time.Now()
@@ -499,7 +510,8 @@ func (t *Table) refresh(ctx context.Context, force bool) error {
 		return nil
 	}
 	data := t.Peek()
-	t.publishSnapshot(t.version.Load(), data, t.ClusterStatuses(), false)
+	// The snapshot keeps a fork of its own: the listeners decorate theirs.
+	t.publishSnapshot(t.version.Load(), data.Fork(), t.ClusterStatuses(), false)
 	if data.RowCount() == 0 {
 		t.fireNoData(data)
 	} else {

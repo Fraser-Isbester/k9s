@@ -399,7 +399,7 @@ func (f *Factory) ForResource(ns string, gvr *client.GVR) (informers.GenericInfo
 	// everywhere says nothing of secrets, whose cluster-wide informer would be
 	// refused and stay empty.
 	if ns != client.BlankNamespace {
-		if allowed, err := f.canI(client.BlankNamespace, gvr, "", client.ListAccess); err == nil && allowed {
+		if allowed, err := f.canI(client.BlankNamespace, gvr, "", client.MonitorAccess); err == nil && allowed {
 			ns = client.BlankNamespace
 		}
 	}
