@@ -61,6 +61,29 @@ func TestListWhole(t *testing.T) {
 		assert.Equal(t, 2, n)
 	})
 
+	t.Run("a cache replaced after the wait is waited for as well", func(t *testing.T) {
+		f, n := &cacheFactory{}, 0
+		f.read.Store(true)
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			f.synced.Store(true)
+		}()
+		_, err := listWhole(context.Background(), f, client.PodGVR, "", func() ([]runtime.Object, error) {
+			n++
+			if n == 2 {
+				// The cache waited for was stopped: this read made a new one.
+				f.synced.Store(false)
+				go func() {
+					time.Sleep(30 * time.Millisecond)
+					f.synced.Store(true)
+				}()
+			}
+			return nil, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3, n)
+	})
+
 	t.Run("a cache that never syncs is refused", func(t *testing.T) {
 		f := &cacheFactory{}
 		f.read.Store(true)

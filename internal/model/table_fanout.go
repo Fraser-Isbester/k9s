@@ -692,21 +692,23 @@ var errNotSynced = errors.New("the cluster is still loading")
 // long as the listing may take, and read again. What is read from no cache is
 // as whole as it gets.
 func listWhole(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string, list func() ([]runtime.Object, error)) ([]runtime.Object, error) {
-	// Asked before the read: a cache that syncs while it is read was not read
-	// whole, and would pass for synced if asked only after.
-	_, whole := readState(f, gvr, ns)
-	oo, err := list()
-	if err != nil {
-		return nil, err
+	for {
+		// Asked before the read: a cache that syncs while it is read was not
+		// read whole, and would pass for synced if asked only after.
+		_, whole := readState(f, gvr, ns)
+		oo, err := list()
+		if err != nil {
+			return nil, err
+		}
+		if read, synced := readState(f, gvr, ns); !read || whole && synced {
+			return oo, nil
+		}
+		// Every read is held to this, the one after the wait too: its cache
+		// may be a new one, made after the one waited for was stopped.
+		if !awaitCache(ctx, f, gvr, ns) {
+			return nil, errNotSynced
+		}
 	}
-	if read, synced := readState(f, gvr, ns); !read || whole && synced {
-		return oo, nil
-	}
-	if !awaitCache(ctx, f, gvr, ns) {
-		return nil, errNotSynced
-	}
-
-	return list()
 }
 
 // readState tells if a listing of ns read the resource from a cache, and if
