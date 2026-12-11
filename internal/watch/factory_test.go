@@ -145,7 +145,7 @@ func TestStoppedInformerIsNotNotedAsRead(t *testing.T) {
 
 // readSynced tells if nothing read of the resource in ns is still filling.
 func readSynced(f *Factory, ns string) bool {
-	read, synced := f.ReadState(client.RsGVR, ns)
+	cache, synced := f.ReadState(client.RsGVR, ns)
 
-	return !read || synced
+	return cache == nil || synced
 }

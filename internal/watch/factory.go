@@ -211,19 +211,23 @@ func (f *Factory) noteRead(gvr *client.GVR, ns string, inf informers.GenericInfo
 	return true
 }
 
-// ReadState tells if List read the resource in ns from a cache, and if that
-// cache is synced now. Other namespaces are not asked: one that cannot fill
-// says nothing of this one. It creates no informer, unlike HasSynced, and so
-// can be asked of a resource that has none.
-func (f *Factory) ReadState(gvr *client.GVR, ns string) (read, synced bool) {
+// ReadState names the cache the last List of the resource in ns read from,
+// nil when there is none, and tells if it is synced now. The name is the same
+// for as long as the cache is: one made anew has another. Other namespaces are
+// not asked: one that cannot fill says nothing of this one. It creates no
+// informer, unlike HasSynced, and so can be asked of a resource that has none.
+func (f *Factory) ReadState(gvr *client.GVR, ns string) (read any, synced bool) {
 	if client.IsAllNamespace(ns) {
 		ns = client.BlankNamespace
 	}
 	f.mx.RLock()
 	defer f.mx.RUnlock()
 	inf, ok := f.reads[readKey{gvr: gvr.String(), ns: ns}]
+	if !ok {
+		return nil, false
+	}
 
-	return ok, ok && inf.Informer().HasSynced()
+	return inf, inf.Informer().HasSynced()
 }
 
 // HasSynced checks if given informer is up to date.

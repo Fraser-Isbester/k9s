@@ -5,7 +5,7 @@ package model
 
 import (
 	"context"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,69 +16,89 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// cacheFactory is a factory whose cache state is set by the test.
+// cacheFactory is a factory whose cache state is set by the test: cache names
+// the cache read from, zero when there is none.
 type cacheFactory struct {
 	dao.Factory
-	read, synced atomic.Bool
+	mx     sync.Mutex
+	cache  int
+	synced bool
 }
 
-func (f *cacheFactory) ReadState(*client.GVR, string) (read, synced bool) {
-	return f.read.Load(), f.synced.Load()
+func (f *cacheFactory) set(cache int, synced bool) {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	f.cache, f.synced = cache, synced
+}
+
+func (f *cacheFactory) ReadState(*client.GVR, string) (cache any, synced bool) {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	if f.cache == 0 {
+		return nil, false
+	}
+
+	return f.cache, f.synced
 }
 
 func TestListWhole(t *testing.T) {
-	t.Run("no cache is read once", func(t *testing.T) {
-		f, n := &cacheFactory{}, 0
-		_, err := listWhole(context.Background(), f, client.PodGVR, "", func() ([]runtime.Object, error) {
+	lists := func(f *cacheFactory, during func(n int)) (int, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var n int
+		_, err := listWhole(ctx, f, client.PodGVR, "", func() ([]runtime.Object, error) {
 			n++
+			if during != nil {
+				during(n)
+			}
 			return nil, nil
 		})
+
+		return n, err
+	}
+
+	t.Run("no cache is read once", func(t *testing.T) {
+		n, err := lists(&cacheFactory{}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 	})
 
 	t.Run("a synced cache is read once", func(t *testing.T) {
-		f, n := &cacheFactory{}, 0
-		f.read.Store(true)
-		f.synced.Store(true)
-		_, err := listWhole(context.Background(), f, client.PodGVR, "", func() ([]runtime.Object, error) {
-			n++
-			return nil, nil
-		})
+		f := &cacheFactory{}
+		f.set(1, true)
+		n, err := lists(f, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 	})
 
 	t.Run("a cache that syncs during the read is read again", func(t *testing.T) {
-		f, n := &cacheFactory{}, 0
-		_, err := listWhole(context.Background(), f, client.PodGVR, "", func() ([]runtime.Object, error) {
-			n++
-			f.read.Store(true)
-			f.synced.Store(true)
-			return nil, nil
+		f := &cacheFactory{}
+		n, err := lists(f, func(int) { f.set(1, true) })
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+	})
+
+	t.Run("a cache made anew during the read is read again, synced or not", func(t *testing.T) {
+		f := &cacheFactory{}
+		f.set(1, true)
+		n, err := lists(f, func(n int) {
+			if n == 1 {
+				f.set(2, true)
+			}
 		})
 		require.NoError(t, err)
 		assert.Equal(t, 2, n)
 	})
 
-	t.Run("a cache replaced after the wait is waited for as well", func(t *testing.T) {
-		f, n := &cacheFactory{}, 0
-		f.read.Store(true)
-		go func() {
-			time.Sleep(30 * time.Millisecond)
-			f.synced.Store(true)
-		}()
-		_, err := listWhole(context.Background(), f, client.PodGVR, "", func() ([]runtime.Object, error) {
-			n++
-			if n == 2 {
-				// The cache waited for was stopped: this read made a new one.
-				f.synced.Store(false)
-				go func() {
-					time.Sleep(30 * time.Millisecond)
-					f.synced.Store(true)
-				}()
+	t.Run("a cache forgotten during the read is read again", func(t *testing.T) {
+		f := &cacheFactory{}
+		f.set(1, true)
+		n, err := lists(f, func(n int) {
+			if n == 1 {
+				f.set(0, false)
+			} else {
+				f.set(2, true)
 			}
-			return nil, nil
 		})
 		require.NoError(t, err)
 		assert.Equal(t, 3, n)
@@ -86,7 +106,7 @@ func TestListWhole(t *testing.T) {
 
 	t.Run("a cache that never syncs is refused", func(t *testing.T) {
 		f := &cacheFactory{}
-		f.read.Store(true)
+		f.set(1, false)
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		_, err := listWhole(ctx, f, client.PodGVR, "", func() ([]runtime.Object, error) { return nil, nil })

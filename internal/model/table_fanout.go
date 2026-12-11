@@ -693,32 +693,33 @@ var errNotSynced = errors.New("the cluster is still loading")
 // as whole as it gets.
 func listWhole(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string, list func() ([]runtime.Object, error)) ([]runtime.Object, error) {
 	for {
-		// Asked before the read: a cache that syncs while it is read was not
-		// read whole, and would pass for synced if asked only after.
-		_, whole := readState(f, gvr, ns)
+		// Asked before the read as well as after: only a cache that was synced
+		// before it, and is the same one after, was read whole. One that
+		// synced meanwhile was not, nor one made anew under the read, its
+		// predecessor stopped.
+		before, whole := readState(f, gvr, ns)
 		oo, err := list()
 		if err != nil {
 			return nil, err
 		}
-		if read, synced := readState(f, gvr, ns); !read || whole && synced {
+		after, _ := readState(f, gvr, ns)
+		if after == before && (after == nil || whole) {
 			return oo, nil
 		}
-		// Every read is held to this, the one after the wait too: its cache
-		// may be a new one, made after the one waited for was stopped.
 		if !awaitCache(ctx, f, gvr, ns) {
 			return nil, errNotSynced
 		}
 	}
 }
 
-// readState tells if a listing of ns read the resource from a cache, and if
-// that cache is synced.
-func readState(f dao.Factory, gvr *client.GVR, ns string) (read, synced bool) {
+// readState names the cache a listing of ns read the resource from, nil when
+// it read from none, and tells if that cache is synced.
+func readState(f dao.Factory, gvr *client.GVR, ns string) (cache any, synced bool) {
 	s, ok := f.(interface {
-		ReadState(gvr *client.GVR, ns string) (bool, bool)
+		ReadState(gvr *client.GVR, ns string) (any, bool)
 	})
 	if !ok {
-		return false, false
+		return nil, false
 	}
 
 	return s.ReadState(gvr, ns)
@@ -729,7 +730,10 @@ func awaitCache(ctx context.Context, f dao.Factory, gvr *client.GVR, ns string) 
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if read, synced := readState(f, gvr, ns); !read || synced {
+		if ctx.Err() != nil {
+			return false
+		}
+		if cache, synced := readState(f, gvr, ns); cache == nil || synced {
 			return true
 		}
 		select {
