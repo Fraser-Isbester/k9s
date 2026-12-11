@@ -20,26 +20,6 @@ func TestMetaFor(t *testing.T) {
 		err error
 		e   metav1.APIResource
 	}{
-		"xray-gvr": {
-			gvr: client.XGVR,
-			e: metav1.APIResource{
-				Name:         "xrays",
-				Kind:         "XRays",
-				SingularName: "xray",
-				Categories:   []string{k9sCat},
-			},
-		},
-
-		"xray": {
-			gvr: client.NewGVR("xrays"),
-			e: metav1.APIResource{
-				Name:         "xrays",
-				Kind:         "XRays",
-				SingularName: "xray",
-				Categories:   []string{k9sCat},
-			},
-		},
-
 		"policy": {
 			gvr: client.NewGVR("policy"),
 			e: metav1.APIResource{

@@ -33,9 +33,7 @@ func TestResourceMetaFreshInstances(t *testing.T) {
 		})
 	}
 
-	// Tree renderers may be zero-sized, so pointer identity is not comparable.
 	a := resourceMeta(client.PodGVR)
 	assert.IsType(t, &dao.Pod{}, a.DAO)
 	assert.IsType(t, render.NewPod(), a.Renderer)
-	assert.NotNil(t, a.TreeRenderer)
 }

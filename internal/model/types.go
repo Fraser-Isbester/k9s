@@ -139,14 +139,8 @@ type Describer interface {
 	Describe(client client.Connection, gvr, path string) (string, error)
 }
 
-// TreeRenderer represents an xray node.
-type TreeRenderer interface {
-	Render(ctx context.Context, ns string, o any) error
-}
-
 // ResourceMeta represents model info about a resource.
 type ResourceMeta struct {
-	DAO          dao.Accessor
-	Renderer     model1.Renderer
-	TreeRenderer TreeRenderer
+	DAO      dao.Accessor
+	Renderer model1.Renderer
 }

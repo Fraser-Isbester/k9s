@@ -99,15 +99,6 @@ func (c *Command) Reset(path string, nuke bool) error {
 	return nil
 }
 
-var allowedCmds = sets.New[*client.GVR](
-	client.PodGVR,
-	client.SvcGVR,
-	client.DpGVR,
-	client.DsGVR,
-	client.StsGVR,
-	client.RsGVR,
-)
-
 func (c *Command) contextCmd(p *cmd.Interpreter, pushCmd bool) error {
 	ct, ok := p.ContextArg()
 	if !ok {

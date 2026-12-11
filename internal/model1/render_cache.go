@@ -200,16 +200,6 @@ func scanTimeCols(h Header) (ageIdx int, other bool) {
 	return ageIdx, other
 }
 
-func (h Header) hasVS() bool {
-	for i := range h {
-		if h[i].VS {
-			return true
-		}
-	}
-
-	return false
-}
-
 // renderKeyOf names an object and the version of it that is rendered.
 func renderKeyOf(o runtime.Object) (id string, k RenderKey, ok bool) {
 	switch v := o.(type) {

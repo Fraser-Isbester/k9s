@@ -163,7 +163,7 @@ func (e *Env) listWorkloads(ctx context.Context, members []Member, kinds []strin
 // listCluster lists the workloads of the kinds, the namespaces they live in
 // and the autoscalers that target them, within the context deadline. A listing
 // that outlives the deadline is left to finish on its own and its result dropped.
-func (e *Env) listCluster(ctx context.Context, m *Member, kinds []string, ns string) ([]*unstructured.Unstructured, error) {
+func (*Env) listCluster(ctx context.Context, m *Member, kinds []string, ns string) ([]*unstructured.Unstructured, error) {
 	type result struct {
 		oo  []*unstructured.Unstructured
 		err error
@@ -305,7 +305,7 @@ func DiffOf(ctx context.Context, e *Env, gvr *client.GVR, fqn string) (string, e
 
 // getFrom reads a workload of a cluster, within the context deadline. A workload
 // the cluster does not hold is no error: it yields nil.
-func (e *Env) getFrom(ctx context.Context, m *Member, gvr *client.GVR, fqn string) (*unstructured.Unstructured, error) {
+func (*Env) getFrom(ctx context.Context, m *Member, gvr *client.GVR, fqn string) (*unstructured.Unstructured, error) {
 	type result struct {
 		o   *unstructured.Unstructured
 		err error

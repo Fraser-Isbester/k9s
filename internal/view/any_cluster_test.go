@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -44,16 +43,6 @@ func TestServiceAccountPolicyRoutesToRowCluster(t *testing.T) {
 	assert.Nil(t, sav.(*ServiceAccount).policyCmd(nil))
 	eventually(t, "refusal", func() bool { return e.flashed(`cluster "beta" is unreachable`) })
 	assert.Len(t, e.app.Content.Stack.Flatten(), depth)
-}
-
-func svcObject(name string) *unstructured.Unstructured {
-	svc := fakecluster.NewObject("v1", "Service", "default", name)
-	svc.Object["spec"] = map[string]any{
-		"type":  "NodePort",
-		"ports": []any{map[string]any{"port": int64(80), "nodePort": int64(30080), "protocol": "TCP"}},
-	}
-
-	return svc
 }
 
 func TestSanitizeRefusals(t *testing.T) {

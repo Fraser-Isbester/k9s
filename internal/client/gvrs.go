@@ -57,14 +57,9 @@ var (
 	CtGVR  = NewGVR("contexts")
 	FlGVR  = NewGVR("fleets")
 	RefGVR = NewGVR("references")
-	PuGVR  = NewGVR("pulses")
-	ScnGVR = NewGVR("scans")
 	DirGVR = NewGVR("dirs")
 	PfGVR  = NewGVR("portforwards")
-	SdGVR  = NewGVR("screendumps")
-	BeGVR  = NewGVR("benchmarks")
 	AliGVR = NewGVR("aliases")
-	XGVR   = NewGVR("xrays")
 	HlpGVR = NewGVR("help")
 	QGVR   = NewGVR("quit")
 
@@ -100,19 +95,14 @@ var reservedGVRs = sets.New(
 	CtGVR,
 	FlGVR,
 	RefGVR,
-	PuGVR,
-	ScnGVR,
 	DirGVR,
 	PfGVR,
-	SdGVR,
-	BeGVR,
 	AliGVR,
 	MeshGVR,
 	DriftGVR,
 	TrafficGVR,
 	FlowGVR,
 	GpuGVR,
-	XGVR,
 	HlpGVR,
 	QGVR,
 	HmGVR,

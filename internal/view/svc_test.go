@@ -126,15 +126,6 @@ func init() {
 		Verbs:        []string{"get", "list", "watch", "delete"},
 		Categories:   []string{"k9s"},
 	})
-
-	dao.MetaFor(nil).RegisterMeta(client.SdGVR.String(), &metav1.APIResource{
-		Name:         "screendumps",
-		SingularName: "screendump",
-		Namespaced:   true,
-		Kind:         "ScreenDumps",
-		Verbs:        []string{"get", "list", "watch", "delete"},
-		Categories:   []string{"k9s"},
-	})
 	dao.MetaFor(nil).RegisterMeta(client.StsGVR.String(), &metav1.APIResource{
 		Name:         "statefulsets",
 		SingularName: "statefulset",
@@ -175,7 +166,7 @@ func TestServiceNew(t *testing.T) {
 	require.NoError(t, s.Init(makeCtx(t)))
 	assert.Equal(t, "Services", s.Name())
 	hh := s.Hints()
-	assert.Len(t, hh, 14)
+	assert.Len(t, hh, 13)
 	for _, h := range hh {
 		if h.Mnemonic == "Shift-I" {
 			assert.False(t, h.Visible, "outside a fleet, the key of the flow view has no hint")
