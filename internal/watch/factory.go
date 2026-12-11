@@ -144,12 +144,10 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 	if client.IsAllNamespace(ns) {
 		ns = client.BlankNamespace
 	}
-	inf, err := f.CanForResource(ns, gvr, client.ListAccess)
+	inf, err := f.readInformer(gvr, ns)
 	if err != nil {
 		return nil, err
 	}
-
-	f.noteRead(gvr, ns, inf)
 
 	// Sampled before reading: a cache that syncs meanwhile has not been read
 	// whole, and its answer must not pass for the synced one.
@@ -174,29 +172,58 @@ func (f *Factory) List(gvr *client.GVR, ns string, wait bool, lbls labels.Select
 // readKey names what a List read.
 type readKey struct{ gvr, ns string }
 
-func (f *Factory) noteRead(gvr *client.GVR, ns string, inf informers.GenericInformer) {
-	k := readKey{gvr: gvr.String(), ns: ns}
-	f.mx.Lock()
-	defer f.mx.Unlock()
-	if f.reads == nil {
-		f.reads = make(map[readKey]informers.GenericInformer)
-	}
-	f.reads[k] = inf
-}
+// readTries bounds how often a read is taken again after its informer was
+// stopped under it.
+const readTries = 3
 
-// ReadSynced tells if every cache List read the resource from is synced. It
-// is true of a resource that was never listed: it creates no informer, unlike
-// HasSynced, and so can be asked of a resource that has none.
-func (f *Factory) ReadSynced(gvr *client.GVR) bool {
-	f.mx.RLock()
-	defer f.mx.RUnlock()
-	for k, inf := range f.reads {
-		if k.gvr == gvr.String() && !inf.Informer().HasSynced() {
-			return false
+// readInformer returns the informer a listing of ns reads, noted as read. An
+// informer that a termination or an eviction stopped between its making and
+// its noting is not noted: it would never sync, and hold every later listing
+// back. The read is taken again, from an informer that lives.
+func (f *Factory) readInformer(gvr *client.GVR, ns string) (informers.GenericInformer, error) {
+	for range readTries {
+		gen := f.gen.Load()
+		inf, err := f.CanForResource(ns, gvr, client.ListAccess)
+		if err != nil {
+			return nil, err
+		}
+		if f.noteRead(gvr, ns, inf, gen) {
+			return inf, nil
 		}
 	}
 
+	return nil, errTerminated
+}
+
+// noteRead records the informer a listing read, unless informers were stopped
+// since gen was taken. Both happen under mx, so the two cannot interleave.
+func (f *Factory) noteRead(gvr *client.GVR, ns string, inf informers.GenericInformer, gen uint64) bool {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+	if f.gen.Load() != gen {
+		return false
+	}
+	if f.reads == nil {
+		f.reads = make(map[readKey]informers.GenericInformer)
+	}
+	f.reads[readKey{gvr: gvr.String(), ns: ns}] = inf
+
 	return true
+}
+
+// ReadSynced tells if the cache the last List of the resource in ns read from
+// is synced. Other namespaces are not asked: one that cannot fill says nothing
+// of this one. It is true of what was never listed: it creates no informer,
+// unlike HasSynced, and so can be asked of a resource that has none.
+func (f *Factory) ReadSynced(gvr *client.GVR, ns string) bool {
+	if client.IsAllNamespace(ns) {
+		ns = client.BlankNamespace
+	}
+	f.mx.RLock()
+	defer f.mx.RUnlock()
+	inf, ok := f.reads[readKey{gvr: gvr.String(), ns: ns}]
+
+	return !ok || inf.Informer().HasSynced()
 }
 
 // HasSynced checks if given informer is up to date.
