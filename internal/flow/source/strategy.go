@@ -48,7 +48,10 @@ type choiceKey struct {
 type choice struct {
 	tier int
 	why  string
-	at   time.Time
+	// answered is set when a tier was asked and holds no series of the
+	// service, as against there being none to ask: see flow.Sample.NoSeries.
+	answered bool
+	at       time.Time
 }
 
 func (s *Strategy) now() time.Time {
@@ -105,7 +108,10 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 	k := choiceKey{t.Cluster.Name, t.Service}
 	if c, ok := s.recall(k); ok {
 		if c.tier < 0 {
-			return noData(&t, flow.BasisNone, "", c.why)
+			smp := noData(&t, flow.BasisNone, "", c.why)
+			smp.NoSeries = c.answered
+
+			return smp
 		}
 
 		return s.Tiers[c.tier].Sample(ctx, t)
@@ -177,11 +183,17 @@ func (s *Strategy) Sample(ctx context.Context, t Target) flow.Sample { //nolint:
 		return noData(&t, flow.BasisNone, "", reason)
 	}
 
+	// A tier that was probed and said it has no series did answer. Here, and
+	// in a probe that is remembered, that is the only way to have one.
 	reason := strings.Join(why, "; ")
+	answered := len(why) > 0
 	if reason == "" {
 		reason = "no metrics source"
 	}
-	s.remember(k, choice{tier: -1, why: reason})
+	s.remember(k, choice{tier: -1, why: reason, answered: answered})
 
-	return noData(&t, flow.BasisNone, "", reason)
+	smp := noData(&t, flow.BasisNone, "", reason)
+	smp.NoSeries = answered
+
+	return smp
 }

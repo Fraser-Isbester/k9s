@@ -110,6 +110,9 @@ type Lane struct {
 	P99     Measure // milliseconds
 	Pods    []PodCell
 	History []Measure // oldest first; missing is a gap, not a zero bar
+	// NoSeries is set on a LaneNoData lane whose source answered and holds no
+	// series of the service: see Sample.NoSeries.
+	NoSeries bool
 }
 
 // SourceKind says what the From of a Flow names. A name that is not a member
@@ -167,6 +170,9 @@ type Snapshot struct {
 	Service  ServiceRef
 	At       time.Time
 	Interval time.Duration
+	// HistoryCap is the readings the history of a lane holds when it is full:
+	// the history of a view that was just opened has fewer.
+	HistoryCap int
 	// Window is the shortest window of the rates the lanes show, WindowMax the
 	// longest: they differ when sources of the fleet read with windows of
 	// their own.
@@ -195,6 +201,13 @@ type Sample struct {
 	// Window is the window of the rates the sample holds. It is zero when the
 	// sample does not tell, which is the window that was configured.
 	Window time.Duration
+	// NoSeries is set, on a LaneNoData sample only, when the metrics source of
+	// the cluster answered and holds no series of the service: what a cluster
+	// says once its pods are gone, or when it never had the service. That is
+	// an observed zero, the cluster carries none of it. A cluster with no
+	// source to ask says LaneNoData too, and does not set it: that one has
+	// said nothing. Only the source that answers sets it.
+	NoSeries bool
 
 	// Inbound is requests per second by source mesh ID. An empty non-nil map
 	// is an observed idle service; nil means it was not queried.

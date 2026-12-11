@@ -69,3 +69,17 @@ func TestRingMinimumCapacity(t *testing.T) {
 	r.Push(Some(2))
 	assert.Equal(t, []float64{2}, vals(r.Last(9)))
 }
+
+func TestRingReset(t *testing.T) {
+	r := NewRing(3)
+	for i := range 5 {
+		r.Push(Some(float64(i)))
+	}
+
+	r.Reset()
+
+	assert.Zero(t, r.Len())
+	assert.Empty(t, r.Last(3))
+	r.Push(Some(9))
+	assert.Equal(t, []Measure{Some(9)}, r.Last(3))
+}

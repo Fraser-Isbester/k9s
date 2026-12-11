@@ -317,3 +317,40 @@ func TestStrategyOverIstioUnboundPrometheusIsNoData(t *testing.T) {
 	assert.Equal(t, "no Prometheus reachable for this cluster (tried: k9s.metrics: none bound, discovery off)", got.Reason)
 	assert.Equal(t, before, q.count(), "the source that was unbound is not queried")
 }
+
+// A tier that was asked and holds no series has answered: the service is not
+// carried there. A cluster with no tier to ask has said nothing.
+func TestStrategyTellsASourceThatAnsweredNothingFromNoSource(t *testing.T) {
+	answered := &source.Strategy{Tiers: []source.Source{&tier{basis: flow.BasisRequests, why: "no istio_requests_total for this service"}}}
+	got := answered.Sample(context.Background(), target())
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.True(t, got.NoSeries)
+
+	// The same, from what it remembered.
+	got = answered.Sample(context.Background(), target())
+	assert.Equal(t, flow.LaneNoData, got.State)
+	assert.True(t, got.NoSeries)
+
+	gone := &source.Strategy{Tiers: []source.Source{&tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "k9s.metrics: none bound"}}}}
+	for range 2 {
+		got = gone.Sample(context.Background(), target())
+		assert.Equal(t, flow.LaneNoData, got.State)
+		assert.False(t, got.NoSeries, "no Prometheus is not a service that carries nothing")
+	}
+
+	none := &source.Strategy{}
+	got = none.Sample(context.Background(), target())
+	assert.False(t, got.NoSeries)
+}
+
+// One tier that is not there does not make the answer of the next one less of an answer.
+func TestStrategyAnswerOfALaterTierCounts(t *testing.T) {
+	s := &source.Strategy{Tiers: []source.Source{
+		&tier{basis: flow.BasisRequests, err: &source.Unreachable{Tried: "gmp: not on GKE"}},
+		&tier{basis: flow.BasisRequests, why: "no istio_requests_total for this service"},
+	}}
+
+	got := s.Sample(context.Background(), target())
+
+	assert.True(t, got.NoSeries)
+}

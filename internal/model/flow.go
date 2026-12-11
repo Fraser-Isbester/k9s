@@ -689,6 +689,8 @@ type flowLane struct {
 	have  bool
 	good  *flow.Sample
 	ring  *flow.Ring
+	// ringBasis is the basis of the figures in the ring, none before there are any.
+	ringBasis flow.Basis
 }
 
 // samplerGen tells what a sampler of a lane was made for.
@@ -964,11 +966,24 @@ func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfte
 		staleAfter = 4 * l.f.spec.Interval
 	}
 
+	// What is pushed to the history, which the chart through time reads (see
+	// flow.Snapshot.Split): a figure only when the lane was read, a gap when
+	// it was not, whatever the reason. The one exception is a source that
+	// answered and holds no series of the service, which is a zero: the
+	// service carries nothing there.
 	shown, point := *s, flow.Measure{}
 	switch s.State {
 	case flow.LaneLive:
 		g := *s
 		l.good, point = &g, s.Load()
+		if point.Known() {
+			// Figures of another basis are not figures of this one: what was
+			// kept would be plotted as if it was.
+			if l.ringBasis != flow.BasisNone && l.ringBasis != s.Basis {
+				l.ring.Reset()
+			}
+			l.ringBasis = s.Basis
+		}
 	case flow.LanePending:
 		shown = l.pendingLocked(s, now, staleAfter)
 	case flow.LaneStale:
@@ -980,6 +995,11 @@ func (l *flowLane) apply(cl FlowCluster, s *flow.Sample, epoch uint64, staleAfte
 		}
 		g := *s
 		l.good = &g
+	case flow.LaneNoData:
+		l.good = nil
+		if s.NoSeries {
+			point = flow.Some(0)
+		}
 	default:
 		l.good = nil
 	}

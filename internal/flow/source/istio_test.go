@@ -379,3 +379,35 @@ func TestIstioUnscopedSampleIsRefusedWhenTheServiceIsOnSeveralClusters(t *testin
 	assert.Equal(t, flow.LaneLive, s.State)
 	assert.Len(t, q.queries, 4)
 }
+
+// The source answered, and holds no series of the service: it carries nothing
+// there. That is not what a cluster with nothing to ask says.
+func TestIstioNoSeriesIsAnAnswerOfTheSource(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+	q.on(prom.TrafficInbound(spec.Metrics, sel(&tg), spec.Window), reply{vec: prom.Vector{}})
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	assert.True(t, s.NoSeries)
+}
+
+func TestIstioWithoutPrometheusHasNotAnswered(t *testing.T) {
+	tg := target()
+	tg.HasProm = false
+
+	s := newIstio(newQuerier()).Sample(context.Background(), tg)
+
+	require.Equal(t, flow.LaneNoData, s.State)
+	assert.False(t, s.NoSeries, "nothing was asked, so nothing was said")
+}
+
+func TestIstioThatReadsHasNoNoSeries(t *testing.T) {
+	tg := target()
+	q := meshed(&tg)
+
+	s := newIstio(q).Sample(context.Background(), tg)
+
+	require.Equal(t, flow.LaneLive, s.State)
+	assert.False(t, s.NoSeries)
+}

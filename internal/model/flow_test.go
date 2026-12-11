@@ -1314,3 +1314,78 @@ func waitFor(d time.Duration, ok func() bool) bool {
 
 	return ok()
 }
+
+// A source that answered that it holds no series says the service carries
+// nothing there: the history records a zero, the figure of a cluster that has
+// drained. A cluster that has no source to ask records a gap, as it always did.
+func TestFlowHistoryOfNoDataIsZeroOnlyWhereTheSourceAnswered(t *testing.T) {
+	a, b := newFakeCluster("alpha", "web-1"), newFakeCluster("bravo", "web-2")
+	var drained atomic.Bool
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if drained.Load() {
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisRequests, State: flow.LaneNoData, NoSeries: true, Reason: "no istio_requests_total in the window"}
+		}
+
+		return liveSample(&t, 7)
+	}
+	b.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if drained.Load() {
+			return flow.Sample{Cluster: t.Cluster, State: flow.LaneNoData, Reason: "no Prometheus reachable for this cluster (tried: none)"}
+		}
+
+		return liveSample(&t, 3)
+	}
+	e := newFlowEnv(t, a, b)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool {
+		return lane(s, "alpha").State == flow.LaneLive && lane(s, "bravo").State == flow.LaneLive
+	})
+
+	drained.Store(true)
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	s := e.settleUntil(func(s *flow.Snapshot) bool {
+		return lane(s, "alpha").State == flow.LaneNoData && lane(s, "bravo").State == flow.LaneNoData
+	})
+
+	la, lb := lane(&s, "alpha"), lane(&s, "bravo")
+	assert.True(t, la.NoSeries)
+	assert.False(t, lb.NoSeries)
+	assert.Equal(t, flow.Some(0), la.History[len(la.History)-1], "drained: nothing flows there")
+	assert.False(t, lb.History[len(lb.History)-1].Known(), "no source: nothing is known")
+
+	sp := s.SplitByCluster()
+	assert.Empty(t, sp.Bands[0].Unread)
+	assert.Equal(t, flow.StatusDrained, sp.Bands[0].Status())
+	assert.NotEmpty(t, sp.Bands[1].Unread)
+}
+
+// What was read on one basis is not kept to be plotted as another's.
+func TestFlowHistoryDoesNotMixBases(t *testing.T) {
+	a := newFakeCluster("alpha", "web-1")
+	var cpu atomic.Bool
+	a.sample = func(_ context.Context, t source.Target) flow.Sample {
+		if cpu.Load() {
+			return flow.Sample{Cluster: t.Cluster, Basis: flow.BasisCPU, State: flow.LaneLive, CPU: flow.Some(900), At: time.Now()}
+		}
+
+		return liveSample(&t, 7)
+	}
+	e := newFlowEnv(t, a)
+	e.model.Start(context.Background())
+	e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").State == flow.LaneLive })
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+
+	cpu.Store(true)
+	e.clk.blockUntil(t, 2)
+	e.clk.advance(5 * time.Second)
+	s := e.settleUntil(func(s *flow.Snapshot) bool { return lane(s, "alpha").Basis == flow.BasisCPU })
+
+	l := lane(&s, "alpha")
+	for _, m := range l.History {
+		v, _ := m.Get()
+		assert.NotEqual(t, 7.0, v, "requests are not kept next to millicores")
+	}
+	assert.Equal(t, flow.Some(900), l.History[len(l.History)-1])
+}

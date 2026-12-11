@@ -220,7 +220,11 @@ func (i *Istio) Sample(ctx context.Context, t Target) flow.Sample { //nolint:goc
 	// No series at all is not a rate of zero: an idle service that is scraped
 	// has samples of value zero, and one that is not has none to tell.
 	if len(aa[0].Vec) == 0 {
-		return noData(&t, flow.BasisRequests, src, "no "+spec.Metrics.Requests+" in the window")
+		smp := noData(&t, flow.BasisRequests, src, "no "+spec.Metrics.Requests+" in the window")
+		// The source answered, and holds none: the service carries nothing.
+		smp.NoSeries = true
+
+		return smp
 	}
 
 	s := flow.Sample{

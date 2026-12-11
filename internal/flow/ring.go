@@ -46,3 +46,9 @@ func (r *Ring) Last(n int) []Measure {
 
 	return out
 }
+
+// Reset forgets every value.
+func (r *Ring) Reset() {
+	clear(r.buf)
+	r.head, r.n = 0, 0
+}

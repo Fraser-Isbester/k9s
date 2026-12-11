@@ -32,6 +32,11 @@ func Assemble(svc ServiceRef, at time.Time, iv, win time.Duration,
 		ShareBasis: shareBasis(lanes),
 		Lanes:      lanes,
 	}
+	for _, r := range hist {
+		if r != nil {
+			s.HistoryCap = max(s.HistoryCap, r.Cap())
+		}
+	}
 	s.Window, s.WindowMax = windows(win, members, samples)
 	applyShares(&s)
 	applyHeat(&s)
@@ -86,6 +91,7 @@ func newLane(m *Member, samples map[string]Sample, hist map[string]*Ring) (l Lan
 	if smp.State != LaneLive {
 		l.Reason = smp.Reason
 	}
+	l.NoSeries = smp.State == LaneNoData && smp.NoSeries
 	if !smp.State.HasData() {
 		l.Pods = podCells(m.Pods, nil)
 		return l, nil
