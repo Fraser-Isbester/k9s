@@ -310,7 +310,8 @@ func readTools() []*tool {
 			desc: "Run an instant or range PromQL query against one cluster or fan-out across multiple clusters. " +
 				`Pass "cluster" for one cluster, or "clusters" (e.g. ["*"] for all clusters). ` +
 				"Omit start for an instant query; pass start (RFC3339 or relative duration like 1h) for a range query. " +
-				"Clusters without Prometheus configured or reachable are reported cleanly per cluster.",
+				"Clusters without Prometheus configured or reachable are reported cleanly per cluster. " +
+				"A cluster on a metrics source shared with others refuses a query whose selectors lack its matchers, and names them.",
 			required: []string{"query"},
 			props: props{
 				argCluster:  sStr("Context name of one cluster to query. Omit when using clusters."),

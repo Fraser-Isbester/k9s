@@ -160,6 +160,11 @@ func (r *Registry) queryClusterProm(
 		return res
 	}
 
+	if scope := promScope(sess); scope != "" && !scopedTo(q, scope) {
+		res.Error = fmt.Sprintf("the metrics source of this cluster serves others too: every selector must carry {%s}", scope)
+		return res
+	}
+
 	if !isRange {
 		vec, err := client.DialMetrics(sess.Conn()).Query(qctx, q)
 		if err != nil {
@@ -370,7 +375,11 @@ func (r *Registry) summarizeClusterMetrics(ctx context.Context, sess *fleet.Sess
 		sum.Error = st.Err.Error()
 	}
 
-	vec, err := ms.Query(qctx, "up")
+	upQuery := "up"
+	if scope := promScope(sess); scope != "" {
+		upQuery = "up{" + scope + "}"
+	}
+	vec, err := ms.Query(qctx, upQuery)
 	switch {
 	case err == nil:
 		up, total := 0, len(vec)
@@ -388,4 +397,34 @@ func (r *Registry) summarizeClusterMetrics(ctx context.Context, sess *fleet.Sess
 	}
 
 	return sum
+}
+
+// promScope is the label matchers that tell the series of a cluster from those
+// of the others on a metrics source they share. It is empty for a source that
+// is the cluster's own.
+func promScope(sess *fleet.Session) string {
+	if sess.Conn() == nil {
+		return ""
+	}
+	spec := client.DialMetrics(sess.Conn()).Spec()
+	if spec == nil {
+		return ""
+	}
+
+	return strings.TrimSpace(spec.Matchers)
+}
+
+// scopedTo tells if a query carries every matcher of a scope. It is a check
+// on the text, not a parse: it catches the query that names no cluster, which
+// would pass the sum of a fleet for the figure of one of its clusters.
+func scopedTo(q, scope string) bool {
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	q = squash(q)
+	for _, m := range strings.Split(scope, ",") {
+		if m = squash(m); m != "" && !strings.Contains(q, m) {
+			return false
+		}
+	}
+
+	return true
 }

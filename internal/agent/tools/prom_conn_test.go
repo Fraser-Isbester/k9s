@@ -81,9 +81,15 @@ func TestPromToolsUseTheConnectionsMetricsSource(t *testing.T) {
 	}
 
 	// The range query honors the spec's CA, as the instant one does.
-	assert.Contains(t, call("prom_query", `{"cluster":"east","query":"up","start":"1h"}`), `"pod": "web-1"`)
+	scoped := `up{cluster=\"east\"}`
+	assert.Contains(t, call("prom_query", `{"cluster":"east","query":"`+scoped+`","start":"1h"}`), `"pod": "web-1"`)
 	assert.Equal(t, int32(1), ranges.Load())
-	assert.Contains(t, call("prom_query", `{"cluster":"east","query":"up"}`), `"job": "a"`)
+	assert.Contains(t, call("prom_query", `{"cluster":"east","query":"`+scoped+`"}`), `"job": "a"`)
+
+	// A query that names no cluster would tell the fleet's figure as east's.
+	refused := call("prom_query", `{"cluster":"east","query":"sum(up)"}`)
+	assert.Contains(t, refused, `every selector must carry {cluster=\"east\"}`)
+	assert.Equal(t, int32(1), instants.Load(), "the refused query is not sent")
 
 	// Repeated calls share the connection's server and its cache.
 	out := call("fleet_metrics", `{}`)
