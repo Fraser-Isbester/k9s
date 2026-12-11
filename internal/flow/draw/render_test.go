@@ -415,6 +415,23 @@ func TestSelectedLaneTellsItsReasonInFull(t *testing.T) {
 	}
 }
 
+func TestSelectedLaneIsShownWhateverItsReasonTakes(t *testing.T) {
+	s, _ := fixture("down")
+	s.Lanes = s.Lanes[1:2]
+	s.Lanes[0].State = flow.LaneFailed
+	s.Lanes[0].Reason = "no Prometheus reachable for this cluster (tried: discovery: list services forbidden; " +
+		"forbidden: monitoring/prometheus-operated, monitoring/prometheus-k8s +3; 6 not found)"
+	for h := 4; h <= 12; h++ {
+		for _, w := range []int{60, 70, 80, 90, 100, 110, 120} {
+			c, _ := Render(&s, Cursor{Pod: -1}, w, h, testPalette())
+			if LayoutFor(&s, w, h) == Compact || h < 5 {
+				continue // one row a lane, or no room for one
+			}
+			assert.Contains(t, strings.Join(rows(c), "\n"), "failed · no Prometheus", "%dx%d", w, h)
+		}
+	}
+}
+
 func TestWrap(t *testing.T) {
 	assert.Equal(t, []string{"one two", "three"}, wrap("one two three", 8, 4))
 	assert.Equal(t, []string{"one two", "three f…"}, wrap("one two three four five", 8, 2))

@@ -206,7 +206,7 @@ const maxReasonLines = 4
 func (r *renderer) reasonLines(i int) []string {
 	l := &r.s.Lanes[i]
 	room := r.unavailableRoom()
-	if r.cur.Lane != i || r.mode == Compact || l.State.HasData() || room < 8 {
+	if r.cur.Lane != i || r.mode == Compact || l.State.HasData() || room < 8 || r.reasonMax < 2 {
 		return nil
 	}
 	text := unavailableText(l)
@@ -214,7 +214,7 @@ func (r *renderer) reasonLines(i int) []string {
 		return nil
 	}
 
-	return wrap(text, room, maxReasonLines)
+	return wrap(text, room, r.reasonMax)
 }
 
 // wrap breaks s at its spaces into at most n lines of w columns. A word
