@@ -69,9 +69,12 @@ func listPods(t *testing.T, f *watch.Factory) map[string]*render.PodWithMetrics 
 	var oo []runtime.Object
 	require.Eventually(t, func() bool {
 		var err error
+		// The GPUs of a pod come from the nodes, which are read without
+		// waiting: a listing made before they are in tells of none.
+		nodes, nerr := f.HasSynced(client.NodeGVR, client.BlankNamespace)
 		oo, err = p.List(context.WithValue(context.Background(), internal.KeyWithMetrics, false), client.NamespaceAll)
 
-		return err == nil && len(oo) > 0
+		return err == nil && len(oo) > 0 && nerr == nil && nodes
 	}, 10*time.Second, 20*time.Millisecond)
 
 	out := make(map[string]*render.PodWithMetrics, len(oo))
