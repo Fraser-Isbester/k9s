@@ -158,3 +158,30 @@ func TestSameVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscribeEventsToClusterScopedObjects(t *testing.T) {
+	dial := fake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{client.NodeGVR.GVR(): "NodeList"},
+	)
+	f := NewFactory(dynConn{dial: dial})
+	f.Start(client.BlankNamespace)
+	t.Cleanup(f.Terminate)
+
+	var got eventCollector
+	cancel, err := f.SubscribeEvents(client.NodeGVR, client.ClusterScope, got.add)
+	require.NoError(t, err)
+	defer cancel()
+
+	node := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Node",
+		"metadata":   map[string]any{"name": "n1", "resourceVersion": "1"},
+	}}
+	_, err = dial.Resource(client.NodeGVR.GVR()).Create(context.Background(), node, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	// The scope of a node is not a namespace its events are told apart by.
+	require.Eventually(t, func() bool { return len(got.get()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, "n1", got.get()[0].Key)
+}

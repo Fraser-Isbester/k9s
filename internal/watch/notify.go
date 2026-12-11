@@ -63,8 +63,9 @@ func (f *Factory) SubscribeEvents(gvr *client.GVR, ns string, fn func(ObjectEven
 		return nil, fmt.Errorf("no informer for %s", gvr)
 	}
 
+	// Objects that live in no namespace are not to be told apart by one.
 	filterNS := ns
-	if gvr == client.NsGVR {
+	if gvr == client.NsGVR || client.IsClusterWide(ns) {
 		filterNS = client.BlankNamespace
 	}
 
