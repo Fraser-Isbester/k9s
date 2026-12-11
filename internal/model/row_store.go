@@ -125,6 +125,8 @@ type RowStore struct {
 	data         *model1.TableData
 	header       model1.Header
 	clusterState map[string]ClusterStatus
+	// ids is the id each object was rendered with, by its key. Owned by the writer.
+	ids          map[objKey]string
 	clusterOrder []string
 	version      uint64
 	lastDeltaAt  time.Time
@@ -309,11 +311,19 @@ func (rs *RowStore) applyBatch(evs []ObjectEvent, sts []clusterStateUpdate) {
 	)
 	for i := range evs {
 		ev := &evs[i]
+		ok := objKey{cluster: ev.Cluster, key: ev.Key}
 		if ev.Kind == EventDelete {
-			id := ev.Key
-			if qualified && ev.Cluster != "" {
-				id = client.ClusterFQN(ev.Cluster, id)
+			// The row is deleted by the id it was rendered with, which is not
+			// always its key: a namespace is "team" to its informer and
+			// "-/team" to its renderer.
+			id, known := rs.ids[ok]
+			if !known {
+				id = ev.Key
+				if qualified && ev.Cluster != "" {
+					id = client.ClusterFQN(ev.Cluster, id)
+				}
 			}
+			delete(rs.ids, ok)
 			deleted = append(deleted, id)
 			continue
 		}
@@ -335,6 +345,10 @@ func (rs *RowStore) applyBatch(evs []ObjectEvent, sts []clusterStateUpdate) {
 			row.ID = client.ClusterFQN(ev.Cluster, row.ID)
 			row.Cluster = ev.Cluster
 		}
+		if rs.ids == nil {
+			rs.ids = make(map[objKey]string)
+		}
+		rs.ids[ok] = row.ID
 		upserts = append(upserts, row)
 	}
 
