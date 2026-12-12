@@ -18,15 +18,15 @@ type fakeEventSource struct {
 	ch chan watch.K8sEvent
 }
 
-func (f *fakeEventSource) Subscribe(_ context.Context, _ watch.Spec) (<-chan watch.K8sEvent, error) {
+func (f *fakeEventSource) Subscribe(_ context.Context, _ *watch.Spec) (<-chan watch.K8sEvent, error) {
 	return f.ch, nil
 }
 
 type fakeCondChecker struct {
-	fn func(ctx context.Context, spec watch.Spec) (bool, string, error)
+	fn func(ctx context.Context, spec *watch.Spec) (bool, string, error)
 }
 
-func (f *fakeCondChecker) CheckCondition(ctx context.Context, spec watch.Spec) (bool, string, error) {
+func (f *fakeCondChecker) CheckCondition(ctx context.Context, spec *watch.Spec) (bool, string, error) {
 	return f.fn(ctx, spec)
 }
 
@@ -34,16 +34,16 @@ type fakePromEval struct {
 	fn func(ctx context.Context, cluster, expr string) (float64, bool, error)
 }
 
-func (f *fakePromEval) EvalScalar(ctx context.Context, cluster, expr string) (float64, bool, error) {
+func (f *fakePromEval) EvalScalar(ctx context.Context, cluster, expr string) (val float64, ok bool, err error) {
 	return f.fn(ctx, cluster, expr)
 }
 
-func waitEvent(t *testing.T, ch <-chan watch.FireEvent, timeout time.Duration) watch.FireEvent {
+func waitEvent(t *testing.T, ch <-chan watch.FireEvent) watch.FireEvent {
 	t.Helper()
 	select {
 	case ev := <-ch:
 		return ev
-	case <-time.After(timeout):
+	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for FireEvent")
 		return watch.FireEvent{}
 	}
@@ -54,7 +54,7 @@ func TestManager_K8sEventFiring(t *testing.T) {
 	var cbEvent watch.FireEvent
 	cbDone := make(chan struct{}, 1)
 
-	mgr := watch.NewManager(watch.Options{
+	mgr := watch.NewManager(&watch.Options{
 		K8sEvents: src,
 		OnFire: func(ev watch.FireEvent) {
 			cbEvent = ev
@@ -63,7 +63,7 @@ func TestManager_K8sEventFiring(t *testing.T) {
 	})
 	defer mgr.Close()
 
-	id, err := mgr.Add(watch.Spec{
+	id, err := mgr.Add(&watch.Spec{
 		Kind:      watch.KindK8sEvent,
 		Cluster:   "prod",
 		Namespace: "payments",
@@ -98,7 +98,7 @@ func TestManager_K8sEventFiring(t *testing.T) {
 		Message:   "Exit code 137",
 	}
 
-	ev := waitEvent(t, mgr.Events(), time.Second)
+	ev := waitEvent(t, mgr.Events())
 	<-cbDone
 
 	if ev.ID != id || cbEvent.ID != id {
@@ -121,7 +121,7 @@ func TestManager_K8sEventFiring(t *testing.T) {
 func TestManager_K8sConditionAndRestarts(t *testing.T) {
 	var calls atomic.Int32
 	checker := &fakeCondChecker{
-		fn: func(_ context.Context, spec watch.Spec) (bool, string, error) {
+		fn: func(_ context.Context, _ *watch.Spec) (bool, string, error) {
 			n := calls.Add(1)
 			if n < 2 {
 				return false, "", nil
@@ -130,13 +130,13 @@ func TestManager_K8sConditionAndRestarts(t *testing.T) {
 		},
 	}
 
-	mgr := watch.NewManager(watch.Options{
+	mgr := watch.NewManager(&watch.Options{
 		K8sConditions:   checker,
 		DefaultInterval: 10 * time.Millisecond,
 	})
 	defer mgr.Close()
 
-	id, err := mgr.Add(watch.Spec{
+	id, err := mgr.Add(&watch.Spec{
 		Kind:      watch.KindK8sCondition,
 		Namespace: "default",
 		Resource:  "deployments",
@@ -148,14 +148,14 @@ func TestManager_K8sConditionAndRestarts(t *testing.T) {
 		t.Fatalf("Add failed: %v", err)
 	}
 
-	ev := waitEvent(t, mgr.Events(), time.Second)
+	ev := waitEvent(t, mgr.Events())
 	if ev.ID != id || ev.TimedOut || ev.Action != watch.ActionNotify {
 		t.Fatalf("unexpected event: %+v", ev)
 	}
 
 	// Test restarts threshold.
 	restarts := 3
-	id2, err := mgr.Add(watch.Spec{
+	id2, err := mgr.Add(&watch.Spec{
 		Kind:      watch.KindK8sCondition,
 		Namespace: "default",
 		Resource:  "pods",
@@ -165,7 +165,7 @@ func TestManager_K8sConditionAndRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add restarts failed: %v", err)
 	}
-	ev2 := waitEvent(t, mgr.Events(), time.Second)
+	ev2 := waitEvent(t, mgr.Events())
 	if ev2.ID != id2 || ev2.TimedOut {
 		t.Fatalf("unexpected restarts event: %+v", ev2)
 	}
@@ -186,13 +186,13 @@ func TestManager_PromQLThresholdAndForDuration(t *testing.T) {
 		},
 	}
 
-	mgr := watch.NewManager(watch.Options{
+	mgr := watch.NewManager(&watch.Options{
 		Prom:            prom,
 		DefaultInterval: 15 * time.Millisecond,
 	})
 	defer mgr.Close()
 
-	id, err := mgr.Add(watch.Spec{
+	id, err := mgr.Add(&watch.Spec{
 		Kind:     watch.KindPromQL,
 		Cluster:  "prod",
 		Expr:     `rate(http_errors_total[5m])`,
@@ -206,7 +206,7 @@ func TestManager_PromQLThresholdAndForDuration(t *testing.T) {
 		t.Fatalf("Add failed: %v", err)
 	}
 
-	ev := waitEvent(t, mgr.Events(), time.Second)
+	ev := waitEvent(t, mgr.Events())
 	if ev.ID != id || ev.TimedOut || ev.Action != watch.ActionTriage {
 		t.Fatalf("unexpected promql event: %+v", ev)
 	}
@@ -217,10 +217,10 @@ func TestManager_PromQLThresholdAndForDuration(t *testing.T) {
 
 func TestManager_TimeoutFiring(t *testing.T) {
 	src := &fakeEventSource{ch: make(chan watch.K8sEvent)}
-	mgr := watch.NewManager(watch.Options{K8sEvents: src})
+	mgr := watch.NewManager(&watch.Options{K8sEvents: src})
 	defer mgr.Close()
 
-	id, err := mgr.Add(watch.Spec{
+	id, err := mgr.Add(&watch.Spec{
 		Kind:    watch.KindK8sEvent,
 		Reason:  "OOMKilled",
 		Timeout: 30 * time.Millisecond,
@@ -230,7 +230,7 @@ func TestManager_TimeoutFiring(t *testing.T) {
 		t.Fatalf("Add failed: %v", err)
 	}
 
-	ev := waitEvent(t, mgr.Events(), time.Second)
+	ev := waitEvent(t, mgr.Events())
 	if ev.ID != id {
 		t.Fatalf("expected ID %q, got %q", id, ev.ID)
 	}
@@ -253,13 +253,13 @@ func TestManager_ListCountCancelAndCloseNoLeaks(t *testing.T) {
 
 	src := &fakeEventSource{ch: make(chan watch.K8sEvent)}
 	checker := &fakeCondChecker{
-		fn: func(_ context.Context, _ watch.Spec) (bool, string, error) { return false, "", nil },
+		fn: func(_ context.Context, _ *watch.Spec) (bool, string, error) { return false, "", nil },
 	}
 	prom := &fakePromEval{
 		fn: func(_ context.Context, _, _ string) (float64, bool, error) { return 1, true, nil },
 	}
 
-	mgr := watch.NewManager(watch.Options{
+	mgr := watch.NewManager(&watch.Options{
 		K8sEvents:       src,
 		K8sConditions:   checker,
 		Prom:            prom,
@@ -268,18 +268,18 @@ func TestManager_ListCountCancelAndCloseNoLeaks(t *testing.T) {
 	})
 
 	var ids []string
-	for i := 0; i < 3; i++ {
-		id, err := mgr.Add(watch.Spec{Kind: watch.KindK8sEvent, Reason: "OOMKilled"})
+	for i := range 3 {
+		id, err := mgr.Add(&watch.Spec{Kind: watch.KindK8sEvent, Reason: "OOMKilled"})
 		if err != nil {
 			t.Fatalf("Add k8s_event %d: %v", i, err)
 		}
 		ids = append(ids, id)
 	}
-	idCond, err := mgr.Add(watch.Spec{Kind: watch.KindK8sCondition, Condition: "Ready"})
+	idCond, err := mgr.Add(&watch.Spec{Kind: watch.KindK8sCondition, Condition: "Ready"})
 	if err != nil {
 		t.Fatalf("Add k8s_condition: %v", err)
 	}
-	idProm, err := mgr.Add(watch.Spec{Kind: watch.KindPromQL, Expr: "up", Op: watch.OpEQ, Value: 0})
+	idProm, err := mgr.Add(&watch.Spec{Kind: watch.KindPromQL, Expr: "up", Op: watch.OpEQ, Value: 0})
 	if err != nil {
 		t.Fatalf("Add promql: %v", err)
 	}
@@ -327,7 +327,7 @@ func TestManager_ListCountCancelAndCloseNoLeaks(t *testing.T) {
 	if len(mgr.List()) != 0 {
 		t.Fatalf("expected empty List after Close")
 	}
-	if _, err := mgr.Add(watch.Spec{Kind: watch.KindK8sEvent, Reason: "OOMKilled"}); err == nil {
+	if _, err := mgr.Add(&watch.Spec{Kind: watch.KindK8sEvent, Reason: "OOMKilled"}); err == nil {
 		t.Fatal("expected error adding to closed manager")
 	}
 
@@ -340,7 +340,7 @@ func TestManager_ListCountCancelAndCloseNoLeaks(t *testing.T) {
 }
 
 func TestManager_ValidationAndMaxWatches(t *testing.T) {
-	mgr := watch.NewManager(watch.Options{MaxWatches: 1})
+	mgr := watch.NewManager(&watch.Options{MaxWatches: 1})
 	defer mgr.Close()
 
 	badSpecs := []watch.Spec{
@@ -351,16 +351,16 @@ func TestManager_ValidationAndMaxWatches(t *testing.T) {
 		{Kind: watch.KindK8sEvent, Reason: "OOMKilled", OnFire: "invalid"},
 		{Kind: watch.KindK8sEvent, Reason: "OOMKilled", Timeout: -time.Second},
 	}
-	for i, s := range badSpecs {
-		if _, err := mgr.Add(s); err == nil {
-			t.Errorf("case %d: expected validation error for %+v", i, s)
+	for i := range badSpecs {
+		if _, err := mgr.Add(&badSpecs[i]); err == nil {
+			t.Errorf("case %d: expected validation error for %+v", i, badSpecs[i])
 		}
 	}
 
-	if _, err := mgr.Add(watch.Spec{Kind: watch.KindK8sEvent, Reason: "OOMKilled"}); err != nil {
+	if _, err := mgr.Add(&watch.Spec{Kind: watch.KindK8sEvent, Reason: "OOMKilled"}); err != nil {
 		t.Fatalf("first valid Add failed: %v", err)
 	}
-	if _, err := mgr.Add(watch.Spec{Kind: watch.KindK8sEvent, Reason: "BackOff"}); err == nil {
+	if _, err := mgr.Add(&watch.Spec{Kind: watch.KindK8sEvent, Reason: "BackOff"}); err == nil {
 		t.Fatal("expected MaxWatches error on second Add")
 	}
 }

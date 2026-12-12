@@ -51,7 +51,7 @@ func readCheckPerms(cc *callCtx) (*output, error) {
 		}
 	}
 
-	report := fleet.CheckPermissions(cc.ctx, nil, opts)
+	report := fleet.CheckPermissions(cc.ctx, nil, &opts)
 	out := permsOutput{
 		Summary:   report.Summary(),
 		Profile:   report.Profile,

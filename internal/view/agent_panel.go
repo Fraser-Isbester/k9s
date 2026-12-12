@@ -48,9 +48,9 @@ type agentHost struct {
 	hints     func()         // the hints of the panel changed
 	preset    func()         // Ctrl-O
 	auditPath string
-	problem   string // why there is no conversation
-	fix       string // what to do about the problem
-	status    string // what is being done to get a conversation
+	problem   string            // why there is no conversation
+	fix       string            // what to do about the problem
+	status    string            // what is being done to get a conversation
 	autoMode  func()            // Shift-Tab: auto mode on or off
 	slash     func(string) bool // /cmd in the input box; returns true if handled
 	tickEvery time.Duration
@@ -80,12 +80,12 @@ type agentPanel struct {
 	lastFlush time.Time
 	closed    bool
 
-	busy     bool
-	stopping bool
-	expand   bool
-	usage    agent.Usage
-	tools    int
-	info     agent.Info
+	busy            bool
+	stopping        bool
+	expand          bool
+	usage           agent.Usage
+	tools           int
+	info            agent.Info
 	spin            int
 	tickStop        chan struct{}
 	seed            *ContextSnapshot
@@ -298,10 +298,13 @@ func (p *agentPanel) Conversation() agent.Conversation { return p.conv }
 
 // seedContext pre-fills the input box with a concise prompt for the active view
 // and retains the snapshot so its details are attached when submitted.
-func (p *agentPanel) seedContext(snap ContextSnapshot) {
-	s := snap
+func (p *agentPanel) seedContext(snap *ContextSnapshot) {
+	if snap == nil {
+		return
+	}
+	s := *snap
 	p.seed = &s
-	if prefix := snap.SeedPrompt(); prefix != "" && p.in.Text() == "" {
+	if prefix := s.SeedPrompt(); prefix != "" && p.in.Text() == "" {
 		p.in.SetText(prefix)
 	}
 }

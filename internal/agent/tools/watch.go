@@ -18,6 +18,7 @@ const (
 	toolWatchCondition = "watch_condition"
 	toolListWatches    = "list_watches"
 	toolCancelWatch    = "cancel_watch"
+	verbList           = "list"
 )
 
 // WatchTools exposes background watcher management as an agent.ToolSet.
@@ -45,7 +46,7 @@ func (w *WatchTools) Specs() []agent.ToolSpec {
 }
 
 // Describe implements agent.ToolSet.
-func (w *WatchTools) Describe(c agent.ToolCall) agent.Action {
+func (*WatchTools) Describe(c agent.ToolCall) agent.Action {
 	switch c.Name {
 	case toolWatchCondition:
 		var a watchConditionArgs
@@ -63,7 +64,7 @@ func (w *WatchTools) Describe(c agent.ToolCall) agent.Action {
 		}
 		return agent.Action{Verb: "watch", Object: strings.TrimSpace(obj), Cluster: a.Cluster}
 	case toolListWatches:
-		return agent.Action{Verb: "list", Object: "watches"}
+		return agent.Action{Verb: verbList, Object: "watches"}
 	case toolCancelWatch:
 		var a cancelWatchArgs
 		_ = json.Unmarshal(c.Args, &a)
@@ -157,7 +158,7 @@ func (w *WatchTools) callWatchCondition(c agent.ToolCall) agent.ToolResult {
 		OnFire:    watch.Action(a.OnFire),
 	}
 
-	id, err := w.mgr.Add(spec)
+	id, err := w.mgr.Add(&spec)
 	if err != nil {
 		return agent.ToolResult{CallID: c.ID, Text: err.Error(), IsError: true}
 	}
@@ -200,8 +201,10 @@ func (w *WatchTools) callCancelWatch(c agent.ToolCall) agent.ToolResult {
 func buildWatchToolSpecs() []agent.ToolSpec {
 	return []agent.ToolSpec{
 		{
-			Name:        toolWatchCondition,
-			Description: "Register a zero-token background watcher for a Kubernetes event, resource condition/restarts, or PromQL threshold. Fires a notification or 1-turn triage when matched or timed out.",
+			Name: toolWatchCondition,
+			Description: "Register a zero-token background watcher for a Kubernetes event, " +
+				"resource condition/restarts, or PromQL threshold. " +
+				"Fires a notification or 1-turn triage when matched or timed out.",
 			InputSchema: json.RawMessage(`{
 				"type": "object",
 				"required": ["kind"],

@@ -127,12 +127,12 @@ type K8sEvent struct {
 
 // K8sEventSource streams K8s events matching a spec until ctx is canceled.
 type K8sEventSource interface {
-	Subscribe(ctx context.Context, spec Spec) (<-chan K8sEvent, error)
+	Subscribe(ctx context.Context, spec *Spec) (<-chan K8sEvent, error)
 }
 
 // K8sConditionChecker checks whether a K8s resource condition or restart threshold is met.
 type K8sConditionChecker interface {
-	CheckCondition(ctx context.Context, spec Spec) (matched bool, details string, err error)
+	CheckCondition(ctx context.Context, spec *Spec) (matched bool, details string, err error)
 }
 
 // PromEvaluator evaluates a PromQL instant query and returns a numeric sample value.
@@ -171,19 +171,23 @@ type Manager struct {
 }
 
 // NewManager creates a new background watcher manager.
-func NewManager(opts Options) *Manager {
-	if opts.DefaultInterval <= 0 {
-		opts.DefaultInterval = DefaultInterval
+func NewManager(opts *Options) *Manager {
+	var o Options
+	if opts != nil {
+		o = *opts
 	}
-	if opts.MaxWatches <= 0 {
-		opts.MaxWatches = DefaultMaxWatches
+	if o.DefaultInterval <= 0 {
+		o.DefaultInterval = DefaultInterval
 	}
-	if opts.Now == nil {
-		opts.Now = time.Now
+	if o.MaxWatches <= 0 {
+		o.MaxWatches = DefaultMaxWatches
+	}
+	if o.Now == nil {
+		o.Now = time.Now
 	}
 
 	return &Manager{
-		opts:    opts,
+		opts:    o,
 		events:  make(chan FireEvent, eventBufferSize),
 		watches: make(map[string]*entry),
 	}
@@ -195,8 +199,12 @@ func (m *Manager) Events() <-chan FireEvent {
 }
 
 // Add validates spec, starts a background watcher, and returns its ID.
-func (m *Manager) Add(spec Spec) (string, error) {
-	if err := m.normalizeAndValidate(&spec); err != nil {
+func (m *Manager) Add(spec *Spec) (string, error) {
+	if spec == nil {
+		return "", errors.New("watch spec is required")
+	}
+	s := *spec
+	if err := m.normalizeAndValidate(&s); err != nil {
 		return "", err
 	}
 
@@ -213,32 +221,32 @@ func (m *Manager) Add(spec Spec) (string, error) {
 	id := fmt.Sprintf("w-%d", m.seq.Add(1))
 	now := m.opts.Now()
 	var expiresAt time.Time
-	if spec.Timeout > 0 {
-		expiresAt = now.Add(spec.Timeout)
+	if s.Timeout > 0 {
+		expiresAt = now.Add(s.Timeout)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &entry{
 		info: WatchInfo{
 			ID:        id,
-			Label:     spec.Label,
-			Kind:      spec.Kind,
-			Cluster:   spec.Cluster,
-			Namespace: spec.Namespace,
-			Resource:  spec.Resource,
-			Name:      spec.Name,
-			Condition: spec.Condition,
-			Reason:    spec.Reason,
-			Expr:      spec.Expr,
-			Op:        spec.Op,
-			Value:     spec.Value,
-			For:       spec.For,
-			Timeout:   spec.Timeout,
-			OnFire:    spec.OnFire,
+			Label:     s.Label,
+			Kind:      s.Kind,
+			Cluster:   s.Cluster,
+			Namespace: s.Namespace,
+			Resource:  s.Resource,
+			Name:      s.Name,
+			Condition: s.Condition,
+			Reason:    s.Reason,
+			Expr:      s.Expr,
+			Op:        s.Op,
+			Value:     s.Value,
+			For:       s.For,
+			Timeout:   s.Timeout,
+			OnFire:    s.OnFire,
 			CreatedAt: now,
 			ExpiresAt: expiresAt,
 		},
-		spec:   spec,
+		spec:   s,
 		cancel: cancel,
 	}
 	m.watches[id] = e
@@ -426,27 +434,26 @@ func (m *Manager) runWatch(ctx context.Context, e *entry) {
 	defer m.wg.Done()
 	defer e.cancel()
 
-	var timeoutCh <-chan time.Time
 	if e.spec.Timeout > 0 {
-		timer := time.NewTimer(e.spec.Timeout)
-		defer timer.Stop()
-		timeoutCh = timer.C
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(e.spec.Timeout))
+		defer cancel()
 	}
 
 	switch e.spec.Kind {
 	case KindK8sEvent:
-		m.runK8sEvent(ctx, e, timeoutCh)
+		m.runK8sEvent(ctx, e)
 	case KindK8sCondition:
-		m.runK8sCondition(ctx, e, timeoutCh)
+		m.runK8sCondition(ctx, e)
 	case KindPromQL:
-		m.runPromQL(ctx, e, timeoutCh)
+		m.runPromQL(ctx, e)
 	}
 }
 
-func (m *Manager) runK8sEvent(ctx context.Context, e *entry, timeoutCh <-chan time.Time) {
+func (m *Manager) runK8sEvent(ctx context.Context, e *entry) {
 	var evCh <-chan K8sEvent
 	if m.opts.K8sEvents != nil {
-		ch, err := m.opts.K8sEvents.Subscribe(ctx, e.spec)
+		ch, err := m.opts.K8sEvents.Subscribe(ctx, &e.spec)
 		if err == nil {
 			evCh = ch
 		}
@@ -455,16 +462,16 @@ func (m *Manager) runK8sEvent(ctx context.Context, e *entry, timeoutCh <-chan ti
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		case <-timeoutCh:
-			m.fire(e, FireEvent{
-				ID:       e.info.ID,
-				Label:    e.info.Label,
-				Reason:   fmt.Sprintf("timeout after %s waiting for event %s", e.spec.Timeout, e.spec.Reason),
-				TimedOut: true,
-				Action:   e.spec.OnFire,
-				At:       m.opts.Now(),
-			})
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				m.fire(e, &FireEvent{
+					ID:       e.info.ID,
+					Label:    e.info.Label,
+					Reason:   fmt.Sprintf("timeout after %s waiting for event %s", e.spec.Timeout, e.spec.Reason),
+					TimedOut: true,
+					Action:   e.spec.OnFire,
+					At:       m.opts.Now(),
+				})
+			}
 			return
 		case ev, ok := <-evCh:
 			if !ok {
@@ -472,10 +479,10 @@ func (m *Manager) runK8sEvent(ctx context.Context, e *entry, timeoutCh <-chan ti
 				evCh = nil
 				continue
 			}
-			if !matchesK8sEvent(e.spec, ev) {
+			if !matchesK8sEvent(&e.spec, &ev) {
 				continue
 			}
-			m.fire(e, FireEvent{
+			m.fire(e, &FireEvent{
 				ID:      e.info.ID,
 				Label:   e.info.Label,
 				Reason:  fmt.Sprintf("k8s event %s", ev.Reason),
@@ -488,7 +495,7 @@ func (m *Manager) runK8sEvent(ctx context.Context, e *entry, timeoutCh <-chan ti
 	}
 }
 
-func matchesK8sEvent(s Spec, ev K8sEvent) bool {
+func matchesK8sEvent(s *Spec, ev *K8sEvent) bool {
 	if s.Cluster != "" && ev.Cluster != "" && ev.Cluster != s.Cluster {
 		return false
 	}
@@ -504,23 +511,41 @@ func matchesK8sEvent(s Spec, ev K8sEvent) bool {
 	return strings.EqualFold(ev.Reason, s.Reason)
 }
 
-func (m *Manager) runK8sCondition(ctx context.Context, e *entry, timeoutCh <-chan time.Time) {
+func (m *Manager) runK8sCondition(ctx context.Context, e *entry) {
 	ticker := time.NewTicker(e.spec.Interval)
 	defer ticker.Stop()
+
+	fireTimeout := func() {
+		m.fire(e, &FireEvent{
+			ID:       e.info.ID,
+			Label:    e.info.Label,
+			Reason:   fmt.Sprintf("timeout after %s waiting for %s", e.spec.Timeout, e.info.Label),
+			TimedOut: true,
+			Action:   e.spec.OnFire,
+			At:       m.opts.Now(),
+		})
+	}
 
 	check := func() bool {
 		if m.opts.K8sConditions == nil {
 			return false
 		}
-		matched, details, err := m.opts.K8sConditions.CheckCondition(ctx, e.spec)
-		if err != nil || !matched {
+		matched, details, err := m.opts.K8sConditions.CheckCondition(ctx, &e.spec)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				fireTimeout()
+				return true
+			}
+			return false
+		}
+		if !matched {
 			return false
 		}
 		reason := fmt.Sprintf("condition %s matched", e.spec.Condition)
 		if e.spec.Condition == "" && e.spec.Restarts != nil {
 			reason = fmt.Sprintf("restarts >= %d matched", *e.spec.Restarts)
 		}
-		m.fire(e, FireEvent{
+		m.fire(e, &FireEvent{
 			ID:      e.info.ID,
 			Label:   e.info.Label,
 			Reason:  reason,
@@ -538,16 +563,9 @@ func (m *Manager) runK8sCondition(ctx context.Context, e *entry, timeoutCh <-cha
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		case <-timeoutCh:
-			m.fire(e, FireEvent{
-				ID:       e.info.ID,
-				Label:    e.info.Label,
-				Reason:   fmt.Sprintf("timeout after %s waiting for %s", e.spec.Timeout, e.info.Label),
-				TimedOut: true,
-				Action:   e.spec.OnFire,
-				At:       m.opts.Now(),
-			})
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				fireTimeout()
+			}
 			return
 		case <-ticker.C:
 			if check() {
@@ -557,9 +575,20 @@ func (m *Manager) runK8sCondition(ctx context.Context, e *entry, timeoutCh <-cha
 	}
 }
 
-func (m *Manager) runPromQL(ctx context.Context, e *entry, timeoutCh <-chan time.Time) {
+func (m *Manager) runPromQL(ctx context.Context, e *entry) {
 	ticker := time.NewTicker(e.spec.Interval)
 	defer ticker.Stop()
+
+	fireTimeout := func() {
+		m.fire(e, &FireEvent{
+			ID:       e.info.ID,
+			Label:    e.info.Label,
+			Reason:   fmt.Sprintf("timeout after %s waiting for promql %s %s %g", e.spec.Timeout, e.spec.Expr, e.spec.Op, e.spec.Value),
+			TimedOut: true,
+			Action:   e.spec.OnFire,
+			At:       m.opts.Now(),
+		})
+	}
 
 	var matchedSince time.Time
 
@@ -568,7 +597,15 @@ func (m *Manager) runPromQL(ctx context.Context, e *entry, timeoutCh <-chan time
 			return false
 		}
 		val, ok, err := m.opts.Prom.EvalScalar(ctx, e.spec.Cluster, e.spec.Expr)
-		if err != nil || !ok || !compareOp(val, e.spec.Op, e.spec.Value) {
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				fireTimeout()
+				return true
+			}
+			matchedSince = time.Time{}
+			return false
+		}
+		if !ok || !compareOp(val, e.spec.Op, e.spec.Value) {
 			matchedSince = time.Time{}
 			return false
 		}
@@ -582,7 +619,7 @@ func (m *Manager) runPromQL(ctx context.Context, e *entry, timeoutCh <-chan time
 				return false
 			}
 		}
-		m.fire(e, FireEvent{
+		m.fire(e, &FireEvent{
 			ID:      e.info.ID,
 			Label:   e.info.Label,
 			Reason:  fmt.Sprintf("promql %s %s %g (actual=%g)", e.spec.Expr, e.spec.Op, e.spec.Value, val),
@@ -600,16 +637,9 @@ func (m *Manager) runPromQL(ctx context.Context, e *entry, timeoutCh <-chan time
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		case <-timeoutCh:
-			m.fire(e, FireEvent{
-				ID:       e.info.ID,
-				Label:    e.info.Label,
-				Reason:   fmt.Sprintf("timeout after %s waiting for promql %s %s %g", e.spec.Timeout, e.spec.Expr, e.spec.Op, e.spec.Value),
-				TimedOut: true,
-				Action:   e.spec.OnFire,
-				At:       m.opts.Now(),
-			})
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				fireTimeout()
+			}
 			return
 		case <-ticker.C:
 			if check() {
@@ -619,7 +649,7 @@ func (m *Manager) runPromQL(ctx context.Context, e *entry, timeoutCh <-chan time
 	}
 }
 
-func (m *Manager) fire(e *entry, ev FireEvent) {
+func (m *Manager) fire(e *entry, ev *FireEvent) {
 	m.mx.Lock()
 	_, active := m.watches[e.info.ID]
 	if active {
@@ -632,11 +662,11 @@ func (m *Manager) fire(e *entry, ev FireEvent) {
 	}
 
 	select {
-	case m.events <- ev:
+	case m.events <- *ev:
 	default:
 	}
 
 	if m.opts.OnFire != nil {
-		m.opts.OnFire(ev)
+		m.opts.OnFire(*ev)
 	}
 }

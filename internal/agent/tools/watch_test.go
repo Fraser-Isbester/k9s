@@ -14,7 +14,7 @@ import (
 )
 
 func TestWatchTools_AddListCancel(t *testing.T) {
-	mgr := watch.NewManager(watch.Options{})
+	mgr := watch.NewManager(&watch.Options{})
 	defer mgr.Close()
 
 	ts := tools.WatchToolSpecs(mgr)
@@ -115,7 +115,7 @@ func TestWatchTools_Errors(t *testing.T) {
 		t.Fatal("expected error with nil manager")
 	}
 
-	mgr := watch.NewManager(watch.Options{})
+	mgr := watch.NewManager(&watch.Options{})
 	defer mgr.Close()
 	ts := tools.WatchToolSpecs(mgr)
 

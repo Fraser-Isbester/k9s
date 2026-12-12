@@ -183,10 +183,10 @@ func readTools() []*tool {
 			}),
 			describe: func(a *args) (string, string) {
 				if a.Namespace == "" {
-					return "list", a.Resource + " (all namespaces)"
+					return verbList, a.Resource + " (all namespaces)"
 				}
 
-				return "list", a.Resource + " in " + a.Namespace
+				return verbList, a.Resource + " in " + a.Namespace
 			},
 			clusterArg: true,
 			read:       readList,

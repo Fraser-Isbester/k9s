@@ -36,8 +36,8 @@ func TestParsePermProfile(t *testing.T) {
 		PermProfileRemediate,
 		PermProfileTelemetry,
 	} {
-		got, err := ParsePermProfile(string(want))
-		require.NoError(t, err)
+		got, perr := ParsePermProfile(string(want))
+		require.NoError(t, perr)
 		assert.Equal(t, want, got)
 	}
 
@@ -48,7 +48,7 @@ func TestParsePermProfile(t *testing.T) {
 func TestCheckPermissions100ClusterGrouping(t *testing.T) {
 	sessions := makeTestSessions(100)
 
-	report := CheckPermissions(context.Background(), nil, PermOptions{
+	report := CheckPermissions(context.Background(), nil, &PermOptions{
 		Sessions:    sessions,
 		Namespace:   "prod",
 		Profile:     PermProfileAll,
@@ -113,7 +113,7 @@ func TestCheckPermissionsProfileFiltering(t *testing.T) {
 	sessions := makeTestSessions(2)
 
 	t.Run("read only", func(t *testing.T) {
-		report := CheckPermissions(context.Background(), nil, PermOptions{
+		report := CheckPermissions(context.Background(), nil, &PermOptions{
 			Sessions: sessions,
 			Profile:  PermProfileRead,
 			CanI: func(_ context.Context, _ *Session, _ string, _ *client.GVR, _ string) (bool, error) {
@@ -125,7 +125,8 @@ func TestCheckPermissionsProfileFiltering(t *testing.T) {
 			},
 		})
 		require.Len(t, report.Clusters, 2)
-		for _, c := range report.Clusters {
+		for i := range report.Clusters {
+			c := &report.Clusters[i]
 			require.NotNil(t, c.Read)
 			assert.True(t, c.Read.Allowed)
 			assert.Nil(t, c.Debug)
@@ -136,7 +137,7 @@ func TestCheckPermissionsProfileFiltering(t *testing.T) {
 	})
 
 	t.Run("debug partial denial", func(t *testing.T) {
-		report := CheckPermissions(context.Background(), nil, PermOptions{
+		report := CheckPermissions(context.Background(), nil, &PermOptions{
 			Sessions: sessions,
 			Profile:  PermProfileDebug,
 			CanI: func(_ context.Context, _ *Session, _ string, gvr *client.GVR, _ string) (bool, error) {
@@ -147,7 +148,8 @@ func TestCheckPermissionsProfileFiltering(t *testing.T) {
 			},
 		})
 		require.Len(t, report.Clusters, 2)
-		for _, c := range report.Clusters {
+		for i := range report.Clusters {
+			c := &report.Clusters[i]
 			assert.Nil(t, c.Read)
 			require.NotNil(t, c.Debug)
 			assert.False(t, c.Debug.Allowed)
@@ -159,7 +161,7 @@ func TestCheckPermissionsProfileFiltering(t *testing.T) {
 	})
 
 	t.Run("telemetry only", func(t *testing.T) {
-		report := CheckPermissions(context.Background(), nil, PermOptions{
+		report := CheckPermissions(context.Background(), nil, &PermOptions{
 			Sessions: sessions,
 			Profile:  PermProfileTelemetry,
 			CanI: func(_ context.Context, _ *Session, _ string, _ *client.GVR, _ string) (bool, error) {
@@ -182,7 +184,7 @@ func TestCheckPermissionsProfileFiltering(t *testing.T) {
 }
 
 func TestCheckPermissionsEmptyFleet(t *testing.T) {
-	report := CheckPermissions(context.Background(), nil, PermOptions{})
+	report := CheckPermissions(context.Background(), nil, &PermOptions{})
 	assert.Equal(t, 0, report.Total)
 	assert.Equal(t, "0/0 clusters: no clusters checked", report.Summary())
 }

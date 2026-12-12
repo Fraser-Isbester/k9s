@@ -278,9 +278,10 @@ type Deps struct {
 	RootNS    string                   // Istio root namespace, "" for the default
 	View      ViewSource               // nil: no current_view tool
 	Approver  Approver
-	AuditPath string
-	Source    string // "panel" or "mcp"
-	Version   string
+	AuditPath  string
+	Source     string // "panel" or "mcp"
+	Version    string
+	ExtraTools []ToolSet
 }
 
 // Opener builds a conversation. The view gets one injected by cmd.

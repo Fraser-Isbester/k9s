@@ -5,9 +5,11 @@ package view
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/derailed/k9s/internal/agent"
+	"github.com/derailed/k9s/internal/client"
 )
 
 const (
@@ -41,7 +43,7 @@ type ContextProvider interface {
 
 // ViewSnapshot converts a rich ContextSnapshot into the agent.ViewSnapshot
 // consumed by the current_view tool.
-func (s ContextSnapshot) ViewSnapshot() agent.ViewSnapshot {
+func (s *ContextSnapshot) ViewSnapshot() agent.ViewSnapshot {
 	return agent.ViewSnapshot{
 		Command:   s.Command,
 		GVR:       s.GVR,
@@ -56,7 +58,7 @@ func (s ContextSnapshot) ViewSnapshot() agent.ViewSnapshot {
 
 // SeedPrompt returns a short, human-readable prefix to pre-fill the agent
 // input box when the user triggers "Ask About This".
-func (s ContextSnapshot) SeedPrompt() string {
+func (s *ContextSnapshot) SeedPrompt() string {
 	if len(s.Marked) > 0 {
 		names := make([]string, 0, len(s.Marked))
 		for i := range s.Marked {
@@ -94,13 +96,16 @@ func (s ContextSnapshot) SeedPrompt() string {
 
 // PromptContext formats the non-trivial view details (metadata, marked rows,
 // log/YAML excerpt) to attach to a seeded question.
-func (s ContextSnapshot) PromptContext() string {
+func (s *ContextSnapshot) PromptContext() string {
 	var b strings.Builder
 	if s.Cluster != "" {
 		fmt.Fprintf(&b, "Cluster: %s\n", s.Cluster)
 	}
 	if s.Namespace != "" {
 		fmt.Fprintf(&b, "Namespace: %s\n", s.Namespace)
+	}
+	if s.Subject != "" {
+		fmt.Fprintf(&b, "Subject: %s\n", s.Subject)
 	}
 	if s.Filter != "" {
 		fmt.Fprintf(&b, "Filter: %s\n", s.Filter)
@@ -169,7 +174,7 @@ func (a *App) tableContextSnapshot(rv ResourceViewer, kind string) ContextSnapsh
 		r := a.rowRefOf(tbl, sel)
 		snap.Selected = &r
 	}
-	for _, m := range tbl.GetSelectedItems() {
+	for _, m := range tbl.MarkedItems() {
 		snap.Marked = append(snap.Marked, a.rowRefOf(tbl, m))
 	}
 
@@ -199,13 +204,53 @@ func (l *Log) AgentContext() ContextSnapshot {
 		snap.Subject = l.titlePath
 	}
 	if l.logs != nil {
-		snap.Excerpt = tailLines(l.logs.GetText(true), defaultLogContextLines, maxContextExcerptBytes)
+		snap.Excerpt = scrubContextExcerpt(tailLines(l.logs.GetText(true), defaultLogContextLines, maxContextExcerptBytes))
 	}
 
 	return snap
 }
 
-// AgentContext implements ContextProvider for Details (YAML / Describe) views.
+// AgentContext implements ContextProvider for LiveView (YAML / Describe) views.
+func (v *LiveView) AgentContext() ContextSnapshot {
+	cmdName := strings.ToLower(strings.TrimSpace(v.title))
+	kind := "text"
+	if cmdName == "yaml" {
+		kind = "yaml"
+	} else if cmdName == "" {
+		cmdName = kind
+	}
+	snap := ContextSnapshot{
+		Kind:    kind,
+		Command: cmdName,
+	}
+	isSecret := strings.Contains(cmdName, "secret")
+	if v.model != nil {
+		if gvr := v.model.GVR(); gvr != nil {
+			snap.GVR = gvr.String()
+			if gvr.String() == client.SecGVR.String() {
+				isSecret = true
+			}
+		}
+		if path := v.model.GetPath(); path != "" {
+			snap.Subject = path
+		}
+	}
+	if v.cmdBuff != nil && !v.cmdBuff.Empty() {
+		snap.Filter = v.cmdBuff.GetText()
+	}
+	revealSecrets := v.app != nil && v.app.Config != nil && v.app.Config.K9s.Agent.RevealSecrets
+	if v.text != nil {
+		if isSecret && !revealSecrets {
+			snap.Excerpt = "[redacted: secret content]"
+		} else {
+			snap.Excerpt = scrubContextExcerpt(headLines(v.text.GetText(true), defaultDetailsContextLines, maxContextExcerptBytes))
+		}
+	}
+
+	return snap
+}
+
+// AgentContext implements ContextProvider for Details views.
 func (d *Details) AgentContext() ContextSnapshot {
 	kind := d.contentType
 	if kind == "" {
@@ -223,8 +268,14 @@ func (d *Details) AgentContext() ContextSnapshot {
 	if d.cmdBuff != nil && !d.cmdBuff.Empty() {
 		snap.Filter = d.cmdBuff.GetText()
 	}
+	isSecret := strings.Contains(cmdName, "secret") || strings.Contains(cmdName, "decoder")
+	revealSecrets := d.app != nil && d.app.Config != nil && d.app.Config.K9s.Agent.RevealSecrets
 	if d.text != nil {
-		snap.Excerpt = headLines(d.text.GetText(true), defaultDetailsContextLines, maxContextExcerptBytes)
+		if isSecret && !revealSecrets {
+			snap.Excerpt = "[redacted: secret content]"
+		} else {
+			snap.Excerpt = scrubContextExcerpt(headLines(d.text.GetText(true), defaultDetailsContextLines, maxContextExcerptBytes))
+		}
 	}
 
 	return snap
@@ -296,6 +347,7 @@ func (f *Flow) AgentContext() ContextSnapshot {
 			snap.Cluster = lane.Cluster.Name
 			if f.cur.Pod >= 0 && f.cur.Pod < len(lane.Pods) {
 				p := lane.Pods[f.cur.Pod]
+				snap.GVR = client.PodGVR.String()
 				snap.Selected = &agent.RowRef{
 					Cluster:   lane.Cluster.Name,
 					Namespace: f.svc.Namespace,
@@ -306,6 +358,22 @@ func (f *Flow) AgentContext() ContextSnapshot {
 	}
 
 	return snap
+}
+
+var (
+	reBearerToken = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*`)
+	rePrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reAuthHeader  = regexp.MustCompile(`(?i)((?:authorization|x-api-key|api[_-]?key|token|password|secret)\s*[:=]\s*)[^\s"',;]+`)
+)
+
+func scrubContextExcerpt(text string) string {
+	if text == "" {
+		return ""
+	}
+	text = rePrivateKey.ReplaceAllString(text, "[REDACTED PRIVATE KEY]")
+	text = reBearerToken.ReplaceAllString(text, "${1}[REDACTED]")
+	text = reAuthHeader.ReplaceAllString(text, "${1}[REDACTED]")
+	return text
 }
 
 func tailLines(text string, maxLines, maxBytes int) string {
