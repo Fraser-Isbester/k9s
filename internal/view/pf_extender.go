@@ -39,7 +39,7 @@ func NewPortForwardExtender(r ResourceViewer) ResourceViewer {
 
 func (p *PortForwardExtender) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
-		ui.KeyF:      ui.NewKeyActionWithOpts("Show PortForward", p.showPFCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFirst}),
+		ui.KeyF:      ui.NewKeyActionWithOpts("Show PortForward", p.showPFCmd, ui.ActionOpts{Visible: true, Groups: ui.GroupFleet}),
 		ui.KeyShiftF: ui.NewKeyAction("Port-Forward", p.portFwdCmd, true),
 	})
 }

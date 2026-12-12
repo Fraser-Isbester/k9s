@@ -9,7 +9,9 @@ import (
 
 	"github.com/derailed/k9s/internal/client"
 	"github.com/derailed/k9s/internal/dao"
+	"github.com/derailed/k9s/internal/ui"
 	"github.com/derailed/k9s/internal/watch"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -93,3 +95,16 @@ func (testFactory) Forwarders() watch.Forwarders {
 }
 func (testFactory) WaitForCacheSync()            {}
 func (testFactory) DeleteForwarder(string) error { return nil }
+
+func TestPortForwardExtenderGroupPolicy(t *testing.T) {
+	b := NewBrowser(client.PodGVR).(*Browser)
+	pf := NewPortForwardExtender(b).(*PortForwardExtender)
+
+	aa := ui.NewKeyActions()
+	pf.bindKeys(aa)
+
+	ka, ok := aa.Get(ui.KeyF)
+	require.True(t, ok)
+	assert.Equal(t, "Show PortForward", ka.Description)
+	assert.Equal(t, ui.GroupFleet, ka.Opts.Groups)
+}

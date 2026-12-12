@@ -37,8 +37,10 @@ func NewLogsExtender(v ResourceViewer, f LogOptionsFunc) ResourceViewer {
 // BindKeys injects new menu actions.
 func (l *LogsExtender) bindKeys(aa *ui.KeyActions) {
 	// What can be tailed on every cluster is tailed on all that have a row of.
+	// Do not gate Groups on isFleet() at bind time since ephemeral fleets can
+	// add clusters dynamically after bindKeys() runs.
 	groups := ui.GroupRefuse
-	if l.fleetLogs() {
+	if fleetLoggable(l.GVR()) {
 		groups = ui.GroupFleet
 	}
 	aa.Bulk(ui.KeyMap{
