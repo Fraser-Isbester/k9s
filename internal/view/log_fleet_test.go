@@ -268,12 +268,11 @@ func TestLogsFleetKey(t *testing.T) {
 	}
 
 	for _, gvr := range []*client.GVR{
-		client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR,
-		client.SvcGVR, client.RsGVR, client.CjGVR, client.CoGVR,
+		client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR, client.SvcGVR,
 	} {
 		assert.True(t, fleetLoggable(gvr), gvr.String())
 	}
-	for _, gvr := range []*client.GVR{client.CmGVR} {
+	for _, gvr := range []*client.GVR{client.CoGVR, client.RsGVR, client.CjGVR, client.CmGVR} {
 		assert.False(t, fleetLoggable(gvr), gvr.String())
 	}
 }
@@ -313,10 +312,11 @@ func TestLogsExtenderGroupPolicyBeforeFleet(t *testing.T) {
 		optionsFn LogOptionsFunc
 	}{
 		{gvr: client.SvcGVR, optionsFn: nil},
-		{gvr: client.RsGVR, optionsFn: nil},
-		{gvr: client.CjGVR, optionsFn: nil},
 		{gvr: client.DpGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
 		{gvr: client.PodGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
+		{gvr: client.StsGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
+		{gvr: client.DsGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
+		{gvr: client.JobGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
 	} {
 		t.Run(tc.gvr.String(), func(t *testing.T) {
 			b := NewBrowser(tc.gvr).(*Browser)

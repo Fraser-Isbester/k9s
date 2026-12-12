@@ -17,6 +17,7 @@ import (
 	"github.com/derailed/tcell/v2"
 	"github.com/derailed/tview"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // clusterLabel returns the name a cluster is shown with: its alias, if it has
@@ -77,8 +78,7 @@ func tallyOf(ok, total, na int) string {
 // every cluster of a fleet.
 func fleetLoggable(gvr *client.GVR) bool {
 	switch gvr {
-	case client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR,
-		client.SvcGVR, client.RsGVR, client.CjGVR, client.CoGVR:
+	case client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR, client.SvcGVR:
 		return true
 	default:
 		return false
@@ -152,6 +152,18 @@ func (l *LogsExtender) newFleetLogOf(plain string, prev bool) (*Log, error) {
 				}
 
 				return logEntry{src: app.infoSource(name, plain, msg)}, nil
+			}
+			if l.optionsFn == nil && l.GVR() == client.SvcGVR {
+				if _, err := s.Factory().Get(client.SvcGVR, plain, true, labels.Everything()); err != nil {
+					if isNotFound(err) {
+						return logEntry{
+							src:     app.infoSource(name, plain, fmt.Sprintf("%s not found, skipped", plain)),
+							missing: true,
+						}, nil
+					}
+
+					return logEntry{src: app.errSource(name, plain, err)}, nil
+				}
 			}
 			src, ref, err := l.logSource(client.ClusterFQN(name, plain), prev)
 			switch {
