@@ -150,7 +150,7 @@ func TestAppWithAgentBindsCtrlX(t *testing.T) {
 	k, ok := e.app.GetActions().Get(tcell.KeyCtrlX)
 	require.True(t, ok)
 	assert.Equal(t, "Agent", k.Description)
-	assert.Equal(t, 15, e.app.GetActions().Len())
+	assert.Equal(t, 16, e.app.GetActions().Len())
 	assert.NotNil(t, e.app.agentBody)
 	assert.Nil(t, e.app.agentPanel, "nothing is made before it is asked for")
 	assert.Zero(t, e.opens)

@@ -72,7 +72,7 @@ func Open(_ context.Context, d agent.Deps) (agent.Conversation, error) { //nolin
 	}
 
 	ext := newExternals(cfg.MCPServers, reg)
-	set, err := ext.join(reg)
+	set, err := ext.join(reg, d.ExtraTools...)
 	if err != nil {
 		return nil, err
 	}
@@ -226,12 +226,17 @@ func newExternals(servers []config.MCPServer, reg *tools.Registry) *externals {
 	return e
 }
 
-// join returns the tools of the registry and, once they are up, those of the servers.
-func (e *externals) join(reg *tools.Registry) (agent.ToolSet, error) {
-	if len(e.servers) == 0 {
+// join returns the tools of the registry, any extra tool sets, and, once they are up, those of the servers.
+func (e *externals) join(reg *tools.Registry, extra ...agent.Named) (agent.ToolSet, error) {
+	if len(e.servers) == 0 && len(extra) == 0 {
 		return reg, nil
 	}
 	sets := []agent.Named{{Set: reg}}
+	for _, ts := range extra {
+		if ts.Set != nil {
+			sets = append(sets, ts)
+		}
+	}
 	for _, s := range e.servers {
 		sets = append(sets, agent.Named{Prefix: s.cfg.Name, Set: s.late})
 	}
