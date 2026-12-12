@@ -5,7 +5,9 @@ package view
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/derailed/k9s/internal"
 	"github.com/derailed/k9s/internal/client"
@@ -13,6 +15,7 @@ import (
 	"github.com/derailed/k9s/internal/fleet"
 	"github.com/derailed/k9s/internal/model"
 	"github.com/derailed/k9s/internal/ui"
+	"github.com/derailed/tcell/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -264,10 +267,13 @@ func TestLogsFleetKey(t *testing.T) {
 		assert.True(t, ka.Opts.Visible)
 	}
 
-	for _, gvr := range []*client.GVR{client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR} {
+	for _, gvr := range []*client.GVR{
+		client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR,
+		client.SvcGVR, client.RsGVR, client.CjGVR, client.CoGVR,
+	} {
 		assert.True(t, fleetLoggable(gvr), gvr.String())
 	}
-	for _, gvr := range []*client.GVR{client.CoGVR, client.SvcGVR, client.CmGVR} {
+	for _, gvr := range []*client.GVR{client.CmGVR} {
 		assert.False(t, fleetLoggable(gvr), gvr.String())
 	}
 }
@@ -296,4 +302,72 @@ func TestLogsFleetKeyNotBoundForOneCluster(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, lv.model.LogOptions().Cluster)
 	assert.Empty(t, lv.tally)
+}
+
+func TestLogsExtenderGroupPolicyBeforeFleet(t *testing.T) {
+	app := &App{}
+	require.False(t, app.isFleet())
+
+	for _, tc := range []struct {
+		gvr       *client.GVR
+		optionsFn LogOptionsFunc
+	}{
+		{gvr: client.SvcGVR, optionsFn: nil},
+		{gvr: client.RsGVR, optionsFn: nil},
+		{gvr: client.CjGVR, optionsFn: nil},
+		{gvr: client.DpGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
+		{gvr: client.PodGVR, optionsFn: func(string, bool) (*dao.LogOptions, error) { return nil, nil }},
+	} {
+		t.Run(tc.gvr.String(), func(t *testing.T) {
+			b := NewBrowser(tc.gvr).(*Browser)
+			b.app = app
+			lx := NewLogsExtender(b, tc.optionsFn).(*LogsExtender)
+
+			aa := ui.NewKeyActions()
+			lx.bindKeys(aa)
+
+			for _, key := range []tcell.Key{ui.KeyL, ui.KeyP} {
+				ka, ok := aa.Get(key)
+				require.True(t, ok)
+				assert.Equal(t, ui.GroupFleet, ka.Opts.Groups, "key %v must allow grouped rows before fleet connects", key)
+			}
+			_, ok := aa.Get(ui.KeyShiftM)
+			assert.False(t, ok, "Logs Fleet shortcut should not be bound when not in fleet mode")
+		})
+	}
+}
+
+func TestNewFleetLogOfConcurrentOrder(t *testing.T) {
+	e := newRouteEnv(t)
+	b := NewBrowser(client.DpGVR).(*Browser)
+	require.NoError(t, b.Init(e.ctx()))
+	d := &Deploy{ResourceViewer: b}
+
+	var inFlight atomic.Int32
+	bothIn := make(chan struct{})
+	lx := NewLogsExtender(b, func(path string, prev bool) (*dao.LogOptions, error) {
+		if inFlight.Add(1) == 2 {
+			close(bothIn)
+		}
+		select {
+		case <-bothIn:
+		case <-time.After(2 * time.Second):
+		}
+
+		return d.logOptions(path, prev)
+	}).(*LogsExtender)
+
+	lv, err := lx.newFleetLog("default/api")
+	require.NoError(t, err)
+
+	select {
+	case <-bothIn:
+	default:
+		t.Fatal("expected newFleetLogOf to resolve cluster log sources concurrently")
+	}
+
+	ss := lv.model.Sources()
+	require.Len(t, ss, 2)
+	assert.Equal(t, cA, ss[0].Opts.Cluster)
+	assert.Equal(t, cB, ss[1].Opts.Cluster)
 }

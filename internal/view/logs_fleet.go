@@ -4,6 +4,7 @@
 package view
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -76,7 +77,8 @@ func tallyOf(ok, total, na int) string {
 // every cluster of a fleet.
 func fleetLoggable(gvr *client.GVR) bool {
 	switch gvr {
-	case client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR:
+	case client.PodGVR, client.DpGVR, client.StsGVR, client.DsGVR, client.JobGVR,
+		client.SvcGVR, client.RsGVR, client.CjGVR, client.CoGVR:
 		return true
 	default:
 		return false
@@ -85,7 +87,7 @@ func fleetLoggable(gvr *client.GVR) bool {
 
 // fleetLogs returns true if the viewer lets logs be tailed in every cluster.
 func (l *LogsExtender) fleetLogs() bool {
-	return l.optionsFn != nil && fleetLoggable(l.GVR()) && l.App().isFleet()
+	return fleetLoggable(l.GVR()) && l.App().isFleet()
 }
 
 func (l *LogsExtender) fleetLogsCmd(evt *tcell.EventKey) *tcell.EventKey {
@@ -127,33 +129,62 @@ func (l *LogsExtender) newFleetLog(plain string) (*Log, error) {
 // newFleetLogOf is newFleetLog, of the previous logs if prev.
 func (l *LogsExtender) newFleetLogOf(plain string, prev bool) (*Log, error) {
 	app := l.App()
-	var (
-		sessions = app.fleet.Sessions()
-		ss       = make([]model.LogSource, 0, len(sessions))
-		tailed   int
-		missing  int
-	)
-	for _, s := range sessions {
-		name := string(s.Name())
-		if s.Health() != fleet.Ready {
-			msg := "not ready, skipped"
-			if err := s.Err(); err != nil {
-				msg += ": " + shorten(err.Error())
+	sessions := app.fleet.Sessions()
+	if len(sessions) == 0 {
+		return nil, fmt.Errorf("no ready cluster to tail %s on", plain)
+	}
+
+	type logEntry struct {
+		src     model.LogSource
+		tailed  bool
+		missing bool
+	}
+
+	summary := fleet.NewCollector[logEntry](0, 0).Collect(
+		context.Background(),
+		sessions,
+		func(_ context.Context, s *fleet.Session) (logEntry, error) {
+			name := string(s.Name())
+			if s.Health() != fleet.Ready {
+				msg := "not ready, skipped"
+				if err := s.Err(); err != nil {
+					msg += ": " + shorten(err.Error())
+				}
+
+				return logEntry{src: app.infoSource(name, plain, msg)}, nil
 			}
-			ss = append(ss, app.infoSource(name, plain, msg))
+			src, ref, err := l.logSource(client.ClusterFQN(name, plain), prev)
+			switch {
+			case err == nil:
+				return logEntry{src: src, tailed: true}, nil
+			case isNotFound(err):
+				return logEntry{
+					src:     app.infoSource(name, plain, fmt.Sprintf("%s not found, skipped", plain)),
+					missing: true,
+				}, nil
+			default:
+				return logEntry{src: app.errSource(ref.Cluster, ref.Path, err)}, nil
+			}
+		},
+	)
+
+	var (
+		ss      = make([]model.LogSource, 0, len(summary.Results))
+		tailed  int
+		missing int
+	)
+	for _, r := range summary.Results {
+		if r.Err != nil {
+			ss = append(ss, app.errSource(string(r.Cluster), plain, r.Err))
 			continue
 		}
-		src, ref, err := l.logSource(client.ClusterFQN(name, plain), prev)
-		switch {
-		case err == nil:
+		if r.Value.tailed {
 			tailed++
-			ss = append(ss, src)
-		case isNotFound(err):
-			missing++
-			ss = append(ss, app.infoSource(name, plain, fmt.Sprintf("%s not found, skipped", plain)))
-		default:
-			ss = append(ss, app.errSource(ref.Cluster, ref.Path, err))
 		}
+		if r.Value.missing {
+			missing++
+		}
+		ss = append(ss, r.Value.src)
 	}
 	if tailed == 0 {
 		return nil, fmt.Errorf("no ready cluster to tail %s on", plain)
