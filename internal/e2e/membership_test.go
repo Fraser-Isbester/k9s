@@ -18,6 +18,8 @@ import (
 // Members come and go one at a time, and the fleet that
 // results is saved, listed, used and deleted by name.
 func TestFleetMembership(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Cols: 120, Rows: 35})
 	allReady(h)
 
@@ -71,6 +73,8 @@ func TestFleetMembership(t *testing.T) {
 // The @ argument of a command picks the clusters the command runs on, for that
 // command and the ones after it.
 func TestSelectors(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{})
 	allReady(h)
 

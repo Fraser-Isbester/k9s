@@ -17,6 +17,8 @@ import (
 // The first paint of a fleet table shows the clusters that answered, the title
 // counts the others as pending, and they fill in when they answer.
 func TestProgressiveFirstPaint(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{})
 	allReady(h)
 

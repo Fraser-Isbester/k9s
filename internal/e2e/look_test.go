@@ -15,6 +15,8 @@ import (
 
 // The stock single cluster screen has no CLUSTER column and no fleet header.
 func TestSingleClusterLook(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{Args: []string{"--context", "alpha"}, Seed: seedWorkloads})
 
 	s := h.WaitFor("web-alpha-3")
@@ -25,6 +27,8 @@ func TestSingleClusterLook(t *testing.T) {
 
 // A fleet adds the CLUSTER column, the fleet header and the title tally.
 func TestFleetLook(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct {
 		name       string
 		cols, rows int

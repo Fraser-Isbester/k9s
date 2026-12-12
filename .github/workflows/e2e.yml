@@ -20,7 +20,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tmux
 
       - name: Run End-to-End Tests
-        run: go test -tags e2e ./internal/e2e/... -timeout 15m
+        run: go test -tags e2e -parallel 4 ./internal/e2e/... -timeout 15m
         env:
           E2E_SCREENS_DIR: ${{ runner.temp }}/e2e-screens
 

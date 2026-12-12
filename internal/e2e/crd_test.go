@@ -45,6 +45,8 @@ func widgetLists(c *fakecluster.Cluster) int {
 // A custom resource view shows a change long before the refresh is due, and is
 // not listed again until there is one.
 func TestCRDViewFollowsChanges(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{Clusters: 1, Seed: seedWidgets, Config: widgetsConfig})
 	h.WaitFor("web-alpha-3")
 	h.Type(":widgets\n")
@@ -62,6 +64,8 @@ func TestCRDViewFollowsChanges(t *testing.T) {
 
 // In a fleet, only the cluster that changed is listed again.
 func TestCRDViewFollowsChangesInFleet(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Seed: seedWidgets, Config: widgetsConfig})
 	h.Type(":widgets\n")
 	h.WaitFor("w-charlie-3")

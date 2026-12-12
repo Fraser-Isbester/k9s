@@ -39,6 +39,8 @@ func colorOf(t *testing.T, ansi, text string) string {
 // A cluster is shown in the color its fleet gives it, under its alias, in
 // every view that has a cluster column.
 func TestClusterColorsAreTheSameInEveryView(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{
 		Clusters: 3, Args: []string{"--fleet", "prod"}, Config: coloredFleet, Seed: seedMesh,
 	})

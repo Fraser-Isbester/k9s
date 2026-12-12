@@ -37,6 +37,8 @@ func up(h *e2e.Harness) {
 // comparison and says so, and mesh keeps it on its list as offline. One
 // outage serves all of them.
 func TestMeshViewsWithAClusterDown(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Seed: seedMesh, Config: outageConfig})
 	allReady(h)
 	h.Type(":drift default\n")

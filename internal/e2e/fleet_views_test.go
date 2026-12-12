@@ -20,6 +20,8 @@ import (
 // The contexts view builds a fleet out of the marked contexts, and @* widens it
 // to every context.
 func TestContextsViewMakesFleet(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{Clusters: 3, Args: []string{"--context", "alpha"}, Seed: seedWorkloads})
 	h.WaitFor("web-alpha-3")
 	require.NotContains(t, h.Screen(), "Fleet:")
@@ -61,6 +63,8 @@ func seedDrift(name string, c *fakecluster.Cluster) {
 
 // The drift view lists drifted workloads first, and d diffs their templates.
 func TestDrift(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Seed: seedDrift})
 
 	h.Type(":drift\n")
@@ -95,6 +99,8 @@ const readOnlyBravo = `k9s:
 // A context can be read-only on its own: a delete is refused on its rows, before
 // any dialog, and goes through on the others'.
 func TestPerContextReadOnly(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Files: map[string]string{"clusters/bravo/bravo/config.yaml": readOnlyBravo}})
 
 	filterTo(h, "web-bravo-1", 1)

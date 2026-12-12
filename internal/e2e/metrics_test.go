@@ -79,6 +79,8 @@ func promFails(string) (status int, body string) {
 // A fleet whose members read their metrics from different places says how
 // many of each in a Metrics row, and names the one that failed.
 func TestFleetHeaderWithMetricsSources(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{
 		Config: metricsConfig("      alpha: {source: p}\n      charlie: {source: pn}\n"),
 		Seed: func(name string, c *fakecluster.Cluster) {
@@ -109,6 +111,8 @@ func TestFleetHeaderWithMetricsSources(t *testing.T) {
 // A single cluster says where its figures come from, and when they should not
 // be trusted.
 func TestSingleClusterHeaderWithMetricsSource(t *testing.T) {
+	t.Parallel()
+
 	var fail atomic.Bool
 	answer := func(q string) (int, string) {
 		if fail.Load() {

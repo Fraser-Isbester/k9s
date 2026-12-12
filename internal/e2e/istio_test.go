@@ -16,6 +16,8 @@ import (
 
 // The mesh view has a row per cluster, with what each is to Istio.
 func TestMeshView(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Seed: seedMesh})
 	allReady(h)
 
@@ -32,6 +34,8 @@ func TestMeshView(t *testing.T) {
 // The traffic view tells where traffic to a service can go, flags what is
 // wrong with it, and diffs the rules of the clusters.
 func TestTrafficView(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Seed: seedMesh})
 	allReady(h)
 
@@ -61,6 +65,8 @@ func TestTrafficView(t *testing.T) {
 // 80x24 is the smallest screen: the fleet still reads, and nothing but the
 // last column is cut.
 func TestFleetLook80x24(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{
 		Clusters: 3, Args: []string{"--contexts", e2e.ContextList(3)},
 		Cols: 80, Rows: 24, Seed: seedWorkloads,
