@@ -26,7 +26,7 @@ type fakeCondChecker struct {
 	fn func(ctx context.Context, spec *watch.Spec) (bool, string, error)
 }
 
-func (f *fakeCondChecker) CheckCondition(ctx context.Context, spec *watch.Spec) (bool, string, error) {
+func (f *fakeCondChecker) CheckCondition(ctx context.Context, spec *watch.Spec) (matched bool, details string, err error) {
 	return f.fn(ctx, spec)
 }
 

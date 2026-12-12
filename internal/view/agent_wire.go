@@ -305,7 +305,7 @@ func (a *App) ensureAgent() bool {
 		})
 		deps := a.agentDeps()
 		deps.Config = cfg
-		deps.ExtraTools = append(deps.ExtraTools, tools.WatchToolSpecs(wm))
+		deps.ExtraTools = append(deps.ExtraTools, agent.Named{Prefix: "watch", Set: tools.WatchToolSpecs(wm)})
 		c, err := a.agentOpen(ctx, deps)
 		if err != nil {
 			wm.Close()

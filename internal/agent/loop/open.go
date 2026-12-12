@@ -227,14 +227,14 @@ func newExternals(servers []config.MCPServer, reg *tools.Registry) *externals {
 }
 
 // join returns the tools of the registry, any extra tool sets, and, once they are up, those of the servers.
-func (e *externals) join(reg *tools.Registry, extra ...agent.ToolSet) (agent.ToolSet, error) {
+func (e *externals) join(reg *tools.Registry, extra ...agent.Named) (agent.ToolSet, error) {
 	if len(e.servers) == 0 && len(extra) == 0 {
 		return reg, nil
 	}
 	sets := []agent.Named{{Set: reg}}
 	for _, ts := range extra {
-		if ts != nil {
-			sets = append(sets, agent.Named{Set: ts})
+		if ts.Set != nil {
+			sets = append(sets, ts)
 		}
 	}
 	for _, s := range e.servers {

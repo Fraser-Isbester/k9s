@@ -28,6 +28,8 @@ const (
 	PermProfileTelemetry PermProfile = "telemetry"
 
 	permVerbGet         = "get"
+	permVerbList        = "list"
+	permVerbPatch       = "patch"
 	permVerbDelete      = "delete"
 	permTelemetryPromQL = "telemetry/promql"
 )
@@ -176,10 +178,10 @@ type rbacProbe struct {
 
 var (
 	readProbes = []rbacProbe{
-		{gvr: client.PodGVR, label: "pods", verbs: []string{permVerbGet, "list", "watch"}},
-		{gvr: client.DpGVR, label: "deployments", verbs: []string{permVerbGet, "list", "watch"}},
-		{gvr: client.EvGVR, label: "events", verbs: []string{permVerbGet, "list", "watch"}},
-		{gvr: client.NodeGVR, label: "nodes", verbs: []string{permVerbGet, "list", "watch"}, clusterScoped: true},
+		{gvr: client.PodGVR, label: "pods", verbs: []string{permVerbGet, permVerbList, "watch"}},
+		{gvr: client.DpGVR, label: "deployments", verbs: []string{permVerbGet, permVerbList, "watch"}},
+		{gvr: client.EvGVR, label: "events", verbs: []string{permVerbGet, permVerbList, "watch"}},
+		{gvr: client.NodeGVR, label: "nodes", verbs: []string{permVerbGet, permVerbList, "watch"}, clusterScoped: true},
 	}
 	debugProbes = []rbacProbe{
 		{gvr: client.PodGVR.WithSubResource("log"), label: "pods/log", verbs: []string{permVerbGet}},
@@ -187,12 +189,12 @@ var (
 		{gvr: client.PodGVR.WithSubResource("portforward"), label: "pods/portforward", verbs: []string{"create"}},
 	}
 	remediateProbes = []rbacProbe{
-		{gvr: client.DpGVR, label: "deployments", verbs: []string{"patch", "update", permVerbDelete}},
+		{gvr: client.DpGVR, label: "deployments", verbs: []string{permVerbPatch, "update", permVerbDelete}},
 		{gvr: client.DpGVR.WithSubResource("scale"), label: "deployments/scale", verbs: []string{permVerbGet, "update"}},
-		{gvr: client.PodGVR, label: "pods", verbs: []string{"patch", "update", permVerbDelete}},
-		{gvr: client.StsGVR, label: "statefulsets", verbs: []string{"patch", "update", permVerbDelete}},
+		{gvr: client.PodGVR, label: "pods", verbs: []string{permVerbPatch, "update", permVerbDelete}},
+		{gvr: client.StsGVR, label: "statefulsets", verbs: []string{permVerbPatch, "update", permVerbDelete}},
 		{gvr: client.StsGVR.WithSubResource("scale"), label: "statefulsets/scale", verbs: []string{permVerbGet, "update"}},
-		{gvr: client.DsGVR, label: "daemonsets", verbs: []string{"patch", "update", permVerbDelete}},
+		{gvr: client.DsGVR, label: "daemonsets", verbs: []string{permVerbPatch, "update", permVerbDelete}},
 	}
 )
 
