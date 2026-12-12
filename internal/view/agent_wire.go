@@ -81,6 +81,7 @@ func (a *App) bindAgentKeys() {
 	}
 	a.AddActions(ui.NewKeyActionsFromMap(ui.KeyMap{
 		tcell.KeyCtrlX: ui.NewSharedKeyAction("Agent", a.agentToggleCmd, false),
+		tcell.KeyCtrlY: ui.NewSharedKeyAction("Ask Agent", a.agentAskCmd, false),
 	}))
 }
 
@@ -135,6 +136,24 @@ func (a *App) agentToggleCmd(evt *tcell.EventKey) *tcell.EventKey {
 		a.focusAgent()
 	default:
 		a.hideAgent()
+	}
+
+	return nil
+}
+
+// agentAskCmd opens and focuses the agent panel pre-seeded with the active
+// view's ContextSnapshot.
+func (a *App) agentAskCmd(evt *tcell.EventKey) *tcell.EventKey {
+	if a.InCmdMode() {
+		return evt
+	}
+	if a.agentBody == nil {
+		return nil
+	}
+	snap := a.contextSnapshot()
+	a.showAgent(true)
+	if a.agentPanel != nil {
+		a.agentPanel.seedContext(snap)
 	}
 
 	return nil
@@ -329,6 +348,7 @@ func (a *App) newAgentHost() *agentHost {
 		h.auditPath = c.AuditLog
 	}
 	h.autoMode = func() { a.agentSetAuto(!a.agentAuto) }
+	h.slash = a.agentSlashCmd
 
 	return h
 }
@@ -415,9 +435,118 @@ func (a *App) agentCmd(p *cmd.Interpreter) {
 		a.agentTrust(args[1], true)
 	case args[0] == "untrust" && len(args) == 2:
 		a.agentTrust(args[1], false)
+	case args[0] == "perms" && len(args) == 1:
+		a.agentPermsCmd()
 	default:
 		a.agentFlash(model.FlashErr, agentUsage)
 	}
+}
+
+const agentSlashUsage = "slash commands: /new, /model <id>, /use [provider], /auto [on|off], /trust <ctx>, /untrust <ctx|all>, /perms, /prom <query>, /watches"
+
+// agentSlashCmd handles slash commands typed directly into the agent panel input.
+func (a *App) agentSlashCmd(line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return false
+	}
+	cmdName := strings.ToLower(strings.TrimPrefix(fields[0], "/"))
+	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0]))
+
+	switch cmdName {
+	case "new":
+		a.closeAgent()
+		a.showAgent(true)
+	case "model":
+		if rest == "" {
+			a.agentFlash(model.FlashErr, "usage: /model <id>")
+			return true
+		}
+		a.agentModel(rest)
+	case "use":
+		want := "?"
+		if rest != "" {
+			want = rest
+		}
+		a.showAgent(true)
+		a.findAgent(want)
+	case "auto":
+		switch strings.ToLower(rest) {
+		case "":
+			a.agentSetAuto(!a.agentAuto)
+		case wordOn:
+			a.agentSetAuto(true)
+		case wordOff:
+			a.agentSetAuto(false)
+		default:
+			a.agentFlash(model.FlashErr, "usage: /auto [on|off]")
+		}
+	case "trust":
+		if rest == "" {
+			a.agentFlash(model.FlashErr, "usage: /trust <context>")
+			return true
+		}
+		a.agentTrust(rest, true)
+	case "untrust":
+		if rest == "" {
+			a.agentFlash(model.FlashErr, "usage: /untrust <context|all>")
+			return true
+		}
+		a.agentTrust(rest, false)
+	case "perms":
+		a.agentPermsCmd()
+	case "prom":
+		if rest == "" {
+			a.agentFlash(model.FlashErr, "usage: /prom <promql-query>")
+			return true
+		}
+		if a.agentPanel == nil || a.agentPanel.Conversation() == nil {
+			a.agentFlash(model.FlashErr, "agent: no active conversation")
+			return true
+		}
+		a.agentPanel.submit("Run this PromQL query and summarize the results: " + rest)
+	case "watches":
+		if a.agentPanel == nil || a.agentPanel.Conversation() == nil {
+			a.agentFlash(model.FlashErr, "agent: no active conversation")
+			return true
+		}
+		a.agentPanel.submit("List all active watches and summarize their current status.")
+	case "help":
+		a.agentFlash(model.FlashInfo, agentSlashUsage)
+	default:
+		a.agentFlash(model.FlashErr, "unknown slash command: /"+cmdName+" — "+agentSlashUsage)
+	}
+
+	return true
+}
+
+// agentPermsCmd summarizes the agent's current write/auto-approval permissions.
+func (a *App) agentPermsCmd() {
+	if a.agentPanel == nil || a.agentPanel.Conversation() == nil {
+		if a.agentAuto {
+			a.agentFlash(model.FlashInfo, "agent perms: auto mode on (no active conversation)")
+			return
+		}
+		a.agentFlash(model.FlashInfo, "agent perms: default (writes ask first; no active conversation)")
+		return
+	}
+	info := a.agentPanel.Conversation().Info()
+	if !info.WritesEnabled {
+		a.agentFlash(model.FlashInfo, "agent perms: read-only (writes disabled)")
+		return
+	}
+	var parts []string
+	if info.AutoMode {
+		parts = append(parts, "auto mode ON")
+	} else {
+		parts = append(parts, "auto mode OFF")
+	}
+	if len(info.AutoApproved) > 0 {
+		parts = append(parts, "trusted: "+strings.Join(info.AutoApproved, ", "))
+	} else {
+		parts = append(parts, "trusted: none")
+	}
+	a.agentFlash(model.FlashInfo, "agent perms: "+strings.Join(parts, " · "))
 }
 
 func (a *App) agentTrust(name string, on bool) {
@@ -503,32 +632,7 @@ func (v viewSource) Snapshot(ctx context.Context) (agent.ViewSnapshot, error) {
 }
 
 func (a *App) viewSnapshot() agent.ViewSnapshot {
-	top := a.Content.Top()
-	rv, ok := top.(ResourceViewer)
-	if !ok {
-		return agent.ViewSnapshot{}
-	}
-	tbl := rv.GetTable()
-	snap := agent.ViewSnapshot{
-		Command:   top.Name(),
-		GVR:       rv.GVR().String(),
-		Namespace: tbl.GetNamespace(),
-	}
-	if c := tbl.CmdBuff(); c != nil && !c.Empty() {
-		snap.Filter = c.GetText()
-	}
-	if l := tbl.GetModel().GetLabelSelector(); l != nil && !l.Empty() {
-		snap.Labels = l.String()
-	}
-	if sel := tbl.GetSelectedItem(); sel != "" {
-		r := a.rowRefOf(tbl, sel)
-		snap.Selected = &r
-	}
-	for _, m := range tbl.GetSelectedItems() {
-		snap.Marked = append(snap.Marked, a.rowRefOf(tbl, m))
-	}
-
-	return snap
+	return a.contextSnapshot().ViewSnapshot()
 }
 
 // rowRefOf names the row of a table path. A row of the current context's
@@ -597,6 +701,10 @@ func (a *App) askApproval(ctx context.Context, ap *agent.Approval, answer chan<-
 			label += " (" + c + ")"
 		}
 	}
+	if a.agentFocused() && a.agentPanel != nil {
+		a.agentPanel.setPendingApproval(ap, label, answer)
+		return
+	}
 	spec := &dialog.ApprovalSpec{
 		Title:        "Approve " + ap.Action.Verb,
 		Verb:         ap.Action.Verb,
@@ -624,8 +732,11 @@ func (a *App) askApproval(ctx context.Context, ap *agent.Approval, answer chan<-
 	a.SetFocus(dlg)
 }
 
-// dropApproval removes the dialog of an approval that is not wanted any more.
+// dropApproval removes the dialog or inline banner of an approval that is not wanted any more.
 func (a *App) dropApproval() {
+	if a.agentPanel != nil {
+		a.agentPanel.clearPendingApproval()
+	}
 	dialog.DismissApproval(a.Main)
 	a.restoreFocus(nil)
 }

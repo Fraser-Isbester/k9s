@@ -307,6 +307,8 @@ func (c *Command) specialCmd(p *cmd.Interpreter, pushCmd bool) bool {
 		}
 	case p.IsAgentCmd():
 		c.app.agentCmd(p)
+	case p.Cmd() == "perms":
+		c.app.agentPermsCmd()
 	case p.IsContextCmd():
 		if err := c.contextCmd(p, pushCmd); err != nil {
 			c.app.Flash().Err(err)

@@ -54,10 +54,11 @@ type args struct {
 	Command        []string `json:"command"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
 
-	Query string `json:"query"`
-	Start string `json:"start"`
-	End   string `json:"end"`
-	Step  string `json:"step"`
+	Query   string `json:"query"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+	Step    string `json:"step"`
+	Profile string `json:"profile"`
 }
 
 // tool is a tool of the registry.
@@ -116,6 +117,7 @@ const (
 	toolView         = "current_view"
 	toolPromQuery    = "prom_query"
 	toolFleetMetrics = "fleet_metrics"
+	toolCheckPerms   = "check_permissions"
 	toolApply        = "apply_manifest"
 	toolDelete       = "delete_resource"
 	toolScale        = "scale"
@@ -344,6 +346,27 @@ func readTools() []*tool {
 				return "fleet metrics", "all"
 			},
 			read: readFleetMetrics,
+		},
+		{
+			name: toolCheckPerms,
+			desc: "Run a fast parallel RBAC and telemetry permission preflight across one or more clusters. " +
+				"Checks read, debug, remediate, and telemetry (PromQL/GMP) capabilities and groups identical results into a compact summary.",
+			props: props{
+				argClusters:  sStrs(`Optional context names of clusters to check, or ["*"] for all fleet clusters. Default ["*"].`, 1),
+				argNamespace: sStr("Optional namespace for namespaced RBAC checks. Blank checks cluster-wide."),
+				"profile":    sEnum("Capability profile to check. Default all.", "all", "read", "debug", "remediate", "telemetry"),
+			},
+			describe: func(a *args) (string, string) {
+				p := a.Profile
+				if p == "" {
+					p = "all"
+				}
+				if len(a.Clusters) > 0 {
+					return "check permissions", p + " on " + strings.Join(a.Clusters, ", ")
+				}
+				return "check permissions", p + " on all"
+			},
+			read: readCheckPerms,
 		},
 		{
 			name:      toolView,
