@@ -378,7 +378,7 @@ func (f *Flow) AgentContext() ContextSnapshot {
 var (
 	reBearerToken = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*`)
 	rePrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reAuthHeader = regexp.MustCompile(
+	reAuthHeader  = regexp.MustCompile(
 		`(?i)("?(?:authorization|x-api-key|api[_-]?key|token|password|secret)"?\s*[:=]\s*)` +
 			`("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;}\]]+)`,
 	)
