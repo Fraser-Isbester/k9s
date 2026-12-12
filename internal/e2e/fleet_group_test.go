@@ -90,6 +90,8 @@ func groupedDeploys(t *testing.T, cols, rows int) *e2e.Harness {
 // A deployment that lives on several clusters is one row, that tells which and
 // how each fares.
 func TestGroupedDeploymentsLook(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct {
 		name       string
 		cols, rows int
@@ -107,6 +109,8 @@ func TestGroupedDeploymentsLook(t *testing.T) {
 
 // The clusters of a grouped row are a count; wide mode names them.
 func TestGroupedDeploymentsNameTheClustersWhenWide(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 
 	s := h.Screen()
@@ -122,6 +126,8 @@ func TestGroupedDeploymentsNameTheClustersWhenWide(t *testing.T) {
 
 // Shift-G brings back a row per cluster, and again a row per object.
 func TestShiftGTogglesTheRows(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 
 	h.Press("Shift-G")
@@ -139,6 +145,8 @@ func TestShiftGTogglesTheRows(t *testing.T) {
 
 // `:fleet mode off` shows a row per cluster, and is kept for the next time.
 func TestFleetModeOffRestoresTheRows(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 
 	h.Type(":fleet mode off\n")
@@ -166,6 +174,8 @@ func TestFleetModeOffRestoresTheRows(t *testing.T) {
 // What a row that stands for several clusters is asked to change is refused in
 // a few words, naming it, and nothing reaches a cluster.
 func TestGroupRowIsRefused(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 	filterTo(h, "api", 1)
 
@@ -203,6 +213,8 @@ func TestGroupRowIsRefused(t *testing.T) {
 // Enter on a deployment of several clusters lists the pods it selects on all of
 // them, each by what its own deployment selects.
 func TestEnterOnAGroupedDeploymentShowsThePodsOfEveryCluster(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 	filterTo(h, "api", 1)
 
@@ -217,6 +229,8 @@ func TestEnterOnAGroupedDeploymentShowsThePodsOfEveryCluster(t *testing.T) {
 }
 
 func TestEnterOnAGroupedServiceShowsThePodsOfEveryCluster(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 	h.Type(":svc\n")
 	h.WaitFor("CLUSTERS")
@@ -231,6 +245,8 @@ func TestEnterOnAGroupedServiceShowsThePodsOfEveryCluster(t *testing.T) {
 
 // A namespace is one row, whichever the clusters that have it.
 func TestNamespacesAreOneRowEach(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 	h.Type(":ns\n")
 	h.WaitFor("kube-system")
@@ -250,6 +266,8 @@ func TestNamespacesAreOneRowEach(t *testing.T) {
 
 // Describe opens the first cluster that has the object, and steps to the others.
 func TestDescribeStepsThroughTheClusters(t *testing.T) {
+	t.Parallel()
+
 	h := groupedDeploys(t, 200, 50)
 	filterTo(h, "api", 1)
 

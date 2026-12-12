@@ -63,6 +63,8 @@ func filterTo(h *e2e.Harness, text string, rows int) {
 
 // Describe and YAML on a row of another cluster show that cluster's object.
 func TestDescribeAndYAMLOnOtherCluster(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{})
 	// The same pod everywhere, told apart by an annotation each cluster sets.
 	h.Lab.Each(func(name string, c *fakecluster.Cluster) {
@@ -88,6 +90,8 @@ func TestDescribeAndYAMLOnOtherCluster(t *testing.T) {
 // Deleting a pod of a cluster that isn't the current context deletes it there, once,
 // and nowhere else.
 func TestDeleteOnOtherCluster(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{})
 	filterTo(h, "web-bravo-2", 1)
 
@@ -115,6 +119,8 @@ func TestDeleteOnOtherCluster(t *testing.T) {
 // An outage of one cluster leaves k9s running, shows in the header and title,
 // and heals when the cluster is back.
 func TestClusterOutage(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{})
 	allReady(h)
 	bravo := h.Cluster("bravo")
@@ -135,6 +141,8 @@ func TestClusterOutage(t *testing.T) {
 // A change in any cluster of the fleet shows within moments, whatever the
 // refresh rate is.
 func TestChangesShowWithoutWaitingForTheRefresh(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Config: slowRefresh})
 
 	h.Cluster("charlie").Add(e2e.RunningPod("default", "latecomer"))
@@ -168,6 +176,8 @@ const slowRefresh = `k9s:
 // A plugin runs with the context of the row it is pressed on, and is refused,
 // without running, on a stale row of a cluster that is down.
 func TestPluginOnRows(t *testing.T) {
+	t.Parallel()
+
 	out := t.TempDir()
 	h := startFleet(t, e2e.Options{Plugins: fmt.Sprintf(touchPlugin, out), Config: slowRefresh})
 	allReady(h)

@@ -83,6 +83,8 @@ func startGPUFleet(t *testing.T, cols, rows int) *e2e.Harness {
 // The GPU view lists the devices of every cluster that has any, tells the one
 // that has no source, and fits the screen it is on.
 func TestGPUView(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct {
 		name       string
 		cols, rows int
@@ -102,6 +104,8 @@ func TestGPUView(t *testing.T) {
 
 // The GPU line of the header adds up the clusters.
 func TestGPUHeaderLine(t *testing.T) {
+	t.Parallel()
+
 	h := startGPUFleet(t, 200, 50)
 
 	s := h.WaitFor(regexp.MustCompile(`GPU: +alloc 6/8 · util \d+%`))
@@ -121,6 +125,8 @@ func headerOf(screen string) string {
 // A cluster with GPUs shows them in its pod and node tables. One without looks
 // as it always did.
 func TestGPUColumns(t *testing.T) {
+	t.Parallel()
+
 	h := startGPUFleet(t, 200, 50)
 	h.WaitFor("plain-alpha")
 	h.Press("0") // All namespaces.
@@ -161,6 +167,8 @@ func TestGPUColumns(t *testing.T) {
 
 // A single cluster without GPUs has no GPU column anywhere.
 func TestNoGPUNoColumns(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{Args: []string{"--context", "alpha"}, Config: gpuConfig, Seed: func(name string, c *fakecluster.Cluster) {
 		seedWorkloads(name, c)
 		c.Add(fakecluster.NewObject("v1", "Node", "", "plain-node"))

@@ -28,6 +28,8 @@ var (
 // The key menu is never cut in the middle of a hint: the logo gives way first,
 // then whole columns of hints.
 func TestHeaderFitsTheScreen(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct {
 		name       string
 		args       []string
@@ -55,6 +57,8 @@ func TestHeaderFitsTheScreen(t *testing.T) {
 
 // The mesh view tells first what tells if the mesh works.
 func TestMeshColumnsFitSmallScreens(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct {
 		name       string
 		cols, rows int
@@ -77,6 +81,8 @@ func TestMeshColumnsFitSmallScreens(t *testing.T) {
 // The traffic view tells where traffic can go before what is flagged, so that
 // a narrow screen cuts the flags and not the failover.
 func TestTrafficColumnsFitSmallScreens(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct {
 		name       string
 		cols, rows int
@@ -97,6 +103,8 @@ func TestTrafficColumnsFitSmallScreens(t *testing.T) {
 // The menu says what enter does where it opens the row, and what the space
 // bar marks.
 func TestMenuHintsOfFleetViews(t *testing.T) {
+	t.Parallel()
+
 	h := startFleet(t, e2e.Options{Seed: seedMesh})
 	allReady(h)
 
@@ -123,6 +131,8 @@ func TestMenuHintsOfFleetViews(t *testing.T) {
 // The traffic and the contexts views show a cluster in the color its fleet
 // gives it, as the views of pods do, with nothing of the markup on the screen.
 func TestClusterColorsInTrafficAndContexts(t *testing.T) {
+	t.Parallel()
+
 	h := e2e.Start(t, e2e.Options{
 		Clusters: 3, Args: []string{"--fleet", "prod"}, Config: coloredFleet, Seed: seedMesh,
 	})
@@ -212,6 +222,8 @@ func stripANSI(s string) string { return ansiEscape.ReplaceAllString(s, "") }
 // A single cluster with GPUs and no metrics source still lists them, from what
 // its nodes and pods say, and the title says what is missing in what fits.
 func TestGPUWithoutSourceListsAllocations(t *testing.T) {
+	t.Parallel()
+
 	for _, sz := range []struct{ cols, rows int }{{80, 24}, {120, 35}} {
 		t.Run(fmt.Sprintf("%dx%d", sz.cols, sz.rows), func(t *testing.T) {
 			h := e2e.Start(t, e2e.Options{

@@ -29,7 +29,7 @@ const (
 	// condition holds, so it only matters when something is wrong.
 	DefaultTimeout = 30 * time.Second
 
-	pollEvery = 40 * time.Millisecond
+	pollEvery = 20 * time.Millisecond
 	session   = "k9s"
 )
 
@@ -363,7 +363,7 @@ func (h *Harness) Quit(timeout time.Duration) (dead bool, status string) {
 	for next := time.Now(); time.Now().Before(deadline); time.Sleep(pollEvery) {
 		if time.Now().After(next) && strings.TrimSpace(h.Screen()) != "" {
 			_, _ = h.tmux("send-keys", "-t", session, "C-c")
-			next = time.Now().Add(2 * time.Second)
+			next = time.Now().Add(500 * time.Millisecond)
 		}
 		if dead, status = h.exitStatus(); dead {
 			return dead, status
