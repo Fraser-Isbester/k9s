@@ -157,12 +157,16 @@ func (a *App) tableContextSnapshot(rv ResourceViewer, kind string) ContextSnapsh
 			Cluster: a.currentName(),
 		}
 	}
+	cluster := tbl.Pin()
+	if cluster == "" {
+		cluster = a.currentName()
+	}
 	snap := ContextSnapshot{
 		Kind:      kind,
 		Command:   rv.Name(),
 		GVR:       rv.GVR().String(),
 		Namespace: tbl.GetNamespace(),
-		Cluster:   a.currentName(),
+		Cluster:   cluster,
 	}
 	if c := tbl.CmdBuff(); c != nil && !c.Empty() {
 		snap.Filter = c.GetText()
@@ -174,7 +178,13 @@ func (a *App) tableContextSnapshot(rv ResourceViewer, kind string) ContextSnapsh
 		r := a.rowRefOf(tbl, sel)
 		snap.Selected = &r
 	}
+	pin := tbl.Pin()
 	for _, m := range tbl.MarkedItems() {
+		if pin != "" && !client.IsGroupFQN(m) {
+			if c, _ := client.SplitClusterFQN(m); c == "" {
+				m = client.ClusterFQN(pin, m)
+			}
+		}
 		snap.Marked = append(snap.Marked, a.rowRefOf(tbl, m))
 	}
 
@@ -204,7 +214,7 @@ func (l *Log) AgentContext() ContextSnapshot {
 		snap.Subject = l.titlePath
 	}
 	if l.logs != nil {
-		snap.Excerpt = scrubContextExcerpt(tailLines(l.logs.GetText(true), defaultLogContextLines, maxContextExcerptBytes))
+		snap.Excerpt = tailLines(scrubContextExcerpt(l.logs.GetText(true)), defaultLogContextLines, maxContextExcerptBytes)
 	}
 
 	return snap
@@ -232,7 +242,12 @@ func (v *LiveView) AgentContext() ContextSnapshot {
 			}
 		}
 		if path := v.model.GetPath(); path != "" {
-			snap.Subject = path
+			if cluster, rest := client.SplitClusterFQN(path); cluster != "" {
+				snap.Cluster = cluster
+				snap.Subject = rest
+			} else {
+				snap.Subject = path
+			}
 		}
 	}
 	if v.cmdBuff != nil && !v.cmdBuff.Empty() {
@@ -243,7 +258,7 @@ func (v *LiveView) AgentContext() ContextSnapshot {
 		if isSecret && !revealSecrets {
 			snap.Excerpt = "[redacted: secret content]"
 		} else {
-			snap.Excerpt = scrubContextExcerpt(headLines(v.text.GetText(true), defaultDetailsContextLines, maxContextExcerptBytes))
+			snap.Excerpt = headLines(scrubContextExcerpt(v.text.GetText(true)), defaultDetailsContextLines, maxContextExcerptBytes)
 		}
 	}
 
@@ -274,7 +289,7 @@ func (d *Details) AgentContext() ContextSnapshot {
 		if isSecret && !revealSecrets {
 			snap.Excerpt = "[redacted: secret content]"
 		} else {
-			snap.Excerpt = scrubContextExcerpt(headLines(d.text.GetText(true), defaultDetailsContextLines, maxContextExcerptBytes))
+			snap.Excerpt = headLines(scrubContextExcerpt(d.text.GetText(true)), defaultDetailsContextLines, maxContextExcerptBytes)
 		}
 	}
 
@@ -363,7 +378,7 @@ func (f *Flow) AgentContext() ContextSnapshot {
 var (
 	reBearerToken = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*`)
 	rePrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reAuthHeader  = regexp.MustCompile(`(?i)((?:authorization|x-api-key|api[_-]?key|token|password|secret)\s*[:=]\s*)[^\s"',;]+`)
+	reAuthHeader  = regexp.MustCompile(`(?i)("?(?:authorization|x-api-key|api[_-]?key|token|password|secret)"?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;}\]]+)`)
 )
 
 func scrubContextExcerpt(text string) string {

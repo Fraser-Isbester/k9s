@@ -13,8 +13,14 @@ import (
 	"github.com/derailed/k9s/internal/agent/watch"
 )
 
+type stubEventSource struct{}
+
+func (stubEventSource) Subscribe(_ context.Context, _ *watch.Spec) (<-chan watch.K8sEvent, error) {
+	return make(chan watch.K8sEvent), nil
+}
+
 func TestWatchTools_AddListCancel(t *testing.T) {
-	mgr := watch.NewManager(&watch.Options{})
+	mgr := watch.NewManager(&watch.Options{K8sEvents: stubEventSource{}})
 	defer mgr.Close()
 
 	ts := tools.WatchToolSpecs(mgr)

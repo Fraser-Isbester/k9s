@@ -340,7 +340,8 @@ func TestManager_ListCountCancelAndCloseNoLeaks(t *testing.T) {
 }
 
 func TestManager_ValidationAndMaxWatches(t *testing.T) {
-	mgr := watch.NewManager(&watch.Options{MaxWatches: 1})
+	src := &fakeEventSource{ch: make(chan watch.K8sEvent)}
+	mgr := watch.NewManager(&watch.Options{K8sEvents: src, MaxWatches: 1})
 	defer mgr.Close()
 
 	badSpecs := []watch.Spec{

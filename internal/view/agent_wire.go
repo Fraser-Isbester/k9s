@@ -288,17 +288,21 @@ func (a *App) ensureAgent() bool {
 		a.findAgent("")
 	default:
 		ctx, cancel := context.WithCancel(context.Background())
-		wm := watch.NewManager(&watch.Options{
+		var wm *watch.Manager
+		wm = watch.NewManager(&watch.Options{
 			OnFire: func(ev watch.FireEvent) {
-				a.agentOnUI(func() {
-					msg := fmt.Sprintf("watch %s: %s", ev.Label, ev.Reason)
-					if ev.TimedOut {
-						a.agentFlash(model.FlashWarn, msg)
-					} else {
-						a.agentFlash(model.FlashInfo, msg)
+				a.agentQ(func() {
+					if a.agentWatch != wm || a.agentPanel == nil {
+						return
 					}
-					if ev.Action == watch.ActionTriage && a.agentPanel != nil && a.agentPanel.Conversation() != nil {
-						a.agentPanel.submit("Watch fired (" + msg + "). Triage and summarize.")
+					msg := fmt.Sprintf("watch %s: %s", ev.Label, ev.Reason)
+					switch {
+					case ev.TimedOut:
+						a.agentFlash(model.FlashWarn, msg)
+					case ev.Action == watch.ActionTriage:
+						a.agentFlash(model.FlashWarn, "watch triage: "+msg)
+					default:
+						a.agentFlash(model.FlashInfo, msg)
 					}
 				})
 			},

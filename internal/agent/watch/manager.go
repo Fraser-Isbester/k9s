@@ -338,6 +338,9 @@ func (m *Manager) normalizeAndValidate(s *Spec) error {
 
 	switch s.Kind {
 	case KindK8sEvent:
+		if m.opts.K8sEvents == nil {
+			return errors.New("k8s_event watch backend is not configured")
+		}
 		if strings.TrimSpace(s.Reason) == "" {
 			return errors.New("k8s_event watch requires a non-empty reason")
 		}
@@ -345,6 +348,9 @@ func (m *Manager) normalizeAndValidate(s *Spec) error {
 			s.Label = defaultK8sLabel("event:"+s.Reason, s.Cluster, s.Namespace, s.Resource, s.Name)
 		}
 	case KindK8sCondition:
+		if m.opts.K8sConditions == nil {
+			return errors.New("k8s_condition watch backend is not configured")
+		}
 		if strings.TrimSpace(s.Condition) == "" && s.Restarts == nil {
 			return errors.New("k8s_condition watch requires condition or restarts")
 		}
@@ -359,6 +365,9 @@ func (m *Manager) normalizeAndValidate(s *Spec) error {
 			s.Label = defaultK8sLabel(target, s.Cluster, s.Namespace, s.Resource, s.Name)
 		}
 	case KindPromQL:
+		if m.opts.Prom == nil {
+			return errors.New("promql watch backend is not configured")
+		}
 		if strings.TrimSpace(s.Expr) == "" {
 			return errors.New("promql watch requires a non-empty expr")
 		}
