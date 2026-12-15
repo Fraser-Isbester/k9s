@@ -320,9 +320,9 @@ func (f *fakeNav) Navigate(_ context.Context, target *agent.NavTarget) error {
 }
 
 func TestOpenWiresNavigateView(t *testing.T) {
-	cfg := &config.Agent{
+	cfg := &config.Agent{ //nolint:gosec // test fixture env var name.
 		Provider: "anthropic", Model: "claude-test", BaseURL: "http://127.0.0.1:1",
-		APIKeyEnv: "K9S_TEST_NAV_KEY", //nolint:gosec // test fixture env var name.
+		APIKeyEnv: "K9S_TEST_NAV_KEY",
 		AuditLog:  filepath.Join(t.TempDir(), "audit.jsonl"),
 	}
 	t.Setenv("K9S_TEST_NAV_KEY", "test-key")
