@@ -216,7 +216,7 @@ func canIWithContext(ctx context.Context, sess *Session, conn client.Connection,
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	key := fmt.Sprintf("%s|%s|%s|%s", sess.Name(), ns, gvr.String(), verb)
+	key := fmt.Sprintf("%p|%s|%s|%s|%s", conn, sess.Name(), ns, gvr.String(), verb)
 	now := time.Now()
 
 	permCacheMu.Lock()
