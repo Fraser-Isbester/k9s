@@ -254,11 +254,26 @@ type ViewSnapshot struct {
 	Labels    string
 	Selected  *RowRef
 	Marked    []RowRef
+	Excerpt   string // redacted visible excerpt (e.g. logs, YAML, describe)
 }
 
 // ViewSource reports the current view.
 type ViewSource interface {
 	Snapshot(ctx context.Context) (ViewSnapshot, error)
+}
+
+// NavTarget describes a k9s view the agent wants to open for the user.
+type NavTarget struct {
+	View      string
+	Cluster   string
+	Namespace string
+	Resource  string
+	Filter    string
+}
+
+// Navigator drives the k9s UI to a requested view.
+type Navigator interface {
+	Navigate(ctx context.Context, target NavTarget) error
 }
 
 // Fleet is what tools read clusters from. *fleet.Fleet satisfies it.
@@ -277,6 +292,7 @@ type Deps struct {
 	Aliases    func() map[string]string // context -> alias
 	RootNS     string                   // Istio root namespace, "" for the default
 	View       ViewSource               // nil: no current_view tool
+	Navigator  Navigator                // nil: no navigate_view tool
 	Approver   Approver
 	AuditPath  string
 	Source     string // "panel" or "mcp"

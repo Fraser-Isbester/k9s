@@ -318,6 +318,30 @@ func loadK9s(m ResourceMetas) {
 		Verbs:        []string{},
 		Categories:   []string{k9sCat},
 	}
+	m[client.WatchGVR] = &metav1.APIResource{
+		Name:         "watches",
+		Kind:         "Watches",
+		SingularName: "watch",
+		ShortNames:   []string{"watch"},
+		Verbs:        []string{verbDelete},
+		Categories:   []string{k9sCat},
+	}
+	m[client.PermGVR] = &metav1.APIResource{
+		Name:         "perms",
+		Kind:         "Permissions",
+		SingularName: "perm",
+		ShortNames:   []string{"perm", "permissions"},
+		Verbs:        []string{},
+		Categories:   []string{k9sCat},
+	}
+	m[client.AgentGVR] = &metav1.APIResource{
+		Name:         "agents",
+		Kind:         "Agents",
+		SingularName: "agent",
+		ShortNames:   []string{"agent-sessions"},
+		Verbs:        []string{verbDelete},
+		Categories:   []string{k9sCat},
+	}
 	m[client.PfGVR] = &metav1.APIResource{
 		Name:         "portforwards",
 		Namespaced:   true,

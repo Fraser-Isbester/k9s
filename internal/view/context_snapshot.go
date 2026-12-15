@@ -53,6 +53,7 @@ func (s *ContextSnapshot) ViewSnapshot() agent.ViewSnapshot {
 		Labels:    s.Labels,
 		Selected:  s.Selected,
 		Marked:    s.Marked,
+		Excerpt:   s.Excerpt,
 	}
 }
 

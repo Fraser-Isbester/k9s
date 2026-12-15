@@ -52,6 +52,7 @@ type agentHost struct {
 	fix        string            // what to do about the problem
 	status     string            // what is being done to get a conversation
 	autoMode   func()            // Shift-Tab: auto mode on or off
+	newSession func()            // Ctrl-L: spawn a new concurrent session
 	slash      func(string) bool // /cmd in the input box; returns true if handled
 	watchCount func() int        // active background watches
 	tickEvery  time.Duration
@@ -89,7 +90,6 @@ type agentPanel struct {
 	info            agent.Info
 	spin            int
 	tickStop        chan struct{}
-	seed            *ContextSnapshot
 	pendingApproval *inlineApproval
 	queuedPrompts   []string
 }
@@ -227,7 +227,6 @@ func (p *agentPanel) apply(ev *agent.Event) {
 	case agent.EventReset:
 		p.tr.Reset()
 		p.usage, p.tools = agent.Usage{}, 0
-		p.seed = nil
 		p.queuedPrompts = nil
 		p.setBusy(false)
 	case agent.EventInfoChanged:
@@ -303,19 +302,6 @@ func (p *agentPanel) notice(problem, fix, status string) {
 // Conversation returns the conversation the panel shows.
 func (p *agentPanel) Conversation() agent.Conversation { return p.conv }
 
-// seedContext pre-fills the input box with a concise prompt for the active view
-// and retains the snapshot so its details are attached when submitted.
-func (p *agentPanel) seedContext(snap *ContextSnapshot) {
-	if snap == nil {
-		return
-	}
-	s := *snap
-	p.seed = &s
-	if prefix := s.SeedPrompt(); prefix != "" && p.in.Text() == "" {
-		p.in.SetText(prefix)
-	}
-}
-
 // setPendingApproval shows an inline approval prompt in the panel instead of a
 // focus-stealing modal dialog.
 func (p *agentPanel) setPendingApproval(ap *agent.Approval, clusterLabel string, answer chan<- agent.Decision) {
@@ -360,7 +346,6 @@ func (p *agentPanel) submit(text string) {
 	if strings.HasPrefix(trimmed, "/") && p.host.slash != nil {
 		p.in.Remember(text)
 		p.in.Clear()
-		p.seed = nil
 		p.host.slash(trimmed)
 
 		return
@@ -373,14 +358,7 @@ func (p *agentPanel) submit(text string) {
 
 		return
 	}
-	payload := text
-	if p.seed != nil {
-		if ctxText := p.seed.PromptContext(); ctxText != "" {
-			payload = text + "\n\n[Active view context]\n" + ctxText
-		}
-		p.seed = nil
-	}
-	switch err := p.conv.Submit(payload); {
+	switch err := p.conv.Submit(text); {
 	case err == nil:
 		p.in.Remember(text)
 		p.in.Clear()
@@ -545,7 +523,9 @@ func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive))
 				p.host.preset()
 			}
 		case tcell.KeyCtrlL:
-			if p.conv != nil {
+			if p.host.newSession != nil {
+				p.host.newSession()
+			} else if p.conv != nil {
 				p.conv.Reset()
 			}
 		case tcell.KeyBacktab:
@@ -569,8 +549,14 @@ func (p *agentPanel) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, f
 			setFocus(p)
 
 			return true, nil
-		case tview.MouseScrollUp, tview.MouseScrollDown:
-			return p.tr.MouseHandler()(action, evt, setFocus)
+		case tview.MouseScrollUp:
+			p.tr.ScrollBy(-3)
+
+			return true, nil
+		case tview.MouseScrollDown:
+			p.tr.ScrollBy(3)
+
+			return true, nil
 		}
 
 		return false, nil

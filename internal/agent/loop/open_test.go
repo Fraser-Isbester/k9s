@@ -302,3 +302,49 @@ func (f currentFleet) Current() *fleet.Session {
 
 	return s
 }
+
+func TestSystemPromptTerseOps(t *testing.T) {
+	p := loop.SystemPrompt("")
+	assert.Contains(t, p, "3-5 lines")
+	assert.Contains(t, p, "Lead with the answer")
+	assert.Contains(t, p, "No pleasantries")
+}
+
+type fakeNav struct {
+	got agent.NavTarget
+}
+
+func (f *fakeNav) Navigate(_ context.Context, target agent.NavTarget) error {
+	f.got = target
+	return nil
+}
+
+func TestOpenWiresNavigateView(t *testing.T) {
+	cfg := &config.Agent{
+		Provider: "anthropic", Model: "claude-test", BaseURL: "http://127.0.0.1:1",
+		APIKeyEnv: "K9S_TEST_NAV_KEY",
+		AuditLog:  filepath.Join(t.TempDir(), "audit.jsonl"),
+	}
+	t.Setenv("K9S_TEST_NAV_KEY", "test-key")
+
+	nav := &fakeNav{}
+	conv, err := loop.Open(context.Background(), agent.Deps{
+		Config:    cfg,
+		Navigator: nav,
+		Approver:  agenttest.Always(agent.Deny),
+		Source:    "panel",
+	})
+	require.NoError(t, err)
+	defer func() { _ = conv.Close() }()
+
+	// With Navigator set, navigate_view is included in the conversation's tool count.
+	convNoNav, err := loop.Open(context.Background(), agent.Deps{
+		Config:   cfg,
+		Approver: agenttest.Always(agent.Deny),
+		Source:   "panel",
+	})
+	require.NoError(t, err)
+	defer func() { _ = convNoNav.Close() }()
+
+	assert.Equal(t, convNoNav.Info().Tools+1, conv.Info().Tools)
+}

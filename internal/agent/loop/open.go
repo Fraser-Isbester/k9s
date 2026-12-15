@@ -72,7 +72,11 @@ func Open(_ context.Context, d agent.Deps) (agent.Conversation, error) { //nolin
 	}
 
 	ext := newExternals(cfg.MCPServers, reg)
-	set, err := ext.join(reg, d.ExtraTools...)
+	extra := slices.Clone(d.ExtraTools)
+	if d.Navigator != nil {
+		extra = append(extra, agent.Named{Set: tools.NewNavigateTools(d.Navigator)})
+	}
+	set, err := ext.join(reg, extra...)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +192,11 @@ func writeView(b *strings.Builder, v *agent.ViewSnapshot) {
 		fmt.Fprintf(b, "selected row: %s\n", rowText(v.Selected))
 	}
 	if n := len(v.Marked); n > 0 {
-		fmt.Fprintf(b, "marked rows: %d\n", n)
+		marked := make([]string, 0, n)
+		for i := range v.Marked {
+			marked = append(marked, rowText(&v.Marked[i]))
+		}
+		fmt.Fprintf(b, "marked rows (%d): %s\n", n, strings.Join(marked, ", "))
 	}
 }
 

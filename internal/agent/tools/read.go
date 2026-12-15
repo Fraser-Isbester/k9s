@@ -709,6 +709,9 @@ func readView(cc *callCtx) (*output, error) {
 		}
 		m["marked"] = marked
 	}
+	if snap.Excerpt != "" {
+		m["excerpt"] = scrubText(snap.Excerpt)
+	}
 	for k, v := range m {
 		if s, ok := v.(string); ok && s == "" {
 			delete(m, k)

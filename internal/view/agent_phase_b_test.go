@@ -128,3 +128,100 @@ func TestContextSnapshotScrubSecrets(t *testing.T) {
 	assert.Contains(t, got, "certificate-authority-data: [REDACTED]")
 	assert.Contains(t, got, "[REDACTED PRIVATE KEY]")
 }
+
+func TestContextSnapshotViewSnapshotIncludesExcerpt(t *testing.T) {
+	s := ContextSnapshot{
+		Kind:    "logs",
+		Command: "logs",
+		Cluster: "prod",
+		Excerpt: "ERROR OOMKilled",
+		Marked: []agent.RowRef{
+			{Namespace: "default", Name: "api-1"},
+		},
+	}
+	vs := s.ViewSnapshot()
+	assert.Equal(t, "ERROR OOMKilled", vs.Excerpt)
+	require.Len(t, vs.Marked, 1)
+	assert.Equal(t, "api-1", vs.Marked[0].Name)
+}
+
+func TestAgentPanelMouseScroll(t *testing.T) {
+	host := &agentHost{
+		styles: config.NewStyles(),
+		flash:  func(model.FlashLevel, string) {},
+		queue:  func(f func()) { f() },
+	}
+	p := newAgentPanel(host, nil)
+	p.SetRect(0, 0, 60, 20)
+	for i := range 30 {
+		p.addNotice(agent.NoticeInfo, "line "+string(rune('a'+i%26)))
+	}
+	// Scroll even when cursor is near the bottom (over the input box).
+	evUp := tcell.NewEventMouse(10, 18, tcell.WheelUp, tcell.ModNone)
+	consumed, _ := p.MouseHandler()(tview.MouseScrollUp, evUp, func(tview.Primitive) {})
+	assert.True(t, consumed)
+
+	evDown := tcell.NewEventMouse(10, 18, tcell.WheelDown, tcell.ModNone)
+	consumed, _ = p.MouseHandler()(tview.MouseScrollDown, evDown, func(tview.Primitive) {})
+	assert.True(t, consumed)
+}
+
+func TestAgentSlashWatchesAndPermsDeterministic(t *testing.T) {
+	e := newWireEnv(t, true)
+	e.open()
+	e.push("pods")
+	e.size(160, 40)
+	e.ctrlX()
+	require.NotNil(t, e.app.agentPanel)
+
+	// /watches must be 100% deterministic (0 LLM submissions).
+	assert.True(t, e.app.agentSlashCmd("/watches"))
+	assert.Empty(t, e.conv.Submitted(), "/watches must never submit to the LLM")
+	require.NotEmpty(t, e.app.agentPanel.tr.blocks)
+	assert.Contains(t, e.app.agentPanel.tr.blocks[len(e.app.agentPanel.tr.blocks)-1].e.Text, "No active watches")
+
+	// /perms must be 100% deterministic (0 LLM submissions).
+	assert.True(t, e.app.agentSlashCmd("/perms"))
+	assert.Empty(t, e.conv.Submitted(), "/perms must never submit to the LLM")
+	assert.Contains(t, e.app.agentPanel.tr.blocks[len(e.app.agentPanel.tr.blocks)-1].e.Text, "Permissions:")
+}
+
+func TestCtrlYDoesNotDumpIntoInput(t *testing.T) {
+	e := newWireEnv(t, true)
+	e.open()
+	e.push("pods")
+	e.size(160, 40)
+
+	k := tcell.NewEventKey(tcell.KeyCtrlY, 0, tcell.ModCtrl)
+	assert.Nil(t, e.app.keyboard(k))
+	require.NotNil(t, e.app.agentPanel)
+	assert.True(t, e.app.agentFocused())
+	assert.Empty(t, e.app.agentPanel.in.Text(), "Ctrl-Y must not dump text into the input box")
+}
+
+func TestAgentMultiSessions(t *testing.T) {
+	e := newWireEnv(t, true)
+	e.open()
+	e.push("pods")
+	e.size(160, 40)
+	e.ctrlX()
+
+	require.Len(t, e.app.listAgentSessions(), 1)
+	firstID := e.app.listAgentSessions()[0].Session
+
+	// /new spawns a second concurrent session without closing the first.
+	assert.True(t, e.app.agentSlashCmd("/new"))
+	sessions := e.app.listAgentSessions()
+	require.Len(t, sessions, 2)
+	secondID := sessions[1].Session
+	assert.Equal(t, secondID, e.app.activeSessionID)
+
+	// Switch back to the first session.
+	require.NoError(t, e.app.focusAgentSession(firstID))
+	assert.Equal(t, firstID, e.app.activeSessionID)
+
+	// Close the second session; first remains active.
+	require.NoError(t, e.app.closeAgentSession(secondID))
+	require.Len(t, e.app.listAgentSessions(), 1)
+	assert.Equal(t, firstID, e.app.activeSessionID)
+}

@@ -115,6 +115,7 @@ const (
 	toolDriftDiff    = "drift_diff"
 	toolMesh         = "mesh_identity"
 	toolView         = "current_view"
+	toolNavigate     = "navigate_view"
 	toolPromQuery    = "prom_query"
 	toolFleetMetrics = "fleet_metrics"
 	toolCheckPerms   = "check_permissions"
@@ -370,7 +371,7 @@ func readTools() []*tool {
 		},
 		{
 			name:      toolView,
-			desc:      "Say what the user is looking at in k9s: the resource view, namespace, filter, the selected row and the marked rows.",
+			desc:      "Say what the user is looking at in k9s: the resource view, namespace, filter, the selected row, marked rows, and any redacted visible excerpt (logs/YAML/describe).",
 			props:     props{},
 			describe:  func(*args) (string, string) { return "view", "" },
 			needsView: true,

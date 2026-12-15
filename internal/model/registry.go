@@ -82,6 +82,18 @@ var registry = map[*client.GVR]resourceCtors{
 		DAO:      newDAO[gpu.Devices],
 		Renderer: newRenderer[render.GPU],
 	},
+	client.WatchGVR: {
+		DAO:      newDAO[dao.Watches],
+		Renderer: newRenderer[render.Watch],
+	},
+	client.PermGVR: {
+		DAO:      newDAO[dao.Perms],
+		Renderer: newRenderer[render.Perm],
+	},
+	client.AgentGVR: {
+		DAO:      newDAO[dao.Agents],
+		Renderer: newRenderer[render.Agent],
+	},
 
 	// Discovery...
 	client.EpsGVR: {
