@@ -75,7 +75,7 @@ func (Perm) ColorerFunc() model1.ColorerFunc {
 // Header returns a header row.
 func (Perm) Header(string) model1.Header {
 	return model1.Header{
-		model1.HeaderColumn{Name: "CLUSTER"},
+		model1.HeaderColumn{Name: colCluster},
 		model1.HeaderColumn{Name: "TIER"},
 		model1.HeaderColumn{Name: "READ"},
 		model1.HeaderColumn{Name: "DEBUG"},

@@ -314,15 +314,15 @@ type fakeNav struct {
 	got agent.NavTarget
 }
 
-func (f *fakeNav) Navigate(_ context.Context, target agent.NavTarget) error {
-	f.got = target
+func (f *fakeNav) Navigate(_ context.Context, target *agent.NavTarget) error {
+	f.got = *target
 	return nil
 }
 
 func TestOpenWiresNavigateView(t *testing.T) {
 	cfg := &config.Agent{
 		Provider: "anthropic", Model: "claude-test", BaseURL: "http://127.0.0.1:1",
-		APIKeyEnv: "K9S_TEST_NAV_KEY",
+		APIKeyEnv: "K9S_TEST_NAV_KEY", //nolint:gosec // test fixture env var name.
 		AuditLog:  filepath.Join(t.TempDir(), "audit.jsonl"),
 	}
 	t.Setenv("K9S_TEST_NAV_KEY", "test-key")

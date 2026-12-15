@@ -380,7 +380,7 @@ func (a *App) createAgentSession() bool {
 	a.agentSeq++
 	id := fmt.Sprintf("agent-%d", a.agentSeq)
 	title := fmt.Sprintf("Session #%d", a.agentSeq)
-	status := "idle"
+	status := agentStatusIdle
 	if conv == nil {
 		status = "unavailable"
 	} else if p.Busy() {
@@ -429,10 +429,10 @@ func (a *App) listAgentSessions() []*render.AgentEntry {
 	}
 	out := make([]*render.AgentEntry, 0, len(a.agentSessions))
 	for _, s := range a.agentSessions {
-		status := "idle"
+		status := agentStatusIdle
 		modelName := "-"
 		toolsCnt := 0
-		activity := "idle"
+		activity := agentStatusIdle
 		switch {
 		case s.Conv == nil:
 			status = "unavailable"
@@ -551,7 +551,8 @@ func (a *App) listWatches() []*render.WatchEntry {
 	}
 	raw := a.agentWatch.List()
 	out := make([]*render.WatchEntry, 0, len(raw))
-	for _, w := range raw {
+	for i := range raw {
+		w := &raw[i]
 		target := w.Name
 		if w.Namespace != "" && target != "" {
 			target = w.Namespace + "/" + target
@@ -993,7 +994,10 @@ func (a *App) viewSnapshot() agent.ViewSnapshot {
 
 // Navigate implements agent.Navigator, driving the main k9s viewport to the
 // requested view, namespace, filter, cluster, or resource on the UI goroutine.
-func (a *App) Navigate(ctx context.Context, target agent.NavTarget) error {
+func (a *App) Navigate(ctx context.Context, target *agent.NavTarget) error {
+	if target == nil {
+		return fmt.Errorf("navigate_view: target is required")
+	}
 	viewName := strings.TrimSpace(target.View)
 	if viewName == "" {
 		return fmt.Errorf("navigate_view: view is required")

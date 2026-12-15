@@ -31,7 +31,7 @@ func NewPerms(gvr *client.GVR) ResourceViewer {
 	return &p
 }
 
-func (p *Perms) bindKeys(aa *ui.KeyActions) {
+func (*Perms) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftA)
 }
 

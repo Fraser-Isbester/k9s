@@ -78,7 +78,7 @@ func (Mesh) Header(string) model1.Header {
 	return model1.Header{
 		// What tells if the mesh works first: it is the end of the row that a
 		// narrow screen cuts.
-		model1.HeaderColumn{Name: "CLUSTER"},
+		model1.HeaderColumn{Name: colCluster},
 		model1.HeaderColumn{Name: "HEALTH"},
 		model1.HeaderColumn{Name: "EW"},
 		model1.HeaderColumn{Name: "PEERS"},

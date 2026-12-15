@@ -20,8 +20,8 @@ type fakeNavigator struct {
 	err error
 }
 
-func (f *fakeNavigator) Navigate(_ context.Context, target agent.NavTarget) error {
-	f.got = append(f.got, target)
+func (f *fakeNavigator) Navigate(_ context.Context, target *agent.NavTarget) error {
+	f.got = append(f.got, *target)
 	return f.err
 }
 

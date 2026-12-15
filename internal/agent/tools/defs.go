@@ -97,6 +97,8 @@ const (
 	argPatch     = "patch"
 	argCommand   = "command"
 	argType      = "type"
+	argFilter    = "filter"
+	argView      = "view"
 
 	keyMetadata = "metadata"
 	colName     = "NAME"
@@ -164,7 +166,7 @@ func readTools() []*tool {
 			desc: "List the resource types a cluster serves (name, short names, API version, namespaced, kind), optionally keeping those matching a text. " +
 				"Use it to find custom resources and the exact resource name.",
 			required:   []string{argCluster},
-			props:      withCluster(props{"filter": sStr("Keep the resources whose name, short name, kind or group contains this text, case-insensitive.")}),
+			props:      withCluster(props{argFilter: sStr("Keep the resources whose name, short name, kind or group contains this text, case-insensitive.")}),
 			describe:   func(a *args) (string, string) { return "api-resources", a.Filter },
 			clusterArg: true,
 			read:       readAPIResources,
@@ -370,10 +372,11 @@ func readTools() []*tool {
 			read: readCheckPerms,
 		},
 		{
-			name:      toolView,
-			desc:      "Say what the user is looking at in k9s: the resource view, namespace, filter, the selected row, marked rows, and any redacted visible excerpt (logs/YAML/describe).",
+			name: toolView,
+			desc: "Say what the user is looking at in k9s: the resource view, namespace, filter, " +
+				"the selected row, marked rows, and any redacted visible excerpt (logs/YAML/describe).",
 			props:     props{},
-			describe:  func(*args) (string, string) { return "view", "" },
+			describe:  func(*args) (string, string) { return argView, "" },
 			needsView: true,
 			read:      readView,
 		},

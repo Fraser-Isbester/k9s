@@ -37,7 +37,7 @@ func (Context) ColorerFunc() model1.ColorerFunc {
 func (Context) Header(string) model1.Header {
 	return model1.Header{
 		model1.HeaderColumn{Name: colName, Attrs: model1.Attrs{Clusters: true}},
-		model1.HeaderColumn{Name: "CLUSTER"},
+		model1.HeaderColumn{Name: colCluster},
 		model1.HeaderColumn{Name: "AUTHINFO"},
 		model1.HeaderColumn{Name: colNamespace},
 		model1.HeaderColumn{Name: "FLEET"},
@@ -54,7 +54,7 @@ func (Context) Render(o any, _ string, r *model1.Row) error {
 
 	name := ctx.Name
 	if ctx.IsCurrentContext(ctx.Name) {
-		name += "(*)"
+		name += activeMarker
 	}
 
 	r.ID = ctx.Name

@@ -273,7 +273,7 @@ type NavTarget struct {
 
 // Navigator drives the k9s UI to a requested view.
 type Navigator interface {
-	Navigate(ctx context.Context, target NavTarget) error
+	Navigate(ctx context.Context, target *NavTarget) error
 }
 
 // Fleet is what tools read clusters from. *fleet.Fleet satisfies it.

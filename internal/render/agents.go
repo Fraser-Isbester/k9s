@@ -14,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
+const activeMarker = "(*)"
+
 // AgentEntry represents an active agent session for the :agents view.
 type AgentEntry struct {
 	Session  string
@@ -63,7 +65,7 @@ func (Agent) ColorerFunc() model1.ColorerFunc {
 				return model1.ErrColor
 			}
 		}
-		if len(re.Row.Fields) > 0 && strings.Contains(strings.TrimSpace(re.Row.Fields[0]), "(*)") {
+		if len(re.Row.Fields) > 0 && strings.Contains(strings.TrimSpace(re.Row.Fields[0]), activeMarker) {
 			return model1.HighlightColor
 		}
 
@@ -92,7 +94,7 @@ func (Agent) Render(o any, _ string, r *model1.Row) error {
 
 	session := e.Session
 	if e.Active {
-		session += "(*)"
+		session += activeMarker
 	}
 
 	r.ID = e.Session

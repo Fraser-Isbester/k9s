@@ -63,8 +63,8 @@ func (w *Watches) listEntries() []*render.WatchEntry {
 	infos := app.agentWatch.List()
 	entries := make([]*render.WatchEntry, 0, len(infos))
 	now := time.Now()
-	for _, wi := range infos {
-		entries = append(entries, watchInfoToEntry(wi, now))
+	for i := range infos {
+		entries = append(entries, watchInfoToEntry(&infos[i], now))
 	}
 
 	return entries
@@ -94,13 +94,13 @@ func (w *Watches) cancelCmd(evt *tcell.EventKey) *tcell.EventKey {
 		app.Flash().Err(err)
 		return nil
 	}
-	app.Flash().Infof("Cancelled watch %s", id)
+	app.Flash().Infof("Canceled watch %s", id)
 	w.Refresh()
 
 	return nil
 }
 
-func watchInfoToEntry(wi watch.WatchInfo, now time.Time) *render.WatchEntry {
+func watchInfoToEntry(wi *watch.WatchInfo, now time.Time) *render.WatchEntry {
 	target := formatWatchTarget(wi)
 	expires := "-"
 	if !wi.ExpiresAt.IsZero() {
@@ -127,7 +127,7 @@ func watchInfoToEntry(wi watch.WatchInfo, now time.Time) *render.WatchEntry {
 	}
 }
 
-func formatWatchTarget(wi watch.WatchInfo) string {
+func formatWatchTarget(wi *watch.WatchInfo) string {
 	switch wi.Kind {
 	case watch.KindPromQL:
 		if wi.Expr != "" {

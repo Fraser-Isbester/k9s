@@ -14,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
+const colCluster = "CLUSTER"
+
 // WatchEntry represents an active background watch for the :watches view.
 type WatchEntry struct {
 	ID      string
@@ -79,7 +81,7 @@ func (Watch) Header(string) model1.Header {
 		model1.HeaderColumn{Name: "ID"},
 		model1.HeaderColumn{Name: "LABEL"},
 		model1.HeaderColumn{Name: "KIND"},
-		model1.HeaderColumn{Name: "CLUSTER"},
+		model1.HeaderColumn{Name: colCluster},
 		model1.HeaderColumn{Name: "TARGET"},
 		model1.HeaderColumn{Name: "ACTION"},
 		model1.HeaderColumn{Name: "EXPIRES"},

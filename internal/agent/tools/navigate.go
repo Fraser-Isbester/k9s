@@ -33,20 +33,21 @@ func NewNavigateTools(nav agent.Navigator) *NavigateTools {
 	if nav == nil {
 		return nil
 	}
-	schema := objectSchema([]string{"view"}, props{
-		"view":       sStr("Target k9s view or command, e.g. pods, deploy, logs, yaml, describe, events, flow, gpu, drift, watches, perms, agents."),
+	schema := objectSchema([]string{argView}, props{
+		argView:      sStr("Target k9s view or command, e.g. pods, deploy, logs, yaml, describe, events, flow, gpu, drift, watches, perms, agents."),
 		argCluster:   sStr("Optional kube context name to switch to or pin."),
 		argNamespace: sStr("Optional namespace to scope the view to."),
 		argResource:  sStr("Optional resource name (e.g. pod-name or ns/name) for detail views like logs, yaml, or describe."),
-		"filter":     sStr("Optional filter expression to apply in the view."),
+		argFilter:    sStr("Optional filter expression to apply in the view."),
 	})
 
 	return &NavigateTools{
 		nav: nav,
 		specs: []agent.ToolSpec{
 			{
-				Name:        toolNavigate,
-				Description: "Navigate the k9s UI to a specific view (pods, deploy, logs, yaml, describe, events, flow, gpu, drift, watches, perms, agents), optionally scoped by cluster, namespace, resource, or filter.",
+				Name: toolNavigate,
+				Description: "Navigate the k9s UI to a specific view (pods, deploy, logs, yaml, describe, events, flow, gpu, drift, watches, perms, agents), " +
+					"optionally scoped by cluster, namespace, resource, or filter.",
 				InputSchema: schema,
 				Mutating:    false,
 			},
@@ -64,7 +65,7 @@ func (n *NavigateTools) Specs() []agent.ToolSpec {
 }
 
 // Describe implements agent.ToolSet.
-func (n *NavigateTools) Describe(c agent.ToolCall) agent.Action {
+func (*NavigateTools) Describe(c agent.ToolCall) agent.Action {
 	var a navArgs
 	_ = json.Unmarshal(c.Args, &a)
 	obj := strings.TrimSpace(a.View)
@@ -112,7 +113,7 @@ func (n *NavigateTools) Call(ctx context.Context, c agent.ToolCall) agent.ToolRe
 
 	nctx, cancel := context.WithTimeout(ctx, viewTimeout)
 	defer cancel()
-	if err := n.nav.Navigate(nctx, target); err != nil {
+	if err := n.nav.Navigate(nctx, &target); err != nil {
 		return agent.ToolResult{CallID: c.ID, Text: fmt.Sprintf("navigate_view failed: %v", err), IsError: true}
 	}
 

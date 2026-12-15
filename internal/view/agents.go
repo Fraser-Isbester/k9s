@@ -14,6 +14,8 @@ import (
 	"github.com/derailed/tcell/v2"
 )
 
+const agentStatusIdle = "idle"
+
 // agentSessionProvider is an optional interface that App may implement to
 // manage multiple concurrent agent sessions. When absent, Agents falls back
 // to the single active agent panel session.
@@ -62,7 +64,7 @@ func (a *Agents) listEntries() []*render.AgentEntry {
 	}
 
 	modelName := "-"
-	status := "idle"
+	status := agentStatusIdle
 	if conv := app.agentPanel.Conversation(); conv != nil {
 		info := conv.Info()
 		if info.Model != "" {
