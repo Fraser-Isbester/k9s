@@ -23,6 +23,7 @@ type agentSessionProvider interface {
 	listAgentSessions() []*render.AgentEntry
 	focusAgentSession(id string) error
 	closeAgentSession(id string) error
+	newAgentSession()
 }
 
 // Agents presents active agent sessions as a first-class table view.
@@ -44,7 +45,8 @@ func NewAgents(gvr *client.GVR) ResourceViewer {
 func (a *Agents) bindKeys(aa *ui.KeyActions) {
 	aa.Delete(ui.KeyShiftA)
 	hintEnter(aa, "Focus")
-	aa.Add(tcell.KeyCtrlD, ui.NewKeyAction("Close", a.closeCmd, true))
+	aa.Add(ui.KeyN, ui.NewKeyAction("New", a.newCmd, true))
+	aa.Add(tcell.KeyCtrlD, ui.NewKeyAction("Kill", a.closeCmd, true))
 }
 
 func (a *Agents) agentContext(ctx context.Context) context.Context {
@@ -126,7 +128,22 @@ func (a *Agents) closeCmd(evt *tcell.EventKey) *tcell.EventKey {
 		app.Flash().Err(err)
 		return nil
 	}
-	app.Flash().Infof("Closed agent session %s", id)
+	app.Flash().Infof("Killed agent session %s", id)
+	a.Refresh()
+
+	return nil
+}
+
+func (a *Agents) newCmd(*tcell.EventKey) *tcell.EventKey {
+	app := a.App()
+	if app == nil {
+		return nil
+	}
+	if p, ok := any(app).(agentSessionProvider); ok {
+		p.newAgentSession()
+	} else {
+		app.showAgent(true)
+	}
 	a.Refresh()
 
 	return nil

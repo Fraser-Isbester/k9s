@@ -207,6 +207,7 @@ func (a *App) showAgent(focus bool) {
 		return
 	}
 	a.agentBody.shown = true
+	a.EnableMouse(true)
 	if focus || a.agentBody.takeover() {
 		a.focusAgent()
 	}
@@ -250,6 +251,9 @@ func (a *App) hideAgent() {
 		return
 	}
 	a.agentBody.shown = false
+	if a.Config != nil && a.Config.K9s != nil {
+		a.EnableMouse(a.Config.K9s.UI.EnableMouse)
+	}
 	a.focusViews()
 }
 
@@ -537,6 +541,9 @@ func (a *App) closeAgentSession(id string) error {
 			if a.agentBody != nil {
 				a.agentBody.panel = nil
 				a.agentBody.shown = false
+			}
+			if a.Config != nil && a.Config.K9s != nil {
+				a.EnableMouse(a.Config.K9s.UI.EnableMouse)
 			}
 		}
 	}
