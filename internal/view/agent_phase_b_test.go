@@ -104,3 +104,27 @@ func TestAgentPanelInlineApproval(t *testing.T) {
 	p.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'n', tcell.ModNone), func(tview.Primitive) {})
 	assert.Equal(t, agent.Deny, <-ans3)
 }
+
+func TestContextSnapshotScrubSecrets(t *testing.T) {
+	raw := "apiVersion: v1\n" +
+		"users:\n" +
+		"- name: admin\n" +
+		"  user:\n" +
+		"    client-certificate-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t\n" +
+		"    client-key-data: \"LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ==\"\n" +
+		"    certificate-authority-data: Q0FEQVRB\n" +
+		"    password: \"hunter2\"\n" +
+		"-----BEGIN RSA PRIVATE KEY-----\n" +
+		"MIIEowIBAAKCAQEAsupersecrettruncatedkeymaterial"
+
+	got := scrubContextExcerpt(raw)
+	assert.NotContains(t, got, "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t")
+	assert.NotContains(t, got, "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQ==")
+	assert.NotContains(t, got, "Q0FEQVRB")
+	assert.NotContains(t, got, "hunter2")
+	assert.NotContains(t, got, "MIIEowIBAAKCAQEAsupersecrettruncatedkeymaterial")
+	assert.Contains(t, got, "client-certificate-data: [REDACTED]")
+	assert.Contains(t, got, "client-key-data: [REDACTED]")
+	assert.Contains(t, got, "certificate-authority-data: [REDACTED]")
+	assert.Contains(t, got, "[REDACTED PRIVATE KEY]")
+}

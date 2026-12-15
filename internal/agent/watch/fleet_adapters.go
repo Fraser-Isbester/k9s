@@ -102,6 +102,13 @@ func (s *fleetK8sEventSource) Subscribe(ctx context.Context, spec *Spec) (<-chan
 
 	subscribed := 0
 	for _, sess := range sessions {
+		if err := ctx.Err(); err != nil {
+			for _, cancel := range cancels {
+				cancel()
+			}
+			close(out)
+			return out, err
+		}
 		if sess == nil || sess.Health() == fleet.Failed {
 			continue
 		}
@@ -352,6 +359,9 @@ func (c *fleetK8sConditionChecker) CheckCondition(ctx context.Context, spec *Spe
 	checked := 0
 	var lastErr error
 	for _, sess := range sessions {
+		if err := ctx.Err(); err != nil {
+			return false, "", err
+		}
 		if sess == nil || sess.Health() == fleet.Failed {
 			continue
 		}
@@ -525,7 +535,28 @@ func NewFleetPromEvaluator(f *fleet.Fleet) PromEvaluator {
 	return &fleetPromEvaluator{
 		fleet: f,
 		queryFn: func(ctx context.Context, s *fleet.Session, expr string) (prom.Vector, error) {
-			return client.DialMetrics(s.Conn()).Query(ctx, expr)
+			ms := client.DialMetrics(s.Conn())
+			if spec := ms.Spec(); spec != nil {
+				if scope := strings.TrimSpace(spec.Matchers); scope != "" {
+					if err := prom.Scoped(expr, scope); err != nil {
+						return nil, fmt.Errorf("shared metrics source requires cluster scope: %w", err)
+					}
+				}
+			}
+			ans, err := ms.QueryAnswer(ctx, expr, 0)
+			if err != nil {
+				return nil, err
+			}
+			if ans.Stale != nil {
+				return nil, fmt.Errorf("stale metrics result: %w", ans.Stale)
+			}
+			if st := ms.Status(); st.State == client.MetricsStale {
+				if st.Err != nil {
+					return nil, fmt.Errorf("stale metrics result: %w", st.Err)
+				}
+				return nil, errors.New("stale metrics result")
+			}
+			return ans.Vec, nil
 		},
 	}
 }

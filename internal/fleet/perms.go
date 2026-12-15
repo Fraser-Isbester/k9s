@@ -471,12 +471,25 @@ func checkTelemetryTier(
 			upQuery = "up{" + scope + "}"
 		}
 	}
-	_, err := ms.Query(ctx, upQuery)
+	ans, err := ms.QueryAnswer(ctx, upQuery, 0)
 	st := ms.Status()
 	if err != nil {
 		detail := err.Error()
 		if errors.Is(err, client.ErrNoQuerySource) {
 			detail = "no PromQL/GMP source configured"
+		}
+		return &PermTier{
+			Allowed: false,
+			Missing: []string{permTelemetryPromQL},
+			Detail:  detail,
+		}
+	}
+	if ans.Stale != nil || st.State == client.MetricsStale {
+		detail := "telemetry stale"
+		if ans.Stale != nil {
+			detail = "telemetry stale: " + ans.Stale.Error()
+		} else if st.Err != nil {
+			detail = "telemetry stale: " + st.Err.Error()
 		}
 		return &PermTier{
 			Allowed: false,

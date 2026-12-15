@@ -376,10 +376,11 @@ func (f *Flow) AgentContext() ContextSnapshot {
 }
 
 var (
-	reBearerToken = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*`)
-	rePrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reAuthHeader  = regexp.MustCompile(
-		`(?i)("?(?:authorization|x-api-key|api[_-]?key|token|password|secret)"?\s*[:=]\s*)` +
+	reBearerToken          = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*`)
+	rePrivateKey           = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reUnfinishedPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*$`)
+	reAuthHeader           = regexp.MustCompile(
+		`(?i)("?(?:authorization|x-api-key|api[_-]?key|token|password|secret|client-certificate-data|client-key-data|certificate-authority-data|kubeconfig)"?\s*[:=]\s*)` +
 			`("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;}\]]+)`,
 	)
 )
@@ -389,6 +390,7 @@ func scrubContextExcerpt(text string) string {
 		return ""
 	}
 	text = rePrivateKey.ReplaceAllString(text, "[REDACTED PRIVATE KEY]")
+	text = reUnfinishedPrivateKey.ReplaceAllString(text, "[REDACTED PRIVATE KEY]")
 	text = reBearerToken.ReplaceAllString(text, "${1}[REDACTED]")
 	text = reAuthHeader.ReplaceAllString(text, "${1}[REDACTED]")
 	return text
