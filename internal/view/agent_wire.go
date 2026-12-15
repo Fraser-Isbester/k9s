@@ -289,7 +289,7 @@ func (a *App) ensureAgent() bool {
 	default:
 		ctx, cancel := context.WithCancel(context.Background())
 		var wm *watch.Manager
-		wm = watch.NewManager(&watch.Options{
+		wopts := &watch.Options{
 			OnFire: func(ev watch.FireEvent) {
 				a.agentQ(func() {
 					if a.agentWatch != wm || a.agentPanel == nil {
@@ -297,16 +297,35 @@ func (a *App) ensureAgent() bool {
 					}
 					msg := fmt.Sprintf("watch %s: %s", ev.Label, ev.Reason)
 					switch {
-					case ev.TimedOut:
-						a.agentFlash(model.FlashWarn, msg)
-					case ev.Action == watch.ActionTriage:
+					case ev.TimedOut, ev.Action == watch.ActionTriage:
 						a.agentFlash(model.FlashWarn, "watch triage: "+msg)
+						divider := fmt.Sprintf("── ◉ Watch fired: %s (%s) ──", ev.Label, ev.Reason)
+						if a.Config.K9s.UI.NoIcons {
+							divider = fmt.Sprintf("-- * Watch fired: %s (%s) --", ev.Label, ev.Reason)
+						}
+						verb := "fired"
+						if ev.TimedOut {
+							verb = "timed out"
+						}
+						prompt := fmt.Sprintf("Watch %q %s (%s). Investigate what happened and explain concisely.", ev.Label, verb, ev.Reason)
+						a.agentPanel.queueTriage(divider, prompt)
 					default:
 						a.agentFlash(model.FlashInfo, msg)
+						notice := fmt.Sprintf("◉ Watch fired: %s (%s)", ev.Label, ev.Reason)
+						if a.Config.K9s.UI.NoIcons {
+							notice = fmt.Sprintf("* Watch fired: %s (%s)", ev.Label, ev.Reason)
+						}
+						a.agentPanel.addNotice(agent.NoticeInfo, notice)
 					}
 				})
 			},
-		})
+		}
+		if a.fleet != nil {
+			wopts.K8sEvents = watch.NewFleetK8sEventSource(a.fleet)
+			wopts.K8sConditions = watch.NewFleetK8sConditionChecker(a.fleet)
+			wopts.Prom = watch.NewFleetPromEvaluator(a.fleet)
+		}
+		wm = watch.NewManager(wopts)
 		deps := a.agentDeps()
 		deps.Config = cfg
 		deps.ExtraTools = append(deps.ExtraTools, agent.Named{Prefix: "watch", Set: tools.WatchToolSpecs(wm)})
@@ -377,6 +396,12 @@ func (a *App) newAgentHost() *agentHost {
 	}
 	h.autoMode = func() { a.agentSetAuto(!a.agentAuto) }
 	h.slash = a.agentSlashCmd
+	h.watchCount = func() int {
+		if a.agentWatch == nil {
+			return 0
+		}
+		return a.agentWatch.Count()
+	}
 
 	return h
 }

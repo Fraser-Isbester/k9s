@@ -231,17 +231,87 @@ func (e *externals) join(reg *tools.Registry, extra ...agent.Named) (agent.ToolS
 	if len(e.servers) == 0 && len(extra) == 0 {
 		return reg, nil
 	}
-	sets := []agent.Named{{Set: reg}}
+	base := []agent.ToolSet{reg}
+	var prefixed []agent.Named
 	for _, ts := range extra {
-		if ts.Set != nil {
-			sets = append(sets, ts)
+		if ts.Set == nil {
+			continue
 		}
+		// Merge unprefixed extra sets and built-in WatchTools directly into the
+		// unprefixed built-in set so watch_condition, list_watches, and
+		// cancel_watch are never double-prefixed as watch_watch_condition.
+		if ts.Prefix == "" || isWatchToolSet(ts.Set) {
+			base = append(base, ts.Set)
+			continue
+		}
+		prefixed = append(prefixed, ts)
 	}
+	var baseSet agent.ToolSet = reg
+	if len(base) > 1 {
+		baseSet = &mergedToolSet{sets: base}
+	}
+	if len(e.servers) == 0 && len(prefixed) == 0 {
+		return baseSet, nil
+	}
+	sets := make([]agent.Named, 0, 1+len(prefixed)+len(e.servers))
+	sets = append(sets, agent.Named{Set: baseSet})
+	sets = append(sets, prefixed...)
 	for _, s := range e.servers {
 		sets = append(sets, agent.Named{Prefix: s.cfg.Name, Set: s.late})
 	}
 
 	return agent.Join(sets...)
+}
+
+func isWatchToolSet(s agent.ToolSet) bool {
+	_, ok := s.(*tools.WatchTools)
+	return ok
+}
+
+// mergedToolSet combines multiple unprefixed built-in ToolSets, preserving
+// first-set-wins precedence without adding a name prefix.
+type mergedToolSet struct {
+	sets []agent.ToolSet
+}
+
+func (m *mergedToolSet) Specs() []agent.ToolSpec {
+	seen := make(map[string]bool)
+	var out []agent.ToolSpec
+	for _, s := range m.sets {
+		for _, sp := range s.Specs() {
+			if seen[sp.Name] {
+				continue
+			}
+			seen[sp.Name] = true
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
+func (m *mergedToolSet) owner(name string) agent.ToolSet {
+	for _, s := range m.sets {
+		for _, sp := range s.Specs() {
+			if sp.Name == name {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+func (m *mergedToolSet) Describe(c agent.ToolCall) agent.Action {
+	if s := m.owner(c.Name); s != nil {
+		return s.Describe(c)
+	}
+	return agent.Action{Verb: c.Name}
+}
+
+func (m *mergedToolSet) Call(ctx context.Context, c agent.ToolCall) agent.ToolResult {
+	if s := m.owner(c.Name); s != nil {
+		return s.Call(ctx, c)
+	}
+	return agent.ToolResult{CallID: c.ID, Text: fmt.Sprintf("unknown tool %q", strings.TrimSpace(c.Name)), IsError: true}
 }
 
 // start launches the servers. changed is called whenever one of them comes up or goes down.

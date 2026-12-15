@@ -192,7 +192,11 @@ func renderNotice(e *agent.Entry, th *agentTheme, o *renderOpts) []row {
 	case agent.NoticeError:
 		mark, st = o.icon("✗ ", "x "), th.errorStyle
 	}
-	body := wrapPlain(ui.PlainText(e.Text), st, o.width-2)
+	text := ui.PlainText(e.Text)
+	if strings.HasPrefix(text, "── ") || strings.HasPrefix(text, "-- ") || strings.HasPrefix(text, "◉ ") {
+		return wrapPlain(text, st, o.width)
+	}
+	body := wrapPlain(text, st, o.width-2)
 
 	return prefixed(span{mark, st}, span{twoSpaces, th.base}, body)
 }
@@ -542,7 +546,7 @@ func renderTool(e *agent.Entry, th *agentTheme, o *renderOpts) []row {
 	glyph, label, gst := toolStatus(t, th, o)
 	verb := ui.PlainText(t.Action.Verb)
 	if verb == "" {
-		verb = ui.PlainText(t.Tool)
+		verb = humanToolName(ui.PlainText(t.Tool))
 	}
 	vst := th.verb
 	if t.Action.Mutating {
@@ -729,6 +733,21 @@ func detailRows(t *agent.ToolActivity, th *agentTheme, o *renderOpts) []row {
 	}
 
 	return out
+}
+
+func humanToolName(name string) string {
+	name = strings.TrimPrefix(name, "watch_watch_")
+	if strings.HasPrefix(name, "condition") {
+		name = "watch_" + name
+	}
+	switch name {
+	case "watch_list_watches", "watch_list":
+		return "list watches"
+	case "watch_cancel_watch", "watch_cancel":
+		return "cancel watch"
+	default:
+		return strings.ReplaceAll(name, "_", " ")
+	}
 }
 
 func oneLine(s string) string {

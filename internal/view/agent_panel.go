@@ -51,9 +51,10 @@ type agentHost struct {
 	problem   string            // why there is no conversation
 	fix       string            // what to do about the problem
 	status    string            // what is being done to get a conversation
-	autoMode  func()            // Shift-Tab: auto mode on or off
-	slash     func(string) bool // /cmd in the input box; returns true if handled
-	tickEvery time.Duration
+	autoMode   func()            // Shift-Tab: auto mode on or off
+	slash      func(string) bool // /cmd in the input box; returns true if handled
+	watchCount func() int        // active background watches
+	tickEvery  time.Duration
 }
 
 type inlineApproval struct {
@@ -90,6 +91,7 @@ type agentPanel struct {
 	tickStop        chan struct{}
 	seed            *ContextSnapshot
 	pendingApproval *inlineApproval
+	queuedPrompts   []string
 }
 
 func newAgentPanel(h *agentHost, conv agent.Conversation) *agentPanel {
@@ -217,11 +219,16 @@ func (p *agentPanel) apply(ev *agent.Event) {
 		p.setBusy(false)
 		if ev.Stop == agent.StopCanceled {
 			p.host.flash(model.FlashInfo, "agent: stopped")
+		} else if len(p.queuedPrompts) > 0 {
+			next := p.queuedPrompts[0]
+			p.queuedPrompts = p.queuedPrompts[1:]
+			p.submitSystem(next)
 		}
 	case agent.EventReset:
 		p.tr.Reset()
 		p.usage, p.tools = agent.Usage{}, 0
 		p.seed = nil
+		p.queuedPrompts = nil
 		p.setBusy(false)
 	case agent.EventInfoChanged:
 		p.info = p.conv.Info()
@@ -381,6 +388,48 @@ func (p *agentPanel) submit(text string) {
 		p.setBusy(true)
 	case errors.Is(err, agent.ErrBusy):
 		p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
+	default:
+		p.host.flash(model.FlashErr, err.Error())
+	}
+}
+
+// addNotice appends a one-line notice to the transcript without touching the
+// user's input draft or triggering a model turn.
+func (p *agentPanel) addNotice(level agent.NoticeLevel, text string) {
+	p.tr.Add(&agent.Entry{
+		Kind:  agent.EntryNotice,
+		Level: level,
+		Text:  text,
+	})
+	p.tr.ScrollEnd()
+}
+
+// queueTriage injects a divider into the transcript and queues a 1-turn triage
+// prompt without clobbering any unsent user input draft or context seed.
+func (p *agentPanel) queueTriage(divider, prompt string) {
+	p.addNotice(agent.NoticeWarn, divider)
+	if p.conv == nil {
+		return
+	}
+	if p.busy {
+		p.queuedPrompts = append(p.queuedPrompts, prompt)
+		return
+	}
+	p.submitSystem(prompt)
+}
+
+// submitSystem submits a background prompt (such as a watch triage wakeup)
+// without clearing the user's unsent input draft or seeded context.
+func (p *agentPanel) submitSystem(prompt string) {
+	if p.conv == nil {
+		return
+	}
+	switch err := p.conv.Submit(prompt); {
+	case err == nil:
+		p.tr.ScrollEnd()
+		p.setBusy(true)
+	case errors.Is(err, agent.ErrBusy):
+		p.queuedPrompts = append(p.queuedPrompts, prompt)
 	default:
 		p.host.flash(model.FlashErr, err.Error())
 	}
@@ -610,6 +659,19 @@ func (p *agentPanel) title() string {
 	if !p.info.WritesEnabled {
 		b.WriteString(" [::d]· read-only[-::-]")
 	}
+	if p.host.watchCount != nil {
+		if n := p.host.watchCount(); n > 0 {
+			unit := "watches"
+			if n == 1 {
+				unit = "watch"
+			}
+			icon := "◉"
+			if p.host.noIcons {
+				icon = "*"
+			}
+			fmt.Fprintf(&b, " [::d]·[-::-] [%s::]%s %d %s[-::-]", hi, icon, n, unit)
+		}
+	}
 	if p.busy {
 		fmt.Fprintf(&b, " [%s::]%s[-::-]", hi, p.frame())
 	}
@@ -656,7 +718,7 @@ func (p *agentPanel) state() (text string, st tcell.Style) {
 func toolLabel(t *agent.ToolActivity, h *agentHost) string {
 	s := oneLine(ui.PlainText(t.Action.Verb))
 	if s == "" {
-		s = oneLine(ui.PlainText(t.Tool))
+		s = humanToolName(oneLine(ui.PlainText(t.Tool)))
 	}
 	if t.Action.Cluster != "" {
 		label := t.Action.Cluster
