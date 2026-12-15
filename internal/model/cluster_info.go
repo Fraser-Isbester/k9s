@@ -88,8 +88,8 @@ type GPUMeta struct {
 }
 
 // newGPUMeta returns what a sum of GPUs tells, nil if there are none.
-func newGPUMeta(s gpu.Summary, reporting int) *GPUMeta {
-	if s.Total <= 0 {
+func newGPUMeta(s *gpu.Summary, reporting int) *GPUMeta {
+	if s == nil || s.Total <= 0 {
 		return nil
 	}
 	m := GPUMeta{Alloc: s.Alloc, Total: s.Total, Idle: s.Idle, IdleKnown: s.IdleKnown, Reporting: reporting}
@@ -480,7 +480,7 @@ wait:
 	c.setLoad(v, meta, round)
 
 	sum := c.gpuTotal()
-	meta.GPU = newGPUMeta(sum, len(c.gpus))
+	meta.GPU = newGPUMeta(&sum, len(c.gpus))
 	if meta.GPU != nil {
 		meta.GPU.Late = late(c.gpuRound, c.gpus, round)
 	}
@@ -665,7 +665,7 @@ func clusterGPU(fn func(context.Context) (gpu.Summary, error), f dao.Factory) *G
 		return nil
 	}
 
-	return newGPUMeta(sum, 1)
+	return newGPUMeta(&sum, 1)
 }
 
 // Rebind points the model to a new factory without refreshing.

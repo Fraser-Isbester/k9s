@@ -69,7 +69,7 @@ func TestScopeInferencePacksPassScopedCheck(t *testing.T) {
 			require.Len(t, scoped, len(p.Metrics))
 
 			for _, m := range scoped {
-				assert.NoError(t, prom.Scoped(m.Expr, scope), "metric %s: %s", m.Name, m.Expr)
+				require.NoError(t, prom.Scoped(m.Expr, scope), "metric %s: %s", m.Name, m.Expr)
 				assert.Contains(t, m.Expr, `cluster="east"`)
 				assert.Contains(t, m.Expr, `location="us-central1"`)
 			}
@@ -143,7 +143,7 @@ func TestScope(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 			if tc.matchers != "" {
-				assert.NoError(t, prom.Scoped(got, tc.matchers))
+				require.NoError(t, prom.Scoped(got, tc.matchers))
 			}
 		})
 	}

@@ -18,7 +18,7 @@ import (
 func TestFitTitleTellsLessToFit(t *testing.T) {
 	g, _ := gpuView(t, gpuFleet(t), 6)
 	sum, _, _ := g.stats.Snapshot()
-	g.stats.Set(sum, []string{"eu-west-1-prod", "eu-west-2-prod"}, nil, render.DefaultGPULimits())
+	g.stats.Set(&sum, []string{"eu-west-1-prod", "eu-west-2-prod"}, nil, render.DefaultGPULimits())
 	vv := g.titleVariants(6)
 	require.Len(t, vv, 6)
 

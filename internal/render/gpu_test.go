@@ -76,8 +76,8 @@ func TestGPUSMFallbackWhenProfilingOff(t *testing.T) {
 	r := renderGPU(t, &g, e)
 
 	assert.Equal(t, "~84%", r.Fields[3], "coarse GPU_UTIL gets ~ prefix")
-	assert.Equal(t, "", r.Fields[4], "TENSOR% blank -> decorated as n/a")
-	assert.Equal(t, "", r.Fields[5], "DRAM% blank -> decorated as n/a")
+	assert.Empty(t, r.Fields[4], "TENSOR% blank -> decorated as n/a")
+	assert.Empty(t, r.Fields[5], "DRAM% blank -> decorated as n/a")
 }
 
 func TestGPUWorkloadsSharingModes(t *testing.T) {

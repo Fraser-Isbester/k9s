@@ -33,6 +33,8 @@ const (
 	colWorkloads = "WORKLOADS"
 	colTopology  = "TOPOLOGY"
 	colFaults    = "FAULTS"
+
+	gpuFreeText = "free"
 )
 
 // GPUIdle tells if a device that is allocated to a pod does any work.
@@ -400,7 +402,7 @@ func gpuPercent(ok bool, v float64) string {
 func gpuWorkloads(e *GPUEntry) string {
 	if e.Group {
 		if e.PodCount == 0 {
-			return "free"
+			return gpuFreeText
 		}
 		one := e.Pod
 		if e.Namespace != "" && e.Pod != "" {
@@ -426,17 +428,17 @@ func gpuWorkloads(e *GPUEntry) string {
 	}
 
 	switch e.SharingMode {
-	case "free":
-		return "free"
+	case gpuFreeText:
+		return gpuFreeText
 	case "mig":
 		if primary == "" {
-			return "MIG · free"
+			return "MIG · " + gpuFreeText
 		}
 
 		return "MIG · " + primary
 	case "mps":
 		if n == 0 {
-			return "free"
+			return gpuFreeText
 		}
 
 		return fmt.Sprintf("%d pods (MPS)", n)
@@ -448,7 +450,7 @@ func gpuWorkloads(e *GPUEntry) string {
 			return primary + " (TS)"
 		}
 
-		return "free"
+		return gpuFreeText
 	default:
 		if n > 1 {
 			return fmt.Sprintf("%d pods (TS)", n)
@@ -457,7 +459,7 @@ func gpuWorkloads(e *GPUEntry) string {
 			return primary
 		}
 
-		return "free"
+		return gpuFreeText
 	}
 }
 

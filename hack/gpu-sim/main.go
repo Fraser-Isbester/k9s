@@ -31,9 +31,39 @@ import (
 )
 
 const (
-	simDir  = "/tmp/k9s-gpu-sim"
-	promNS  = "monitoring"
-	promSvc = "http:prometheus-operated:9090"
+	simDir      = "/tmp/k9s-gpu-sim"
+	promNS      = "monitoring"
+	promSvc     = "http:prometheus-operated:9090"
+	gpusPerNode = 4
+
+	condTrue        = "True"
+	fieldStatus     = "status"
+	fieldType       = "type"
+	labelGPUProduct = "nvidia.com/gpu.product"
+	labelTopoZone   = "topology.kubernetes.io/zone"
+
+	nsDefault   = "default"
+	nsInference = "inference"
+	nsMLDev     = "ml-dev"
+	nsTraining  = "training"
+
+	modelGB200 = "NVIDIA GB200"
+	modelH100  = "NVIDIA H100 80GB HBM3"
+	modelH200  = "NVIDIA H200"
+
+	nodeGB200East01 = "gb200-east-01"
+	nodeGB200East02 = "gb200-east-02"
+	nodeH100West01  = "h100-west-01"
+	nodeH100West02  = "h100-west-02"
+	nodeH200EU01    = "h200-eu-01"
+
+	podVLLMLlama0     = "vllm-llama-70b-0"
+	podVLLMLlama1     = "vllm-llama-70b-1"
+	podVLLMLlamaWest0 = "vllm-llama-70b-west-0"
+	podVLLMQwen0      = "vllm-qwen-32b-0"
+	podPyTorchFSDP0   = "pytorch-fsdp-train-0"
+
+	imgVLLM = "vllm/vllm-openai:v0.7.3"
 )
 
 // simTB adapts testing.TB so internal/fakecluster can be driven from a
@@ -45,7 +75,7 @@ type simTB struct {
 	cleanups []func()
 }
 
-func (s *simTB) Helper() {}
+func (*simTB) Helper() {}
 
 func (s *simTB) Cleanup(fn func()) {
 	s.mx.Lock()
@@ -77,11 +107,11 @@ func (s *simTB) Fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
-func (s *simTB) Errorf(format string, args ...any) {
+func (*simTB) Errorf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "gpu-sim error: "+format+"\n", args...)
 }
 
-func (s *simTB) Logf(format string, args ...any) {
+func (*simTB) Logf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "gpu-sim: "+format+"\n", args...)
 }
 
@@ -153,7 +183,7 @@ var (
 	modelFilterRX = regexp.MustCompile(`model_name="([^"]+)"`)
 )
 
-func (e *simPromExporter) Answer(q string) (int, string) {
+func (e *simPromExporter) Answer(q string) (status int, body string) {
 	now := time.Now()
 	switch {
 	case q == "vector(1)":
@@ -180,7 +210,7 @@ func (e *simPromExporter) wave(now time.Time, phase float64) float64 {
 	return math.Sin(elapsed/6.0 + phase)
 }
 
-func (e *simPromExporter) gpuLabels(g *simGPU, holder simPodRef, metric string) map[string]string {
+func (*simPromExporter) gpuLabels(g *simGPU, holder simPodRef, metric string) map[string]string {
 	l := map[string]string{
 		"UUID":      g.UUID,
 		"gpu":       g.Index,
@@ -387,11 +417,11 @@ func makeNamespace(name string) *unstructured.Unstructured {
 	return ns
 }
 
-func makeGPUNode(name string, gpus int, labels map[string]string) *unstructured.Unstructured {
-	n := fakecluster.GPUNode(name, gpus)
+func makeGPUNode(name string, labels map[string]string) *unstructured.Unstructured {
+	n := fakecluster.GPUNode(name, gpusPerNode)
 	n.SetLabels(labels)
 	n.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-72 * time.Hour)))
-	status, _ := n.Object["status"].(map[string]any)
+	status, _ := n.Object[fieldStatus].(map[string]any)
 	if capMap, ok := status["capacity"].(map[string]any); ok {
 		capMap["cpu"] = "96"
 		capMap["memory"] = "1024Gi"
@@ -401,7 +431,7 @@ func makeGPUNode(name string, gpus int, labels map[string]string) *unstructured.
 		allocMap["memory"] = "1000Gi"
 	}
 	status["conditions"] = []any{
-		map[string]any{"type": "Ready", "status": "True"},
+		map[string]any{fieldType: "Ready", fieldStatus: condTrue},
 	}
 	return n
 }
@@ -416,10 +446,10 @@ func makeGPUPod(ns, name, node, image string, gpus int, started time.Time) *unst
 			}
 		}
 	}
-	if status, ok := p.Object["status"].(map[string]any); ok {
+	if status, ok := p.Object[fieldStatus].(map[string]any); ok {
 		status["conditions"] = []any{
-			map[string]any{"type": "Ready", "status": "True"},
-			map[string]any{"type": "PodScheduled", "status": "True"},
+			map[string]any{fieldType: "Ready", fieldStatus: condTrue},
+			map[string]any{fieldType: "PodScheduled", fieldStatus: condTrue},
 		}
 		status["containerStatuses"] = []any{
 			map[string]any{
@@ -439,46 +469,94 @@ func makeGPUPod(ns, name, node, image string, gpus int, started time.Time) *unst
 func seedNVL72East(c *fakecluster.Cluster, started time.Time) {
 	c.EnableMetricsServer()
 	c.Add(
-		makeNamespace("default"),
-		makeNamespace("inference"),
+		makeNamespace(nsDefault),
+		makeNamespace(nsInference),
 		makeNamespace(promNS),
 	)
 
 	nodeLabels := map[string]string{
-		"nvidia.com/gpu.clique":       "nvl72-rack-01",
-		"nvidia.com/gpu.product":      "NVIDIA-GB200",
-		"topology.kubernetes.io/zone": "us-east-1a",
-		"node.kubernetes.io/role":     "gpu-worker",
-		"nvidia.com/gpu.present":      "true",
+		"nvidia.com/gpu.clique":   "nvl72-rack-01",
+		labelGPUProduct:           "NVIDIA-GB200",
+		labelTopoZone:             "us-east-1a",
+		"node.kubernetes.io/role": "gpu-worker",
+		"nvidia.com/gpu.present":  "true",
 	}
 	c.Add(
-		makeGPUNode("gb200-east-01", 4, nodeLabels),
-		makeGPUNode("gb200-east-02", 4, nodeLabels),
-		makeGPUPod("inference", "vllm-llama-70b-0", "gb200-east-01", "vllm/vllm-openai:v0.7.3", 4, started.Add(-4*time.Hour)),
-		makeGPUPod("inference", "vllm-llama-70b-1", "gb200-east-02", "vllm/vllm-openai:v0.7.3", 4, started.Add(-4*time.Hour)),
+		makeGPUNode(nodeGB200East01, nodeLabels),
+		makeGPUNode(nodeGB200East02, nodeLabels),
+		makeGPUPod(nsInference, podVLLMLlama0, nodeGB200East01, imgVLLM, 4, started.Add(-4*time.Hour)),
+		makeGPUPod(nsInference, podVLLMLlama1, nodeGB200East02, imgVLLM, 4, started.Add(-4*time.Hour)),
 	)
-	c.SetNodeMetrics("gb200-east-01", 24000, 180<<30)
-	c.SetNodeMetrics("gb200-east-02", 21000, 175<<30)
+	c.SetNodeMetrics(nodeGB200East01, 24000, 180<<30)
+	c.SetNodeMetrics(nodeGB200East02, 21000, 175<<30)
 
 	exp := &simPromExporter{
 		started: started,
 		gpus: []simGPU{
 			// gb200-east-01: 4 compute-bound healthy GB200 GPUs (SM~89%, Tensor~76%, DRAM~68%, NVLink~310 GB/s)
-			{Node: "gb200-east-01", UUID: "GPU-nvl72-e1-0", Index: "0", Model: "NVIDIA GB200", Util: 91, MemUsedMiB: 172000, MemFreeMiB: 24608, Temp: 68, Power: 620, Namespace: "inference", Pod: "vllm-llama-70b-0", WindowMax: 94, WindowCount: 40, HasProf: true, SMActive: 0.89, TensorActive: 0.76, DRAMActive: 0.68, NVLinkRxGBs: 310, NVLinkTxGBs: 304, PCIeRxGBs: 12.4, PCIeTxGBs: 11.8, Jitter: true},
-			{Node: "gb200-east-01", UUID: "GPU-nvl72-e1-1", Index: "1", Model: "NVIDIA GB200", Util: 89, MemUsedMiB: 171200, MemFreeMiB: 25408, Temp: 67, Power: 610, Namespace: "inference", Pod: "vllm-llama-70b-0", WindowMax: 92, WindowCount: 40, HasProf: true, SMActive: 0.88, TensorActive: 0.75, DRAMActive: 0.67, NVLinkRxGBs: 306, NVLinkTxGBs: 298, PCIeRxGBs: 11.9, PCIeTxGBs: 11.2, Jitter: true},
-			{Node: "gb200-east-01", UUID: "GPU-nvl72-e1-2", Index: "2", Model: "NVIDIA GB200", Util: 92, MemUsedMiB: 173500, MemFreeMiB: 23108, Temp: 69, Power: 632, Namespace: "inference", Pod: "vllm-llama-70b-0", WindowMax: 95, WindowCount: 40, HasProf: true, SMActive: 0.91, TensorActive: 0.78, DRAMActive: 0.70, NVLinkRxGBs: 316, NVLinkTxGBs: 310, PCIeRxGBs: 13.1, PCIeTxGBs: 12.5, Jitter: true},
-			{Node: "gb200-east-01", UUID: "GPU-nvl72-e1-3", Index: "3", Model: "NVIDIA GB200", Util: 88, MemUsedMiB: 170800, MemFreeMiB: 25808, Temp: 66, Power: 605, Namespace: "inference", Pod: "vllm-llama-70b-0", WindowMax: 91, WindowCount: 40, HasProf: true, SMActive: 0.87, TensorActive: 0.74, DRAMActive: 0.66, NVLinkRxGBs: 304, NVLinkTxGBs: 296, PCIeRxGBs: 11.5, PCIeTxGBs: 10.9, Jitter: true},
+			{
+				Node: nodeGB200East01, UUID: "GPU-nvl72-e1-0", Index: "0", Model: modelGB200,
+				Util: 91, MemUsedMiB: 172000, MemFreeMiB: 24608, Temp: 68, Power: 620,
+				Namespace: nsInference, Pod: podVLLMLlama0, WindowMax: 94, WindowCount: 40,
+				HasProf: true, SMActive: 0.89, TensorActive: 0.76, DRAMActive: 0.68,
+				NVLinkRxGBs: 310, NVLinkTxGBs: 304, PCIeRxGBs: 12.4, PCIeTxGBs: 11.8, Jitter: true,
+			},
+			{
+				Node: nodeGB200East01, UUID: "GPU-nvl72-e1-1", Index: "1", Model: modelGB200,
+				Util: 89, MemUsedMiB: 171200, MemFreeMiB: 25408, Temp: 67, Power: 610,
+				Namespace: nsInference, Pod: podVLLMLlama0, WindowMax: 92, WindowCount: 40,
+				HasProf: true, SMActive: 0.88, TensorActive: 0.75, DRAMActive: 0.67,
+				NVLinkRxGBs: 306, NVLinkTxGBs: 298, PCIeRxGBs: 11.9, PCIeTxGBs: 11.2, Jitter: true,
+			},
+			{
+				Node: nodeGB200East01, UUID: "GPU-nvl72-e1-2", Index: "2", Model: modelGB200,
+				Util: 92, MemUsedMiB: 173500, MemFreeMiB: 23108, Temp: 69, Power: 632,
+				Namespace: nsInference, Pod: podVLLMLlama0, WindowMax: 95, WindowCount: 40,
+				HasProf: true, SMActive: 0.91, TensorActive: 0.78, DRAMActive: 0.70,
+				NVLinkRxGBs: 316, NVLinkTxGBs: 310, PCIeRxGBs: 13.1, PCIeTxGBs: 12.5, Jitter: true,
+			},
+			{
+				Node: nodeGB200East01, UUID: "GPU-nvl72-e1-3", Index: "3", Model: modelGB200,
+				Util: 88, MemUsedMiB: 170800, MemFreeMiB: 25808, Temp: 66, Power: 605,
+				Namespace: nsInference, Pod: podVLLMLlama0, WindowMax: 91, WindowCount: 40,
+				HasProf: true, SMActive: 0.87, TensorActive: 0.74, DRAMActive: 0.66,
+				NVLinkRxGBs: 304, NVLinkTxGBs: 296, PCIeRxGBs: 11.5, PCIeTxGBs: 10.9, Jitter: true,
+			},
 			// gb200-east-02: 2 compute-bound healthy, 1 straggler (SM=12%), 1 XID:79 hardware fault
-			{Node: "gb200-east-02", UUID: "GPU-nvl72-e2-0", Index: "0", Model: "NVIDIA GB200", Util: 90, MemUsedMiB: 171800, MemFreeMiB: 24808, Temp: 68, Power: 618, Namespace: "inference", Pod: "vllm-llama-70b-1", WindowMax: 93, WindowCount: 40, HasProf: true, SMActive: 0.89, TensorActive: 0.76, DRAMActive: 0.68, NVLinkRxGBs: 311, NVLinkTxGBs: 305, PCIeRxGBs: 12.2, PCIeTxGBs: 11.6, Jitter: true},
-			{Node: "gb200-east-02", UUID: "GPU-nvl72-e2-1", Index: "1", Model: "NVIDIA GB200", Util: 91, MemUsedMiB: 172400, MemFreeMiB: 24208, Temp: 68, Power: 622, Namespace: "inference", Pod: "vllm-llama-70b-1", WindowMax: 94, WindowCount: 40, HasProf: true, SMActive: 0.90, TensorActive: 0.77, DRAMActive: 0.69, NVLinkRxGBs: 314, NVLinkTxGBs: 308, PCIeRxGBs: 12.6, PCIeTxGBs: 12.0, Jitter: true},
-			{Node: "gb200-east-02", UUID: "GPU-nvl72-e2-2", Index: "2", Model: "NVIDIA GB200", Util: 12, MemUsedMiB: 168000, MemFreeMiB: 28608, Temp: 51, Power: 280, Namespace: "inference", Pod: "vllm-llama-70b-1", WindowMax: 14, WindowCount: 40, HasProf: true, SMActive: 0.12, TensorActive: 0.08, DRAMActive: 0.15, NVLinkRxGBs: 24, NVLinkTxGBs: 22, PCIeRxGBs: 3.2, PCIeTxGBs: 2.8, Jitter: false},
-			{Node: "gb200-east-02", UUID: "GPU-nvl72-e2-3", Index: "3", Model: "NVIDIA GB200", Util: 89, MemUsedMiB: 171000, MemFreeMiB: 25608, Temp: 74, Power: 615, Namespace: "inference", Pod: "vllm-llama-70b-1", WindowMax: 92, WindowCount: 40, XIDError: 79, HasProf: true, SMActive: 0.84, TensorActive: 0.71, DRAMActive: 0.64, NVLinkRxGBs: 280, NVLinkTxGBs: 274, PCIeRxGBs: 10.8, PCIeTxGBs: 10.2, Jitter: true},
+			{
+				Node: nodeGB200East02, UUID: "GPU-nvl72-e2-0", Index: "0", Model: modelGB200,
+				Util: 90, MemUsedMiB: 171800, MemFreeMiB: 24808, Temp: 68, Power: 618,
+				Namespace: nsInference, Pod: podVLLMLlama1, WindowMax: 93, WindowCount: 40,
+				HasProf: true, SMActive: 0.89, TensorActive: 0.76, DRAMActive: 0.68,
+				NVLinkRxGBs: 311, NVLinkTxGBs: 305, PCIeRxGBs: 12.2, PCIeTxGBs: 11.6, Jitter: true,
+			},
+			{
+				Node: nodeGB200East02, UUID: "GPU-nvl72-e2-1", Index: "1", Model: modelGB200,
+				Util: 91, MemUsedMiB: 172400, MemFreeMiB: 24208, Temp: 68, Power: 622,
+				Namespace: nsInference, Pod: podVLLMLlama1, WindowMax: 94, WindowCount: 40,
+				HasProf: true, SMActive: 0.90, TensorActive: 0.77, DRAMActive: 0.69,
+				NVLinkRxGBs: 314, NVLinkTxGBs: 308, PCIeRxGBs: 12.6, PCIeTxGBs: 12.0, Jitter: true,
+			},
+			{
+				Node: nodeGB200East02, UUID: "GPU-nvl72-e2-2", Index: "2", Model: modelGB200,
+				Util: 12, MemUsedMiB: 168000, MemFreeMiB: 28608, Temp: 51, Power: 280,
+				Namespace: nsInference, Pod: podVLLMLlama1, WindowMax: 14, WindowCount: 40,
+				HasProf: true, SMActive: 0.12, TensorActive: 0.08, DRAMActive: 0.15,
+				NVLinkRxGBs: 24, NVLinkTxGBs: 22, PCIeRxGBs: 3.2, PCIeTxGBs: 2.8, Jitter: false,
+			},
+			{
+				Node: nodeGB200East02, UUID: "GPU-nvl72-e2-3", Index: "3", Model: modelGB200,
+				Util: 89, MemUsedMiB: 171000, MemFreeMiB: 25608, Temp: 74, Power: 615,
+				Namespace: nsInference, Pod: podVLLMLlama1, WindowMax: 92, WindowCount: 40,
+				XIDError: 79, HasProf: true, SMActive: 0.84, TensorActive: 0.71, DRAMActive: 0.64,
+				NVLinkRxGBs: 280, NVLinkTxGBs: 274, PCIeRxGBs: 10.8, PCIeTxGBs: 10.2, Jitter: true,
+			},
 		},
 		vllm: []simVLLM{
 			{
-				Namespace:       "inference",
+				Namespace:       nsInference,
 				ModelName:       "meta-llama/Llama-3.3-70B-Instruct",
-				Pod:             "vllm-llama-70b-0",
+				Pod:             podVLLMLlama0,
 				KVCacheUsage:    0.74,
 				WaitingQueue:    8,
 				PreemptionsRate: 0.12,
@@ -494,9 +572,9 @@ func seedNVL72East(c *fakecluster.Cluster, started time.Time) {
 func seedGKEInferWest(c *fakecluster.Cluster, started time.Time) {
 	c.EnableMetricsServer()
 	c.Add(
-		makeNamespace("default"),
-		makeNamespace("inference"),
-		makeNamespace("ml-dev"),
+		makeNamespace(nsDefault),
+		makeNamespace(nsInference),
+		makeNamespace(nsMLDev),
 		makeNamespace(promNS),
 	)
 
@@ -504,20 +582,20 @@ func seedGKEInferWest(c *fakecluster.Cluster, started time.Time) {
 		"cloud.google.com/gce-topology-block": "blk-14",
 		"cloud.google.com/gke-nodepool":       "h100-infer",
 		"cloud.google.com/gke-accelerator":    "nvidia-h100-80gb",
-		"nvidia.com/gpu.product":              "NVIDIA-H100-80GB-HBM3",
-		"topology.kubernetes.io/zone":         "us-west1-a",
+		labelGPUProduct:                       "NVIDIA-H100-80GB-HBM3",
+		labelTopoZone:                         "us-west1-a",
 	}
 	c.Add(
-		makeGPUNode("h100-west-01", 4, nodeLabels),
-		makeGPUNode("h100-west-02", 4, nodeLabels),
-		makeGPUPod("inference", "vllm-llama-70b-west-0", "h100-west-01", "vllm/vllm-openai:v0.7.3", 4, started.Add(-6*time.Hour)),
-		makeGPUPod("inference", "embed-worker-2", "h100-west-01", "ghcr.io/huggingface/text-embeddings-inference:1.6", 1, started.Add(-4*time.Hour)),
-		makeGPUPod("ml-dev", "eval-runner-9", "h100-west-01", "nvcr.io/nvidia/pytorch:25.01-py3", 1, started.Add(-2*time.Hour)),
-		makeGPUPod("inference", "vllm-qwen-32b-0", "h100-west-02", "vllm/vllm-openai:v0.7.3", 2, started.Add(-5*time.Hour)),
-		makeGPUPod("ml-dev", "dev-notebook-0", "h100-west-02", "jupyter/datascience-notebook:latest", 1, started.Add(-3*time.Hour)),
+		makeGPUNode(nodeH100West01, nodeLabels),
+		makeGPUNode(nodeH100West02, nodeLabels),
+		makeGPUPod(nsInference, podVLLMLlamaWest0, nodeH100West01, imgVLLM, 4, started.Add(-6*time.Hour)),
+		makeGPUPod(nsInference, "embed-worker-2", nodeH100West01, "ghcr.io/huggingface/text-embeddings-inference:1.6", 1, started.Add(-4*time.Hour)),
+		makeGPUPod(nsMLDev, "eval-runner-9", nodeH100West01, "nvcr.io/nvidia/pytorch:25.01-py3", 1, started.Add(-2*time.Hour)),
+		makeGPUPod(nsInference, podVLLMQwen0, nodeH100West02, imgVLLM, 2, started.Add(-5*time.Hour)),
+		makeGPUPod(nsMLDev, "dev-notebook-0", nodeH100West02, "jupyter/datascience-notebook:latest", 1, started.Add(-3*time.Hour)),
 	)
-	c.SetNodeMetrics("h100-west-01", 19000, 140<<30)
-	c.SetNodeMetrics("h100-west-02", 11000, 92<<30)
+	c.SetNodeMetrics(nodeH100West01, 19000, 140<<30)
+	c.SetNodeMetrics(nodeH100West02, 11000, 92<<30)
 
 	exp := &simPromExporter{
 		started: started,
@@ -525,33 +603,71 @@ func seedGKEInferWest(c *fakecluster.Cluster, started time.Time) {
 			// h100-west-01: GPU 0 is a 3-pod time-sliced H100 (vllm-llama-70b-west-0 + embed-worker-2 + eval-runner-9);
 			// GPUs 0-3 are memory-BW-bound LLM decode GPUs (SM~38%, Tensor~28%, DRAM~86%).
 			{
-				Node: "h100-west-01", UUID: "GPU-gke-w1-0", Index: "0", Model: "NVIDIA H100 80GB HBM3",
+				Node: nodeH100West01, UUID: "GPU-gke-w1-0", Index: "0", Model: modelH100,
 				Util: 84, MemUsedMiB: 75400, MemFreeMiB: 6520, Temp: 67, Power: 548,
-				Namespace: "inference", Pod: "vllm-llama-70b-west-0",
+				Namespace: nsInference, Pod: podVLLMLlamaWest0,
 				ExtraPods: []simPodRef{
-					{Namespace: "inference", Pod: "embed-worker-2"},
-					{Namespace: "ml-dev", Pod: "eval-runner-9"},
+					{Namespace: nsInference, Pod: "embed-worker-2"},
+					{Namespace: nsMLDev, Pod: "eval-runner-9"},
 				},
 				WindowMax: 89, WindowCount: 40,
 				HasProf: true, SMActive: 0.39, TensorActive: 0.29, DRAMActive: 0.87,
-				NVLinkRxGBs: 96, NVLinkTxGBs: 91, PCIeRxGBs: 7.4, PCIeTxGBs: 6.8,
-				Jitter: true,
+				NVLinkRxGBs: 96, NVLinkTxGBs: 91, PCIeRxGBs: 7.4, PCIeTxGBs: 6.8, Jitter: true,
 			},
-			{Node: "h100-west-01", UUID: "GPU-gke-w1-1", Index: "1", Model: "NVIDIA H100 80GB HBM3", Util: 80, MemUsedMiB: 72800, MemFreeMiB: 9120, Temp: 65, Power: 530, Namespace: "inference", Pod: "vllm-llama-70b-west-0", WindowMax: 86, WindowCount: 40, HasProf: true, SMActive: 0.38, TensorActive: 0.28, DRAMActive: 0.86, NVLinkRxGBs: 92, NVLinkTxGBs: 88, PCIeRxGBs: 6.4, PCIeTxGBs: 5.8, Jitter: true},
-			{Node: "h100-west-01", UUID: "GPU-gke-w1-2", Index: "2", Model: "NVIDIA H100 80GB HBM3", Util: 83, MemUsedMiB: 74100, MemFreeMiB: 7820, Temp: 67, Power: 542, Namespace: "inference", Pod: "vllm-llama-70b-west-0", WindowMax: 88, WindowCount: 40, HasProf: true, SMActive: 0.37, TensorActive: 0.27, DRAMActive: 0.85, NVLinkRxGBs: 90, NVLinkTxGBs: 86, PCIeRxGBs: 6.1, PCIeTxGBs: 5.5, Jitter: true},
-			{Node: "h100-west-01", UUID: "GPU-gke-w1-3", Index: "3", Model: "NVIDIA H100 80GB HBM3", Util: 79, MemUsedMiB: 72500, MemFreeMiB: 9420, Temp: 64, Power: 525, Namespace: "inference", Pod: "vllm-llama-70b-west-0", WindowMax: 85, WindowCount: 40, HasProf: true, SMActive: 0.38, TensorActive: 0.28, DRAMActive: 0.86, NVLinkRxGBs: 91, NVLinkTxGBs: 87, PCIeRxGBs: 6.2, PCIeTxGBs: 5.6, Jitter: true},
+			{
+				Node: nodeH100West01, UUID: "GPU-gke-w1-1", Index: "1", Model: modelH100,
+				Util: 80, MemUsedMiB: 72800, MemFreeMiB: 9120, Temp: 65, Power: 530,
+				Namespace: nsInference, Pod: podVLLMLlamaWest0, WindowMax: 86, WindowCount: 40,
+				HasProf: true, SMActive: 0.38, TensorActive: 0.28, DRAMActive: 0.86,
+				NVLinkRxGBs: 92, NVLinkTxGBs: 88, PCIeRxGBs: 6.4, PCIeTxGBs: 5.8, Jitter: true,
+			},
+			{
+				Node: nodeH100West01, UUID: "GPU-gke-w1-2", Index: "2", Model: modelH100,
+				Util: 83, MemUsedMiB: 74100, MemFreeMiB: 7820, Temp: 67, Power: 542,
+				Namespace: nsInference, Pod: podVLLMLlamaWest0, WindowMax: 88, WindowCount: 40,
+				HasProf: true, SMActive: 0.37, TensorActive: 0.27, DRAMActive: 0.85,
+				NVLinkRxGBs: 90, NVLinkTxGBs: 86, PCIeRxGBs: 6.1, PCIeTxGBs: 5.5, Jitter: true,
+			},
+			{
+				Node: nodeH100West01, UUID: "GPU-gke-w1-3", Index: "3", Model: modelH100,
+				Util: 79, MemUsedMiB: 72500, MemFreeMiB: 9420, Temp: 64, Power: 525,
+				Namespace: nsInference, Pod: podVLLMLlamaWest0, WindowMax: 85, WindowCount: 40,
+				HasProf: true, SMActive: 0.38, TensorActive: 0.28, DRAMActive: 0.86,
+				NVLinkRxGBs: 91, NVLinkTxGBs: 87, PCIeRxGBs: 6.2, PCIeTxGBs: 5.6, Jitter: true,
+			},
 			// h100-west-02: GPU 0 memory-BW-bound decode, GPU 1 kernel-launch/small-batch-bound (GPU_UTIL=82%, SM=16%, DRAM=14%),
 			// GPU 2 Zombie (dev-notebook-0, 0% for 3h), GPU 3 unallocated free.
-			{Node: "h100-west-02", UUID: "GPU-gke-w2-0", Index: "0", Model: "NVIDIA H100 80GB HBM3", Util: 78, MemUsedMiB: 64000, MemFreeMiB: 17920, Temp: 63, Power: 495, Namespace: "inference", Pod: "vllm-qwen-32b-0", WindowMax: 83, WindowCount: 40, HasProf: true, SMActive: 0.36, TensorActive: 0.26, DRAMActive: 0.84, NVLinkRxGBs: 68, NVLinkTxGBs: 64, PCIeRxGBs: 5.1, PCIeTxGBs: 4.7, Jitter: true},
-			{Node: "h100-west-02", UUID: "GPU-gke-w2-1", Index: "1", Model: "NVIDIA H100 80GB HBM3", Util: 82, MemUsedMiB: 31200, MemFreeMiB: 50720, Temp: 58, Power: 310, Namespace: "inference", Pod: "vllm-qwen-32b-0", WindowMax: 85, WindowCount: 40, HasProf: true, SMActive: 0.16, TensorActive: 0.09, DRAMActive: 0.14, NVLinkRxGBs: 12, NVLinkTxGBs: 11, PCIeRxGBs: 18.4, PCIeTxGBs: 16.2, Jitter: false},
-			{Node: "h100-west-02", UUID: "GPU-gke-w2-2", Index: "2", Model: "NVIDIA H100 80GB HBM3", Util: 0, MemUsedMiB: 512, MemFreeMiB: 81408, Temp: 34, Power: 52, Namespace: "ml-dev", Pod: "dev-notebook-0", WindowMax: 0, WindowCount: 40, HasProf: true, SMActive: 0.0, TensorActive: 0.0, DRAMActive: 0.0, NVLinkRxGBs: 0, NVLinkTxGBs: 0, PCIeRxGBs: 0, PCIeTxGBs: 0, Jitter: false},
-			{Node: "h100-west-02", UUID: "GPU-gke-w2-3", Index: "3", Model: "NVIDIA H100 80GB HBM3", Util: 0, MemUsedMiB: 0, MemFreeMiB: 81920, Temp: 31, Power: 45, WindowMax: 0, WindowCount: 40, HasProf: true, SMActive: 0.0, TensorActive: 0.0, DRAMActive: 0.0, NVLinkRxGBs: 0, NVLinkTxGBs: 0, PCIeRxGBs: 0, PCIeTxGBs: 0, Jitter: false},
+			{
+				Node: nodeH100West02, UUID: "GPU-gke-w2-0", Index: "0", Model: modelH100,
+				Util: 78, MemUsedMiB: 64000, MemFreeMiB: 17920, Temp: 63, Power: 495,
+				Namespace: nsInference, Pod: podVLLMQwen0, WindowMax: 83, WindowCount: 40,
+				HasProf: true, SMActive: 0.36, TensorActive: 0.26, DRAMActive: 0.84,
+				NVLinkRxGBs: 68, NVLinkTxGBs: 64, PCIeRxGBs: 5.1, PCIeTxGBs: 4.7, Jitter: true,
+			},
+			{
+				Node: nodeH100West02, UUID: "GPU-gke-w2-1", Index: "1", Model: modelH100,
+				Util: 82, MemUsedMiB: 31200, MemFreeMiB: 50720, Temp: 58, Power: 310,
+				Namespace: nsInference, Pod: podVLLMQwen0, WindowMax: 85, WindowCount: 40,
+				HasProf: true, SMActive: 0.16, TensorActive: 0.09, DRAMActive: 0.14,
+				NVLinkRxGBs: 12, NVLinkTxGBs: 11, PCIeRxGBs: 18.4, PCIeTxGBs: 16.2, Jitter: false,
+			},
+			{
+				Node: nodeH100West02, UUID: "GPU-gke-w2-2", Index: "2", Model: modelH100,
+				Util: 0, MemUsedMiB: 512, MemFreeMiB: 81408, Temp: 34, Power: 52,
+				Namespace: nsMLDev, Pod: "dev-notebook-0", WindowMax: 0, WindowCount: 40,
+				HasProf: true, Jitter: false,
+			},
+			{
+				Node: nodeH100West02, UUID: "GPU-gke-w2-3", Index: "3", Model: modelH100,
+				Util: 0, MemUsedMiB: 0, MemFreeMiB: 81920, Temp: 31, Power: 45,
+				WindowMax: 0, WindowCount: 40, HasProf: true, Jitter: false,
+			},
 		},
 		vllm: []simVLLM{
 			{
-				Namespace:       "inference",
+				Namespace:       nsInference,
 				ModelName:       "meta-llama/Llama-3.3-70B-Instruct",
-				Pod:             "vllm-llama-70b-west-0",
+				Pod:             podVLLMLlamaWest0,
 				KVCacheUsage:    0.81,
 				WaitingQueue:    14,
 				PreemptionsRate: 0.35,
@@ -560,9 +676,9 @@ func seedGKEInferWest(c *fakecluster.Cluster, started time.Time) {
 				GenTokensPerSec: 1420.5,
 			},
 			{
-				Namespace:       "inference",
+				Namespace:       nsInference,
 				ModelName:       "Qwen/Qwen2.5-32B-Instruct",
-				Pod:             "vllm-qwen-32b-0",
+				Pod:             podVLLMQwen0,
 				KVCacheUsage:    0.42,
 				WaitingQueue:    2,
 				PreemptionsRate: 0.02,
@@ -578,31 +694,55 @@ func seedGKEInferWest(c *fakecluster.Cluster, started time.Time) {
 func seedEKSTrainEU(c *fakecluster.Cluster, started time.Time) {
 	c.EnableMetricsServer()
 	c.Add(
-		makeNamespace("default"),
-		makeNamespace("training"),
+		makeNamespace(nsDefault),
+		makeNamespace(nsTraining),
 		makeNamespace(promNS),
 	)
 
 	nodeLabels := map[string]string{
 		"topology.k8s.aws/ultraserver-id":  "us-eu-02",
-		"nvidia.com/gpu.product":           "NVIDIA-H200-SXM5-141GB",
-		"topology.kubernetes.io/zone":      "eu-central-1a",
+		labelGPUProduct:                    "NVIDIA-H200-SXM5-141GB",
+		labelTopoZone:                      "eu-central-1a",
 		"node.kubernetes.io/instance-type": "p5en.48xlarge",
 	}
 	c.Add(
-		makeGPUNode("h200-eu-01", 4, nodeLabels),
-		makeGPUPod("training", "pytorch-fsdp-train-0", "h200-eu-01", "nvcr.io/nvidia/pytorch:25.01-py3", 4, started.Add(-5*time.Hour)),
+		makeGPUNode(nodeH200EU01, nodeLabels),
+		makeGPUPod(nsTraining, podPyTorchFSDP0, nodeH200EU01, "nvcr.io/nvidia/pytorch:25.01-py3", 4, started.Add(-5*time.Hour)),
 	)
-	c.SetNodeMetrics("h200-eu-01", 32000, 220<<30)
+	c.SetNodeMetrics(nodeH200EU01, 32000, 220<<30)
 
 	exp := &simPromExporter{
 		started: started,
 		gpus: []simGPU{
 			// h200-eu-01: 3 compute-bound FSDP training GPUs, 1 thermal-throttled GPU (87°C, DCGM_FI_DEV_THERMAL_VIOLATION)
-			{Node: "h200-eu-01", UUID: "GPU-eks-eu1-0", Index: "0", Model: "NVIDIA H200", Util: 95, MemUsedMiB: 132000, MemFreeMiB: 12384, Temp: 72, Power: 660, Namespace: "training", Pod: "pytorch-fsdp-train-0", WindowMax: 98, WindowCount: 40, HasProf: true, SMActive: 0.92, TensorActive: 0.84, DRAMActive: 0.72, NVLinkRxGBs: 248, NVLinkTxGBs: 244, PCIeRxGBs: 14.2, PCIeTxGBs: 13.8, Jitter: true},
-			{Node: "h200-eu-01", UUID: "GPU-eks-eu1-1", Index: "1", Model: "NVIDIA H200", Util: 96, MemUsedMiB: 133200, MemFreeMiB: 11184, Temp: 74, Power: 670, Namespace: "training", Pod: "pytorch-fsdp-train-0", WindowMax: 99, WindowCount: 40, HasProf: true, SMActive: 0.93, TensorActive: 0.85, DRAMActive: 0.74, NVLinkRxGBs: 254, NVLinkTxGBs: 250, PCIeRxGBs: 14.8, PCIeTxGBs: 14.1, Jitter: true},
-			{Node: "h200-eu-01", UUID: "GPU-eks-eu1-2", Index: "2", Model: "NVIDIA H200", Util: 94, MemUsedMiB: 131500, MemFreeMiB: 12884, Temp: 73, Power: 655, Namespace: "training", Pod: "pytorch-fsdp-train-0", WindowMax: 97, WindowCount: 40, HasProf: true, SMActive: 0.91, TensorActive: 0.83, DRAMActive: 0.71, NVLinkRxGBs: 245, NVLinkTxGBs: 241, PCIeRxGBs: 13.9, PCIeTxGBs: 13.4, Jitter: true},
-			{Node: "h200-eu-01", UUID: "GPU-eks-eu1-3", Index: "3", Model: "NVIDIA H200", Util: 82, MemUsedMiB: 130800, MemFreeMiB: 13584, Temp: 87, Power: 590, Namespace: "training", Pod: "pytorch-fsdp-train-0", WindowMax: 95, WindowCount: 40, ThermalViolation: 142500, HasProf: true, SMActive: 0.74, TensorActive: 0.65, DRAMActive: 0.61, NVLinkRxGBs: 192, NVLinkTxGBs: 188, PCIeRxGBs: 11.2, PCIeTxGBs: 10.6, Jitter: true},
+			{
+				Node: nodeH200EU01, UUID: "GPU-eks-eu1-0", Index: "0", Model: modelH200,
+				Util: 95, MemUsedMiB: 132000, MemFreeMiB: 12384, Temp: 72, Power: 660,
+				Namespace: nsTraining, Pod: podPyTorchFSDP0, WindowMax: 98, WindowCount: 40,
+				HasProf: true, SMActive: 0.92, TensorActive: 0.84, DRAMActive: 0.72,
+				NVLinkRxGBs: 248, NVLinkTxGBs: 244, PCIeRxGBs: 14.2, PCIeTxGBs: 13.8, Jitter: true,
+			},
+			{
+				Node: nodeH200EU01, UUID: "GPU-eks-eu1-1", Index: "1", Model: modelH200,
+				Util: 96, MemUsedMiB: 133200, MemFreeMiB: 11184, Temp: 74, Power: 670,
+				Namespace: nsTraining, Pod: podPyTorchFSDP0, WindowMax: 99, WindowCount: 40,
+				HasProf: true, SMActive: 0.93, TensorActive: 0.85, DRAMActive: 0.74,
+				NVLinkRxGBs: 254, NVLinkTxGBs: 250, PCIeRxGBs: 14.8, PCIeTxGBs: 14.1, Jitter: true,
+			},
+			{
+				Node: nodeH200EU01, UUID: "GPU-eks-eu1-2", Index: "2", Model: modelH200,
+				Util: 94, MemUsedMiB: 131500, MemFreeMiB: 12884, Temp: 73, Power: 655,
+				Namespace: nsTraining, Pod: podPyTorchFSDP0, WindowMax: 97, WindowCount: 40,
+				HasProf: true, SMActive: 0.91, TensorActive: 0.83, DRAMActive: 0.71,
+				NVLinkRxGBs: 245, NVLinkTxGBs: 241, PCIeRxGBs: 13.9, PCIeTxGBs: 13.4, Jitter: true,
+			},
+			{
+				Node: nodeH200EU01, UUID: "GPU-eks-eu1-3", Index: "3", Model: modelH200,
+				Util: 82, MemUsedMiB: 130800, MemFreeMiB: 13584, Temp: 87, Power: 590,
+				Namespace: nsTraining, Pod: podPyTorchFSDP0, WindowMax: 95, WindowCount: 40,
+				ThermalViolation: 142500, HasProf: true, SMActive: 0.74, TensorActive: 0.65, DRAMActive: 0.61,
+				NVLinkRxGBs: 192, NVLinkTxGBs: 188, PCIeRxGBs: 11.2, PCIeTxGBs: 10.6, Jitter: true,
+			},
 		},
 	}
 	c.SetPrometheus(promNS, promSvc, exp.Answer)
@@ -620,7 +760,7 @@ func writeKubeconfig(path string, clusters []*fakecluster.Cluster) error {
 		cfg.Contexts[c.Name()] = &api.Context{
 			Cluster:   c.Name(),
 			AuthInfo:  "sim-user",
-			Namespace: "default",
+			Namespace: nsDefault,
 		}
 		if cfg.CurrentContext == "" {
 			cfg.CurrentContext = c.Name()
@@ -694,13 +834,18 @@ func printBanner(kubeconfigPath, k9sConfigDir string, clusters []*fakecluster.Cl
 }
 
 func main() {
-	if err := os.RemoveAll(simDir); err != nil {
-		fmt.Fprintf(os.Stderr, "gpu-sim: unable to reset %s: %v\n", simDir, err)
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "gpu-sim: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func run() error {
+	if err := os.RemoveAll(simDir); err != nil {
+		return fmt.Errorf("unable to reset %s: %w", simDir, err)
+	}
 	if err := os.MkdirAll(simDir, 0o750); err != nil {
-		fmt.Fprintf(os.Stderr, "gpu-sim: unable to create %s: %v\n", simDir, err)
-		os.Exit(1)
+		return fmt.Errorf("unable to create %s: %w", simDir, err)
 	}
 
 	tb := &simTB{dir: simDir}
@@ -724,15 +869,13 @@ func main() {
 
 	kubeconfigPath := filepath.Join(simDir, "kubeconfig")
 	if err := writeKubeconfig(kubeconfigPath, clusters); err != nil {
-		fmt.Fprintf(os.Stderr, "gpu-sim: unable to write kubeconfig: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("unable to write kubeconfig: %w", err)
 	}
 
 	k9sConfigDir := filepath.Join(simDir, "k9s")
 	k9sConfigPath := filepath.Join(k9sConfigDir, "config.yaml")
 	if err := writeK9sConfig(k9sConfigPath, clusters); err != nil {
-		fmt.Fprintf(os.Stderr, "gpu-sim: unable to write k9s config: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("unable to write k9s config: %w", err)
 	}
 
 	printBanner(kubeconfigPath, k9sConfigDir, clusters)
@@ -742,4 +885,5 @@ func main() {
 	<-ctx.Done()
 
 	fmt.Println("\nShutting down gpu-sim and cleaning up", simDir, "...")
+	return nil
 }

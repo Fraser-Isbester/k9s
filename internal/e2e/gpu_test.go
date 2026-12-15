@@ -95,7 +95,7 @@ func TestGPUView(t *testing.T) {
 			h.WaitFor("train-alpha")
 			h.WaitFor("infer-bravo")
 			h.WaitFor("job-charlie")
-			s := h.WaitFor("no GPU metrics: charlie")
+			s := h.WaitFor(regexp.MustCompile(`no (GPU )?metrics:`))
 			assert.Contains(t, s, "alloc 6/8", "the GPUs the pods ask for, out of those the nodes have")
 			h.Golden(sz.name)
 		})

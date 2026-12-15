@@ -202,6 +202,7 @@ func detectVendorAndAccelerator(lbls map[string]string, allocatable map[string]i
 
 	// Infer vendor from labels if not already set from allocatable resources.
 	if vendor == "" {
+		lowAccel := strings.ToLower(accel)
 		switch {
 		case lbls["nvidia.com/gpu.product"] != "" || lbls["nvidia.com/gpu.clique"] != "" || lbls["nvidia.com/imex-domain"] != "":
 			vendor = VendorNVIDIA
@@ -211,13 +212,16 @@ func detectVendorAndAccelerator(lbls map[string]string, allocatable map[string]i
 			vendor = VendorAMD
 		case lbls["habana.ai/gaudi.type"] != "":
 			vendor = VendorHabana
-		case strings.Contains(strings.ToLower(accel), "nvidia") || strings.Contains(strings.ToLower(accel), "h100") || strings.Contains(strings.ToLower(accel), "b200") || strings.Contains(strings.ToLower(accel), "a100"):
+		case strings.Contains(lowAccel, "nvidia") ||
+			strings.Contains(lowAccel, "h100") ||
+			strings.Contains(lowAccel, "b200") ||
+			strings.Contains(lowAccel, "a100"):
 			vendor = VendorNVIDIA
-		case strings.Contains(strings.ToLower(accel), "tpu"):
+		case strings.Contains(lowAccel, "tpu"):
 			vendor = VendorGoogle
-		case strings.Contains(strings.ToLower(accel), "mi300") || strings.Contains(strings.ToLower(accel), "amd"):
+		case strings.Contains(lowAccel, "mi300") || strings.Contains(lowAccel, "amd"):
 			vendor = VendorAMD
-		case strings.Contains(strings.ToLower(accel), "gaudi"):
+		case strings.Contains(lowAccel, "gaudi"):
 			vendor = VendorHabana
 		}
 	}

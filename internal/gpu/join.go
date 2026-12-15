@@ -117,27 +117,49 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 		nodeByName[nodes[i].Name] = &nodes[i]
 	}
 	idx := count.NewIndex(names)
-	topoOf := func(nodeName string) TopologyDomain {
-		n, ok := nodeByName[nodeName]
-		if !ok {
-			return TopologyDomain{Kind: TopologyUnknown}
-		}
-		if n.Topology.Kind != "" && n.Topology.Kind != TopologyUnknown {
-			return n.Topology
-		}
-		if len(n.Labels) > 0 {
-			return DetectTopologyDomain(n.Labels, nil)
-		}
-		if n.Topology.Kind != "" {
-			return n.Topology
-		}
-
-		return TopologyDomain{Kind: TopologyUnknown}
-	}
-
-	out := make([]Device, 0, len(devs))
 	seen := make(map[string]int, len(nodes))
 	held := make(map[string]int)
+
+	out := joinReportedDevices(devs, idx, nodeByName, byName, seen, held, spec, now)
+	out = appendMissingDevices(out, nodes, nodeByName, byNode, seen, held)
+
+	slices.SortStableFunc(out, func(a, b Device) int { return compareDevices(&a, &b) })
+	MarkStragglers(out)
+	for i := range out {
+		out[i].Diagnosis = Diagnose(&out[i])
+	}
+
+	return out
+}
+
+func nodeTopology(nodeByName map[string]*Node, nodeName string) TopologyDomain {
+	n, ok := nodeByName[nodeName]
+	if !ok {
+		return TopologyDomain{Kind: TopologyUnknown}
+	}
+	if n.Topology.Kind != "" && n.Topology.Kind != TopologyUnknown {
+		return n.Topology
+	}
+	if len(n.Labels) > 0 {
+		return DetectTopologyDomain(n.Labels, nil)
+	}
+	if n.Topology.Kind != "" {
+		return n.Topology
+	}
+
+	return TopologyDomain{Kind: TopologyUnknown}
+}
+
+func joinReportedDevices(
+	devs []client.GPUDevice,
+	idx *count.Index,
+	nodeByName map[string]*Node,
+	byName map[string]*Pod,
+	seen, held map[string]int,
+	spec *client.GPUSpec,
+	now time.Time,
+) []Device {
+	out := make([]Device, 0, len(devs))
 	for i := range devs {
 		d := Device{GPUDevice: devs[i], NodeName: idx.Match(devs[i].Node)}
 		if len(d.Faults) == 0 {
@@ -145,7 +167,7 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 		}
 		if d.NodeName != "" {
 			seen[d.NodeName]++
-			d.Topology = topoOf(d.NodeName)
+			d.Topology = nodeTopology(nodeByName, d.NodeName)
 		} else {
 			d.Topology = TopologyDomain{Kind: TopologyUnknown}
 		}
@@ -176,6 +198,16 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 		out = append(out, d)
 	}
 
+	return out
+}
+
+func appendMissingDevices(
+	out []Device,
+	nodes []Node,
+	nodeByName map[string]*Node,
+	byNode map[string][]*Pod,
+	seen, held map[string]int,
+) []Device {
 	for i := range nodes {
 		n := &nodes[i]
 		missing := n.GPUs - seen[n.Name]
@@ -188,7 +220,7 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 				wants = append(wants, p)
 			}
 		}
-		topo := topoOf(n.Name)
+		topo := nodeTopology(nodeByName, n.Name)
 		for k := range missing {
 			d := Device{NodeName: n.Name, AllocOnly: true, Seq: k, Idle: IdleUnknown, Topology: topo}
 			d.Node = n.Name
@@ -205,30 +237,25 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 		}
 	}
 
-	slices.SortStableFunc(out, func(a, b Device) int {
-		if c := sortorder.NaturalCompare(a.Node, b.Node); c != 0 {
-			return c
-		}
-		if a.AllocOnly != b.AllocOnly {
-			if a.AllocOnly {
-				return 1
-			}
+	return out
+}
 
-			return -1
-		}
-		if c := sortorder.NaturalCompare(a.Index, b.Index); c != 0 {
-			return c
+func compareDevices(a, b *Device) int {
+	if c := sortorder.NaturalCompare(a.Node, b.Node); c != 0 {
+		return c
+	}
+	if a.AllocOnly != b.AllocOnly {
+		if a.AllocOnly {
+			return 1
 		}
 
-		return cmp.Or(sortorder.NaturalCompare(a.Instance, b.Instance), cmp.Compare(a.Seq, b.Seq))
-	})
-
-	MarkStragglers(out)
-	for i := range out {
-		out[i].Diagnosis = Diagnose(&out[i])
+		return -1
+	}
+	if c := sortorder.NaturalCompare(a.Index, b.Index); c != 0 {
+		return c
 	}
 
-	return out
+	return cmp.Or(sortorder.NaturalCompare(a.Instance, b.Instance), cmp.Compare(a.Seq, b.Seq))
 }
 
 // holdersOf returns the pods that hold a device, as verified: the one that

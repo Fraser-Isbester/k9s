@@ -21,6 +21,16 @@ const (
 	QueryKindRange   = "range"
 )
 
+const (
+	metricKVCacheUsage = "kv_cache_usage"
+	metricWaitingQueue = "waiting_queue"
+	metricTTFTP99      = "ttft_p99"
+	unitRatio          = "ratio"
+	unitRequests       = "requests"
+	kwBy               = "by"
+	kwWithout          = "without"
+)
+
 // MetricQuery is one declarative PromQL query inside an InferencePack.
 type MetricQuery struct {
 	Name string
@@ -43,14 +53,14 @@ func VLLMPack() InferencePack {
 		ModelLabel: "model_name",
 		Metrics: []MetricQuery{
 			{
-				Name: "kv_cache_usage",
-				Unit: "ratio",
+				Name: metricKVCacheUsage,
+				Unit: unitRatio,
 				Expr: "vllm:gpu_cache_usage_perc",
 				Kind: QueryKindInstant,
 			},
 			{
-				Name: "waiting_queue",
-				Unit: "requests",
+				Name: metricWaitingQueue,
+				Unit: unitRequests,
 				Expr: "vllm:num_requests_waiting",
 				Kind: QueryKindInstant,
 			},
@@ -61,7 +71,7 @@ func VLLMPack() InferencePack {
 				Kind: QueryKindInstant,
 			},
 			{
-				Name: "ttft_p99",
+				Name: metricTTFTP99,
 				Unit: "s",
 				Expr: "histogram_quantile(0.99, sum by (le, namespace, model_name) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
 				Kind: QueryKindInstant,
@@ -89,19 +99,19 @@ func SGLangPack() InferencePack {
 		ModelLabel: "model_name",
 		Metrics: []MetricQuery{
 			{
-				Name: "kv_cache_usage",
-				Unit: "ratio",
+				Name: metricKVCacheUsage,
+				Unit: unitRatio,
 				Expr: "sglang:token_usage",
 				Kind: QueryKindInstant,
 			},
 			{
-				Name: "waiting_queue",
-				Unit: "requests",
+				Name: metricWaitingQueue,
+				Unit: unitRequests,
 				Expr: "sglang:num_queue_reqs",
 				Kind: QueryKindInstant,
 			},
 			{
-				Name: "ttft_p99",
+				Name: metricTTFTP99,
 				Unit: "s",
 				Expr: "histogram_quantile(0.99, sum by (le, namespace, model_name) (rate(sglang:time_to_first_token_seconds_bucket[5m])))",
 				Kind: QueryKindInstant,
@@ -129,19 +139,19 @@ func TRTLLMPack() InferencePack {
 		ModelLabel: "model",
 		Metrics: []MetricQuery{
 			{
-				Name: "kv_cache_usage",
-				Unit: "ratio",
+				Name: metricKVCacheUsage,
+				Unit: unitRatio,
 				Expr: "nv_trt_llm_kv_cache_utilization",
 				Kind: QueryKindInstant,
 			},
 			{
-				Name: "waiting_queue",
-				Unit: "requests",
+				Name: metricWaitingQueue,
+				Unit: unitRequests,
 				Expr: "nv_trt_llm_request_queue_size",
 				Kind: QueryKindInstant,
 			},
 			{
-				Name: "ttft_p99",
+				Name: metricTTFTP99,
 				Unit: "s",
 				Expr: "histogram_quantile(0.99, sum by (le, namespace, model) (rate(nv_trt_llm_time_to_first_token_seconds_bucket[5m])))",
 				Kind: QueryKindInstant,
@@ -294,7 +304,7 @@ func (s *scopeRewriter) copySpace() {
 	s.out.WriteString(s.q[start:s.i])
 }
 
-func (s *scopeRewriter) peek() (byte, int) {
+func (s *scopeRewriter) peek() (ch byte, pos int) {
 	j := s.i
 	for j < len(s.q) {
 		switch c := s.q[j]; {
@@ -316,7 +326,7 @@ func (s *scopeRewriter) peek() (byte, int) {
 
 func (s *scopeRewriter) aggregatesAt(pos int) bool {
 	rest := strings.ToLower(s.q[pos:])
-	for _, kw := range []string{"by", "without"} {
+	for _, kw := range []string{kwBy, kwWithout} {
 		if strings.HasPrefix(rest, kw) && strings.HasPrefix(strings.TrimLeft(rest[len(kw):], " \t\n\r"), "(") {
 			return true
 		}
@@ -343,7 +353,7 @@ func (s *scopeRewriter) rewriteWord() error {
 			s.operand, s.cmp = true, false
 			return nil
 		}
-	case "by", "without", "on", "ignoring", "group_left", "group_right":
+	case kwBy, kwWithout, "on", "ignoring", "group_left", "group_right":
 		if next == '(' {
 			s.out.WriteString(w)
 			s.copySpace()

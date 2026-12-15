@@ -352,7 +352,7 @@ func readTools() []*tool {
 				if len(a.Clusters) > 0 {
 					return "fleet metrics", strings.Join(a.Clusters, ", ")
 				}
-				return "fleet metrics", "all"
+				return "fleet metrics", scopeAll
 			},
 			read: readFleetMetrics,
 		},
@@ -363,12 +363,12 @@ func readTools() []*tool {
 			props: props{
 				argClusters:  sStrs(`Optional context names of clusters to check, or ["*"] for all fleet clusters. Default ["*"].`, 1),
 				argNamespace: sStr("Optional namespace for namespaced RBAC checks. Blank checks cluster-wide."),
-				"profile":    sEnum("Capability profile to check. Default all.", "all", "read", "debug", "remediate", "telemetry"),
+				"profile":    sEnum("Capability profile to check. Default all.", scopeAll, "read", "debug", "remediate", "telemetry"),
 			},
 			describe: func(a *args) (string, string) {
 				p := a.Profile
 				if p == "" {
-					p = "all"
+					p = scopeAll
 				}
 				if len(a.Clusters) > 0 {
 					return "check permissions", p + " on " + strings.Join(a.Clusters, ", ")
@@ -389,12 +389,12 @@ func readTools() []*tool {
 			},
 			describe: func(a *args) (string, string) {
 				if a.Cluster != "" {
-					return "gpu summary", a.Cluster
+					return labelGPUSummary, a.Cluster
 				}
 				if len(a.Clusters) > 0 {
-					return "gpu summary", strings.Join(a.Clusters, ", ")
+					return labelGPUSummary, strings.Join(a.Clusters, ", ")
 				}
-				return "gpu summary", "all"
+				return labelGPUSummary, scopeAll
 			},
 			read: readGPUSummary,
 		},
@@ -418,12 +418,12 @@ func readTools() []*tool {
 					eng = "auto"
 				}
 				if a.Cluster != "" {
-					return "inference metrics", eng + " on " + a.Cluster
+					return labelInferenceMetrics, eng + " on " + a.Cluster
 				}
 				if len(a.Clusters) > 0 {
-					return "inference metrics", eng + " on " + strings.Join(a.Clusters, ", ")
+					return labelInferenceMetrics, eng + " on " + strings.Join(a.Clusters, ", ")
 				}
-				return "inference metrics", eng + " on all"
+				return labelInferenceMetrics, eng + " on all"
 			},
 			read: readInferenceMetrics,
 		},

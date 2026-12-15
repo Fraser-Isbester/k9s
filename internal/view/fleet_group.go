@@ -159,7 +159,7 @@ func firstGroupRow(ids []string) (string, bool) {
 // fares and where is never left out. The wide columns that name the clusters are
 // not here, the user asked for them.
 var groupDropOrder = []string{
-	"EXTERNAL-IP", "CLUSTER-IP", "AVAILABLE", "UP-TO-DATE", "CURRENT", "VS", "AGE",
+	"EXTERNAL-IP", "CLUSTER-IP", "AVAILABLE", "UP-TO-DATE", "CURRENT", "VS", ageCol,
 }
 
 // groupFit is which columns of a table of groups are left out to fit the screen.

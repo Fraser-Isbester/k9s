@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func sampleDetailEntry() (*render.GPUEntry, []*render.GPUEntry) {
+func sampleDetailEntry() (entry *render.GPUEntry, peers []*render.GPUEntry) {
 	e := &render.GPUEntry{
 		Name: "nvl72-east", Cluster: "nvl72-east", Fleet: true,
 		Node: "gb200-01", Index: "0", Model: "GB200",

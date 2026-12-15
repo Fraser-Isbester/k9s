@@ -74,7 +74,7 @@ func Summarize(invs ...Inventory) Summary {
 }
 
 // AvgUtil returns the mean utilization of the devices it is known of.
-func (s Summary) AvgUtil() (float64, bool) {
+func (s *Summary) AvgUtil() (float64, bool) {
 	if s.Measured == 0 {
 		return 0, false
 	}
@@ -86,7 +86,7 @@ func (s Summary) AvgUtil() (float64, bool) {
 // When there are no GPUs it returns "no GPUs". When GPUs exist but no metrics
 // have been measured it omits "util n/a" / "idle n/a" noise and shows
 // "alloc X/Y · no metrics" (plus any faults, stragglers, or zombies).
-func (s Summary) Text() string {
+func (s *Summary) Text() string {
 	if s.Total == 0 {
 		return "no GPUs"
 	}

@@ -20,6 +20,13 @@ import (
 	"github.com/derailed/k9s/internal/gpu"
 )
 
+const (
+	scopeAll               = "all"
+	labelGPUSummary        = "gpu summary"
+	labelInferenceMetrics  = "inference metrics"
+	errClusterNotConnected = "cluster is not connected"
+)
+
 type gpuDomainResult struct {
 	Domain      string   `json:"domain"`
 	Kind        string   `json:"kind"`
@@ -111,7 +118,7 @@ func (r *Registry) summarizeClusterGPUs(ctx context.Context, sess *fleet.Session
 		return res
 	}
 	if sess.Factory() == nil {
-		res.Error = "cluster is not connected"
+		res.Error = errClusterNotConnected
 		return res
 	}
 
@@ -149,7 +156,9 @@ func (r *Registry) summarizeClusterGPUs(ctx context.Context, sess *fleet.Session
 	res.Faults = sum.Faults
 	res.Stragglers = sum.Stragglers
 
-	for _, ds := range gpu.SummarizeDomains(inv.Devices) {
+	domains := gpu.SummarizeDomains(inv.Devices)
+	for i := range domains {
+		ds := &domains[i]
 		if onlyIssues && ds.Faults == 0 && ds.Stragglers == 0 && ds.Zombies == 0 {
 			continue
 		}
@@ -329,7 +338,7 @@ func (r *Registry) queryClusterInference(
 	}
 
 	if sess.Conn() == nil {
-		res.Error = "cluster is not connected"
+		res.Error = errClusterNotConnected
 		return res
 	}
 
@@ -387,8 +396,8 @@ func evalPackWithClient(
 	hasData := false
 	for _, mq := range queries {
 		if scope != "" {
-			if err := prom.Scoped(mq.Expr, scope); err != nil {
-				return inferenceEngineResult{}, false, err
+			if serr := prom.Scoped(mq.Expr, scope); serr != nil {
+				return inferenceEngineResult{}, false, serr
 			}
 		}
 		mr := inferenceMetricResult{
@@ -427,8 +436,8 @@ func evalPackWithMetricsServer(
 	exprs := make([]string, len(queries))
 	for i, mq := range queries {
 		if scope != "" {
-			if err := prom.Scoped(mq.Expr, scope); err != nil {
-				return inferenceEngineResult{}, false, err
+			if serr := prom.Scoped(mq.Expr, scope); serr != nil {
+				return inferenceEngineResult{}, false, serr
 			}
 		}
 		exprs[i] = mq.Expr

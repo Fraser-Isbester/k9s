@@ -83,8 +83,8 @@ func (g *GPU) Init(ctx context.Context) error {
 // table is wider than the screen. Narrow terminals still keep SM%, DRAM%,
 // WORKLOADS, and FAULTS.
 var (
-	gpuDropOrder       = []string{"POWER", "MODEL", "TENSOR%", "TOPOLOGY", "TEMP", "AGE", "HBM"}
-	gpuDomainDropOrder = []string{"POWER", "MODEL", "TENSOR%", "TEMP", "AGE", "HBM"}
+	gpuDropOrder       = []string{"POWER", "MODEL", "TENSOR%", "TOPOLOGY", "TEMP", ageCol, "HBM"}
+	gpuDomainDropOrder = []string{"POWER", "MODEL", "TENSOR%", "TEMP", ageCol, "HBM"}
 )
 
 // fit leaves out the columns that don't fit the width of the table, the least
@@ -347,7 +347,7 @@ func (g *GPU) enter(app *App, _ ui.Tabular, _ *client.GVR, path string) {
 
 // lookupDevice returns the GPUEntry matching row path and all peers sharing
 // the same cluster and topology domain.
-func (*GPU) lookupDevice(app *App, path string) (*render.GPUEntry, []*render.GPUEntry) {
+func (*GPU) lookupDevice(app *App, path string) (target *render.GPUEntry, peers []*render.GPUEntry) {
 	ctx := gpu.WithEnv(context.Background(), app.gpuEnv())
 	ctx = gpu.WithOpts(ctx, &gpu.Opts{})
 	oo, err := (&gpu.Devices{}).List(ctx, "")
@@ -355,10 +355,7 @@ func (*GPU) lookupDevice(app *App, path string) (*render.GPUEntry, []*render.GPU
 		return nil, nil
 	}
 
-	var (
-		all    = make([]*render.GPUEntry, 0, len(oo))
-		target *render.GPUEntry
-	)
+	all := make([]*render.GPUEntry, 0, len(oo))
 	for _, o := range oo {
 		e, ok := o.(*render.GPUEntry)
 		if !ok {
@@ -373,7 +370,6 @@ func (*GPU) lookupDevice(app *App, path string) (*render.GPUEntry, []*render.GPU
 		return nil, nil
 	}
 
-	var peers []*render.GPUEntry
 	if target.Topology != "" {
 		for _, e := range all {
 			if e.Name == target.Name && e.Topology == target.Topology {

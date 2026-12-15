@@ -156,7 +156,7 @@ func (r *Registry) queryClusterProm(
 	}
 
 	if sess.Conn() == nil {
-		res.Error = "cluster is not connected"
+		res.Error = errClusterNotConnected
 		return res
 	}
 

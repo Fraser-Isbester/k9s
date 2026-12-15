@@ -136,7 +136,7 @@ func (s *scopeScan) word() error {
 			s.operand, s.cmp = true, false
 			return nil
 		}
-	case "by", "without", "on", "ignoring", "group_left", "group_right":
+	case kwBy, kwWithout, "on", "ignoring", "group_left", "group_right":
 		// A list of labels follows, none of which is a selector.
 		if next == '(' {
 			n := strings.IndexByte(s.q[s.i:], ')')
@@ -181,7 +181,7 @@ func (s *scopeScan) word() error {
 // before it is then an aggregation.
 func (s *scopeScan) aggregates() bool {
 	rest := strings.ToLower(s.q[s.i:])
-	for _, kw := range []string{"by", "without"} {
+	for _, kw := range []string{kwBy, kwWithout} {
 		if strings.HasPrefix(rest, kw) && strings.HasPrefix(strings.TrimLeft(rest[len(kw):], " \t\n\r"), "(") {
 			return true
 		}

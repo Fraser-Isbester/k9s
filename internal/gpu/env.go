@@ -128,11 +128,16 @@ type Stats struct {
 }
 
 // Set records a listing.
-func (s *Stats) Set(sum Summary, noSource []string, failed []Failure, l Limits) {
+func (s *Stats) Set(sum *Summary, noSource []string, failed []Failure, l Limits) {
 	s.mx.Lock()
 	defer s.mx.Unlock()
 
-	s.sum, s.noSource, s.failed, s.limits = sum, noSource, failed, l
+	if sum != nil {
+		s.sum = *sum
+	} else {
+		s.sum = Summary{}
+	}
+	s.noSource, s.failed, s.limits = noSource, failed, l
 }
 
 // Snapshot returns the last listing: the summary, the names of the clusters

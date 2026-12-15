@@ -202,7 +202,7 @@ func TestInferenceMetricsHonorsClusterScopeAndRejectsStale(t *testing.T) {
 	mx.Lock()
 	require.NotEmpty(t, seen)
 	for _, q := range seen {
-		assert.NoError(t, prom.Scoped(q, `cluster="east"`), "every query must carry cluster scope: %s", q)
+		require.NoError(t, prom.Scoped(q, `cluster="east"`), "every query must carry cluster scope: %s", q)
 		assert.Contains(t, q, `model="llama3"`)
 	}
 	mx.Unlock()

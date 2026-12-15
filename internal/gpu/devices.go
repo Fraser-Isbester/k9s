@@ -93,7 +93,8 @@ func (*Devices) List(ctx context.Context, _ string) ([]runtime.Object, error) {
 				limits = inv.Limits
 			}
 		}
-		opts.Stats.Set(Summarize(invs...), noSource, failed, limits)
+		sum := Summarize(invs...)
+		opts.Stats.Set(&sum, noSource, failed, limits)
 	}
 
 	return oo, nil
@@ -184,140 +185,185 @@ func shortModel(m string) string {
 	return m
 }
 
+type gpuGroupAcc struct {
+	entry   *render.GPUEntry
+	utilSum float64
+	nUtil   int
+	smSum   float64
+	nSM     int
+	tenSum  float64
+	nTen    int
+	dramSum float64
+	nDRAM   int
+	nodes   map[string]struct{}
+	nss     map[string]struct{}
+	pods    map[string]struct{}
+}
+
+func newGPUGroupAcc(entry *render.GPUEntry) *gpuGroupAcc {
+	return &gpuGroupAcc{
+		entry: entry,
+		nodes: map[string]struct{}{},
+		nss:   map[string]struct{}{},
+		pods:  map[string]struct{}{},
+	}
+}
+
+func (a *gpuGroupAcc) add(d *render.GPUEntry) {
+	g := a.entry
+	g.Devices++
+	if d.Node != "" {
+		a.nodes[d.Node] = struct{}{}
+	}
+	if g.Model != d.Model && d.Model != "" {
+		if g.Model == "" {
+			g.Model = d.Model
+		} else {
+			g.Model = "mixed"
+		}
+	}
+	a.addWorkload(d)
+	a.addFaults(d)
+	a.addMetrics(d)
+}
+
+func (a *gpuGroupAcc) addWorkload(d *render.GPUEntry) {
+	g := a.entry
+	if d.Pod != "" {
+		g.Allocated++
+		a.nss[d.Namespace] = struct{}{}
+		a.pods[d.Namespace+"/"+d.Pod] = struct{}{}
+		for _, fqn := range d.Pods {
+			pns, _ := client.Namespaced(fqn)
+			if pns != "" {
+				a.nss[pns] = struct{}{}
+			}
+			a.pods[fqn] = struct{}{}
+		}
+		g.Namespace, g.Pod = d.Namespace, d.Pod
+	}
+	switch {
+	case d.Idle == render.GPUIdling:
+		g.IdleCount++
+	case d.Idle == render.GPUIdleUnknown && d.Pod != "":
+		g.IdleUnknown++
+	}
+}
+
+func (a *gpuGroupAcc) addFaults(d *render.GPUEntry) {
+	g := a.entry
+	if len(d.Faults) > 0 {
+		g.FaultCount++
+		for _, f := range d.Faults {
+			if !slices.Contains(g.Faults, f) {
+				g.Faults = append(g.Faults, f)
+			}
+		}
+	}
+	if d.Straggler {
+		g.StragglerCount++
+		g.Straggler = true
+	}
+	if d.Zombie {
+		g.ZombieCount++
+		g.Zombie = true
+	}
+}
+
+func (a *gpuGroupAcc) addMetrics(d *render.GPUEntry) {
+	g := a.entry
+	if d.Have&gpuUtil != 0 {
+		a.utilSum += d.Util
+		a.nUtil++
+		g.Have |= gpuUtil
+	}
+	if d.HasSM {
+		a.smSum += d.SMActive
+		a.nSM++
+		g.HasSM = true
+		g.Have |= client.GPUSMActive
+	}
+	if d.HasTensor {
+		a.tenSum += d.TensorActive
+		a.nTen++
+		g.HasTensor = true
+		g.Have |= client.GPUTensorActive
+	}
+	if d.HasDRAM {
+		a.dramSum += d.DRAMActive
+		a.nDRAM++
+		g.HasDRAM = true
+		g.Have |= client.GPUDRAMActive
+	}
+	if d.Have&gpuMem == gpuMem {
+		g.MemUsed += d.MemUsed
+		g.MemTotal += d.MemTotal
+		g.Have |= gpuMem
+	}
+	if d.Have&client.GPUTemp != 0 {
+		g.TempC, g.Have = max(g.TempC, d.TempC), g.Have|client.GPUTemp
+	}
+	if d.Have&client.GPUPower != 0 {
+		g.PowerW, g.Have = g.PowerW+d.PowerW, g.Have|client.GPUPower
+	}
+	// The newest sample: a group is as old as its freshest device, so that
+	// one that stopped reporting does not dim the others.
+	if !d.Sampled.IsZero() && (g.Sampled.IsZero() || d.Sampled.After(g.Sampled)) {
+		g.Sampled, g.Age = d.Sampled, d.Age
+	}
+}
+
+func (a *gpuGroupAcc) finish(includeNodes bool) *render.GPUEntry {
+	g := a.entry
+	if a.nUtil > 0 {
+		g.Util = a.utilSum / float64(a.nUtil)
+	}
+	if a.nSM > 0 {
+		g.SMActive = a.smSum / float64(a.nSM)
+	}
+	if a.nTen > 0 {
+		g.TensorActive = a.tenSum / float64(a.nTen)
+	}
+	if a.nDRAM > 0 {
+		g.DRAMActive = a.dramSum / float64(a.nDRAM)
+	}
+	if includeNodes {
+		g.Nodes = len(a.nodes)
+	}
+	g.Namespaces, g.PodCount = len(a.nss), len(a.pods)
+
+	return g
+}
+
 // groupByNode folds the entries of the devices into one per node, in the order
 // the nodes are first met.
 func groupByNode(devs []*render.GPUEntry) []*render.GPUEntry {
 	type key struct{ cluster, node string }
 	var (
-		order   []key
-		nodes   = map[key]*render.GPUEntry{}
-		utils   = map[key]float64{}
-		nUtil   = map[key]int{}
-		smSum   = map[key]float64{}
-		nSM     = map[key]int{}
-		tenSum  = map[key]float64{}
-		nTen    = map[key]int{}
-		dramSum = map[key]float64{}
-		nDRAM   = map[key]int{}
-		nss     = map[key]map[string]struct{}{}
-		pods    = map[key]map[string]struct{}{}
+		order []key
+		nodes = map[key]*gpuGroupAcc{}
 	)
 	for _, d := range devs {
 		k := key{d.Name, d.Node}
-		g, ok := nodes[k]
+		a, ok := nodes[k]
 		if !ok {
-			g = &render.GPUEntry{
+			a = newGPUGroupAcc(&render.GPUEntry{
 				Name: d.Name, Cluster: d.Cluster, Fleet: d.Fleet,
 				Node: d.Node, Topology: d.Topology, Group: true, Model: d.Model,
-			}
-			nodes[k], nss[k], pods[k] = g, map[string]struct{}{}, map[string]struct{}{}
+			})
+			nodes[k] = a
 			order = append(order, k)
 		}
-		g.Devices++
-		g.NodeUnmatched = g.NodeUnmatched || d.NodeUnmatched
-		if g.Topology == "" && d.Topology != "" {
-			g.Topology = d.Topology
+		a.entry.NodeUnmatched = a.entry.NodeUnmatched || d.NodeUnmatched
+		if a.entry.Topology == "" && d.Topology != "" {
+			a.entry.Topology = d.Topology
 		}
-		if len(d.Faults) > 0 {
-			g.FaultCount++
-			for _, f := range d.Faults {
-				if !slices.Contains(g.Faults, f) {
-					g.Faults = append(g.Faults, f)
-				}
-			}
-		}
-		if d.Straggler {
-			g.StragglerCount++
-			g.Straggler = true
-		}
-		if d.Zombie {
-			g.ZombieCount++
-			g.Zombie = true
-		}
-		if g.Model != d.Model && d.Model != "" {
-			if g.Model == "" {
-				g.Model = d.Model
-			} else {
-				g.Model = "mixed"
-			}
-		}
-		if d.Pod != "" {
-			g.Allocated++
-			nss[k][d.Namespace] = struct{}{}
-			pods[k][d.Namespace+"/"+d.Pod] = struct{}{}
-			for _, fqn := range d.Pods {
-				pns, _ := client.Namespaced(fqn)
-				if pns != "" {
-					nss[k][pns] = struct{}{}
-				}
-				pods[k][fqn] = struct{}{}
-			}
-			g.Namespace, g.Pod = d.Namespace, d.Pod
-		}
-		switch {
-		case d.Idle == render.GPUIdling:
-			g.IdleCount++
-		case d.Idle == render.GPUIdleUnknown && d.Pod != "":
-			g.IdleUnknown++
-		}
-		if d.Have&gpuUtil != 0 {
-			utils[k] += d.Util
-			nUtil[k]++
-			g.Have |= gpuUtil
-		}
-		if d.HasSM {
-			smSum[k] += d.SMActive
-			nSM[k]++
-			g.HasSM = true
-			g.Have |= client.GPUSMActive
-		}
-		if d.HasTensor {
-			tenSum[k] += d.TensorActive
-			nTen[k]++
-			g.HasTensor = true
-			g.Have |= client.GPUTensorActive
-		}
-		if d.HasDRAM {
-			dramSum[k] += d.DRAMActive
-			nDRAM[k]++
-			g.HasDRAM = true
-			g.Have |= client.GPUDRAMActive
-		}
-		if d.Have&gpuMem == gpuMem {
-			g.MemUsed += d.MemUsed
-			g.MemTotal += d.MemTotal
-			g.Have |= gpuMem
-		}
-		if d.Have&client.GPUTemp != 0 {
-			g.TempC, g.Have = max(g.TempC, d.TempC), g.Have|client.GPUTemp
-		}
-		if d.Have&client.GPUPower != 0 {
-			g.PowerW, g.Have = g.PowerW+d.PowerW, g.Have|client.GPUPower
-		}
-		// The newest sample: a node is as old as its freshest device, so that
-		// one that stopped reporting does not dim the others.
-		if !d.Sampled.IsZero() && (g.Sampled.IsZero() || d.Sampled.After(g.Sampled)) {
-			g.Sampled, g.Age = d.Sampled, d.Age
-		}
+		a.add(d)
 	}
 
 	out := make([]*render.GPUEntry, 0, len(order))
 	for _, k := range order {
-		g := nodes[k]
-		if n := nUtil[k]; n > 0 {
-			g.Util = utils[k] / float64(n)
-		}
-		if n := nSM[k]; n > 0 {
-			g.SMActive = smSum[k] / float64(n)
-		}
-		if n := nTen[k]; n > 0 {
-			g.TensorActive = tenSum[k] / float64(n)
-		}
-		if n := nDRAM[k]; n > 0 {
-			g.DRAMActive = dramSum[k] / float64(n)
-		}
-		g.Namespaces, g.PodCount = len(nss[k]), len(pods[k])
-		out = append(out, g)
+		out = append(out, nodes[k].finish(false))
 	}
 
 	return out
@@ -328,19 +374,8 @@ func groupByNode(devs []*render.GPUEntry) []*render.GPUEntry {
 func groupByDomain(devs []*render.GPUEntry) []*render.GPUEntry {
 	type key struct{ cluster, domain string }
 	var (
-		order   []key
-		groups  = map[key]*render.GPUEntry{}
-		utils   = map[key]float64{}
-		nUtil   = map[key]int{}
-		smSum   = map[key]float64{}
-		nSM     = map[key]int{}
-		tenSum  = map[key]float64{}
-		nTen    = map[key]int{}
-		dramSum = map[key]float64{}
-		nDRAM   = map[key]int{}
-		nodes   = map[key]map[string]struct{}{}
-		nss     = map[key]map[string]struct{}{}
-		pods    = map[key]map[string]struct{}{}
+		order  []key
+		groups = map[key]*gpuGroupAcc{}
 	)
 	for _, d := range devs {
 		dom := d.Topology
@@ -348,118 +383,21 @@ func groupByDomain(devs []*render.GPUEntry) []*render.GPUEntry {
 			dom = string(TopologyUnknown)
 		}
 		k := key{d.Name, dom}
-		g, ok := groups[k]
+		a, ok := groups[k]
 		if !ok {
-			g = &render.GPUEntry{
+			a = newGPUGroupAcc(&render.GPUEntry{
 				Name: d.Name, Cluster: d.Cluster, Fleet: d.Fleet,
 				Node: dom, Topology: dom, Group: true, ByDomain: true, Model: d.Model,
-			}
-			groups[k] = g
-			nodes[k], nss[k], pods[k] = map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+			})
+			groups[k] = a
 			order = append(order, k)
 		}
-		g.Devices++
-		if d.Node != "" {
-			nodes[k][d.Node] = struct{}{}
-		}
-		if g.Model != d.Model && d.Model != "" {
-			if g.Model == "" {
-				g.Model = d.Model
-			} else {
-				g.Model = "mixed"
-			}
-		}
-		if d.Pod != "" {
-			g.Allocated++
-			nss[k][d.Namespace] = struct{}{}
-			pods[k][d.Namespace+"/"+d.Pod] = struct{}{}
-			for _, fqn := range d.Pods {
-				pns, _ := client.Namespaced(fqn)
-				if pns != "" {
-					nss[k][pns] = struct{}{}
-				}
-				pods[k][fqn] = struct{}{}
-			}
-			g.Namespace, g.Pod = d.Namespace, d.Pod
-		}
-		switch {
-		case d.Idle == render.GPUIdling:
-			g.IdleCount++
-		case d.Idle == render.GPUIdleUnknown && d.Pod != "":
-			g.IdleUnknown++
-		}
-		if len(d.Faults) > 0 {
-			g.FaultCount++
-			for _, f := range d.Faults {
-				if !slices.Contains(g.Faults, f) {
-					g.Faults = append(g.Faults, f)
-				}
-			}
-		}
-		if d.Straggler {
-			g.StragglerCount++
-			g.Straggler = true
-		}
-		if d.Zombie {
-			g.ZombieCount++
-			g.Zombie = true
-		}
-		if d.Have&gpuUtil != 0 {
-			utils[k] += d.Util
-			nUtil[k]++
-			g.Have |= gpuUtil
-		}
-		if d.HasSM {
-			smSum[k] += d.SMActive
-			nSM[k]++
-			g.HasSM = true
-			g.Have |= client.GPUSMActive
-		}
-		if d.HasTensor {
-			tenSum[k] += d.TensorActive
-			nTen[k]++
-			g.HasTensor = true
-			g.Have |= client.GPUTensorActive
-		}
-		if d.HasDRAM {
-			dramSum[k] += d.DRAMActive
-			nDRAM[k]++
-			g.HasDRAM = true
-			g.Have |= client.GPUDRAMActive
-		}
-		if d.Have&gpuMem == gpuMem {
-			g.MemUsed += d.MemUsed
-			g.MemTotal += d.MemTotal
-			g.Have |= gpuMem
-		}
-		if d.Have&client.GPUTemp != 0 {
-			g.TempC, g.Have = max(g.TempC, d.TempC), g.Have|client.GPUTemp
-		}
-		if d.Have&client.GPUPower != 0 {
-			g.PowerW, g.Have = g.PowerW+d.PowerW, g.Have|client.GPUPower
-		}
-		if !d.Sampled.IsZero() && (g.Sampled.IsZero() || d.Sampled.After(g.Sampled)) {
-			g.Sampled, g.Age = d.Sampled, d.Age
-		}
+		a.add(d)
 	}
 
 	out := make([]*render.GPUEntry, 0, len(order))
 	for _, k := range order {
-		g := groups[k]
-		if n := nUtil[k]; n > 0 {
-			g.Util = utils[k] / float64(n)
-		}
-		if n := nSM[k]; n > 0 {
-			g.SMActive = smSum[k] / float64(n)
-		}
-		if n := nTen[k]; n > 0 {
-			g.TensorActive = tenSum[k] / float64(n)
-		}
-		if n := nDRAM[k]; n > 0 {
-			g.DRAMActive = dramSum[k] / float64(n)
-		}
-		g.Nodes, g.Namespaces, g.PodCount = len(nodes[k]), len(nss[k]), len(pods[k])
-		out = append(out, g)
+		out = append(out, groups[k].finish(true))
 	}
 
 	return out

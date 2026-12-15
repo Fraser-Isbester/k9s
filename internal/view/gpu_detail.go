@@ -26,6 +26,12 @@ const (
 	gpuDetailName  = "GPU Detail"
 	gpuBarWidth    = 20
 	gpuTitleFormat = "[fg:bg:b] %s([hilite:bg:b]%s[fg:bg:-])[fg:bg:-] "
+
+	gpuDetailNA    = "n/a"
+	gpuColorGreen  = "green"
+	gpuColorYellow = "yellow"
+	gpuColorRed    = "red"
+	gpuColorAqua   = "aqua"
 )
 
 var _ model.Component = (*GPUDetail)(nil)
@@ -330,8 +336,16 @@ func (d *GPUDetail) formatBody() string {
 	}
 
 	var b strings.Builder
+	d.writeOverview(&b, e)
+	d.writeEfficiency(&b, e)
+	d.writeHardwareHealth(&b, e)
+	d.writeSharingPods(&b, e)
+	d.writeDomainPeers(&b, e)
 
-	// Overview line
+	return b.String()
+}
+
+func (*GPUDetail) writeOverview(b *strings.Builder, e *render.GPUEntry) {
 	var meta []string
 	meta = append(meta, fmt.Sprintf("[aqua::b]Node:[-:-:-] %s", e.Node))
 	idx := e.Index
@@ -353,8 +367,9 @@ func (d *GPUDetail) formatBody() string {
 	}
 	b.WriteString(strings.Join(meta, "   "))
 	b.WriteString("\n\n")
+}
 
-	// Section 1: Efficiency & Diagnosis
+func (*GPUDetail) writeEfficiency(b *strings.Builder, e *render.GPUEntry) {
 	b.WriteString("[yellow::b]Efficiency & Diagnosis[-:-:-]\n")
 	b.WriteString(formatGaugeLine("SM Active", e.HasSM, e.SMActive, "", "profiling off"))
 	b.WriteString(formatGaugeLine("Tensor Core", e.HasTensor, e.TensorActive, "", "profiling off"))
@@ -374,87 +389,92 @@ func (d *GPUDetail) formatBody() string {
 	if diag == "" {
 		diag = fallbackDiagnosis(e)
 	}
-	b.WriteString(fmt.Sprintf("  %-15s [%s::b]%s[-:-:-]\n\n", "Diagnosis:", diagnosisColor(e, diag), tview.Escape(diag)))
+	fmt.Fprintf(b, "  %-15s [%s::b]%s[-:-:-]\n\n", "Diagnosis:", diagnosisColor(e, diag), tview.Escape(diag))
+}
 
-	// Section 2: Hardware Health & Interconnect
+func (*GPUDetail) writeHardwareHealth(b *strings.Builder, e *render.GPUEntry) {
 	b.WriteString("[yellow::b]Hardware Health & Interconnect[-:-:-]\n")
 	if e.XIDError > 0 {
 		desc := e.XIDDesc
 		if desc == "" {
 			desc = "Hardware error"
 		}
-		b.WriteString(fmt.Sprintf("  %-15s [red::b]XID:%d — %s[-:-:-]\n", "XID:", e.XIDError, tview.Escape(desc)))
+		fmt.Fprintf(b, "  %-15s [red::b]XID:%d — %s[-:-:-]\n", "XID:", e.XIDError, tview.Escape(desc))
 	} else {
-		b.WriteString(fmt.Sprintf("  %-15s [green::]None[-:-:-]\n", "XID:"))
+		fmt.Fprintf(b, "  %-15s [green::]None[-:-:-]\n", "XID:")
 	}
 
 	if e.ECCDBE > 0 {
-		b.WriteString(fmt.Sprintf("  %-15s [red::b]%d uncorrectable[-:-:-]\n", "ECC DBE:", e.ECCDBE))
+		fmt.Fprintf(b, "  %-15s [red::b]%d uncorrectable[-:-:-]\n", "ECC DBE:", e.ECCDBE)
 	} else {
-		b.WriteString(fmt.Sprintf("  %-15s [green::]0[-:-:-]\n", "ECC DBE:"))
+		fmt.Fprintf(b, "  %-15s [green::]0[-:-:-]\n", "ECC DBE:")
 	}
 
 	hasNVLink := e.Have&client.GPUNVLinkBW != 0 || e.NVLinkRxGBs > 0 || e.NVLinkTxGBs > 0
-	nvlinkStr := "[gray::]n/a[-:-:-]"
+	nvlinkStr := "[gray::]" + gpuDetailNA + "[-:-:-]"
 	if hasNVLink {
 		nvlinkStr = fmt.Sprintf("Rx %.1f GB/s · Tx %.1f GB/s", e.NVLinkRxGBs, e.NVLinkTxGBs)
 	}
 	if e.NVLinkErr > 0 {
 		nvlinkStr += fmt.Sprintf("  [red::b](%d errors)[-:-:-]", e.NVLinkErr)
 	}
-	b.WriteString(fmt.Sprintf("  %-15s %s\n", "NVLink:", nvlinkStr))
+	fmt.Fprintf(b, "  %-15s %s\n", "NVLink:", nvlinkStr)
 
 	hasPCIe := e.Have&client.GPUPCIeBW != 0 || e.PCIeRxGBs > 0 || e.PCIeTxGBs > 0
-	pcieStr := "[gray::]n/a[-:-:-]"
+	pcieStr := "[gray::]" + gpuDetailNA + "[-:-:-]"
 	if hasPCIe {
 		pcieStr = fmt.Sprintf("Rx %.1f GB/s · Tx %.1f GB/s", e.PCIeRxGBs, e.PCIeTxGBs)
 	}
-	b.WriteString(fmt.Sprintf("  %-15s %s\n", "PCIe:", pcieStr))
+	fmt.Fprintf(b, "  %-15s %s\n", "PCIe:", pcieStr)
 
-	powerStr := "n/a"
+	powerStr := gpuDetailNA
 	if e.Have&client.GPUPower != 0 {
 		powerStr = fmt.Sprintf("%.0fW", e.PowerW)
 	}
-	tempStr := "n/a"
+	tempStr := gpuDetailNA
 	if e.Have&client.GPUTemp != 0 {
 		tempStr = fmt.Sprintf("%.0f°C", e.TempC)
 	}
-	b.WriteString(fmt.Sprintf("  %-15s %s / %s\n", "Power / Temp:", powerStr, tempStr))
+	fmt.Fprintf(b, "  %-15s %s / %s\n", "Power / Temp:", powerStr, tempStr)
 
 	if isThrottled(e) {
-		b.WriteString(fmt.Sprintf("  %-15s [yellow::b]THROTTLED[-:-:-]\n\n", "Throttle:"))
+		fmt.Fprintf(b, "  %-15s [yellow::b]THROTTLED[-:-:-]\n\n", "Throttle:")
 	} else {
-		b.WriteString(fmt.Sprintf("  %-15s [green::]None[-:-:-]\n\n", "Throttle:"))
+		fmt.Fprintf(b, "  %-15s [green::]None[-:-:-]\n\n", "Throttle:")
 	}
+}
 
-	// Section 3: Interactive Sharing Pods list
+func (d *GPUDetail) writeSharingPods(b *strings.Builder, e *render.GPUEntry) {
 	modeLabel := e.SharingMode
 	if modeLabel == "" {
-		if len(d.pods) == 0 {
+		switch len(d.pods) {
+		case 0:
 			modeLabel = "free"
-		} else if len(d.pods) == 1 {
+		case 1:
 			modeLabel = "exclusive"
-		} else {
+		default:
 			modeLabel = "time-sliced"
 		}
 	}
-	b.WriteString(fmt.Sprintf("[yellow::b]Sharing Pods[-:-:-] (%d · %s)   [gray::]%s[-:-:-]\n", len(d.pods), modeLabel, tview.Escape("[j/k: Select · Enter: Pod · l: Logs · n: Node · Esc: Back]")))
+	hints := tview.Escape("[j/k: Select · Enter: Pod · l: Logs · n: Node · Esc: Back]")
+	fmt.Fprintf(b, "[yellow::b]Sharing Pods[-:-:-] (%d · %s)   [gray::]%s[-:-:-]\n", len(d.pods), modeLabel, hints)
 	if len(d.pods) == 0 {
 		b.WriteString("  [gray::](no pods allocated — GPU is free)[-:-:-]\n")
 	} else {
 		for i, p := range d.pods {
 			if i == d.selIdx {
-				b.WriteString(fmt.Sprintf("  [black:aqua:b] ▶ %s [-:-:-]\n", tview.Escape(p)))
+				fmt.Fprintf(b, "  [black:aqua:b] ▶ %s [-:-:-]\n", tview.Escape(p))
 			} else {
-				b.WriteString(fmt.Sprintf("    %s\n", tview.Escape(p)))
+				fmt.Fprintf(b, "    %s\n", tview.Escape(p))
 			}
 		}
 	}
 	b.WriteString("\n")
+}
 
-	// Section 4: Domain Peers strip
+func (d *GPUDetail) writeDomainPeers(b *strings.Builder, e *render.GPUEntry) {
 	if e.Topology != "" && len(d.peers) > 0 {
-		b.WriteString(fmt.Sprintf("[yellow::b]Domain Peers[-:-:-] (%s)\n  ", tview.Escape(e.Topology)))
+		fmt.Fprintf(b, "[yellow::b]Domain Peers[-:-:-] (%s)\n  ", tview.Escape(e.Topology))
 		items := make([]string, 0, len(d.peers))
 		selfID := e.RowID()
 		for _, p := range d.peers {
@@ -462,11 +482,10 @@ func (d *GPUDetail) formatBody() string {
 		}
 		b.WriteString(strings.Join(items, "  |  "))
 		b.WriteString("\n")
-	} else {
-		b.WriteString("[yellow::b]Domain Peers[-:-:-]\n  [gray::]No topology domain peers detected[-:-:-]\n")
-	}
 
-	return b.String()
+		return
+	}
+	b.WriteString("[yellow::b]Domain Peers[-:-:-]\n  [gray::]No topology domain peers detected[-:-:-]\n")
 }
 
 func detailPods(e *render.GPUEntry) []string {
@@ -489,9 +508,9 @@ func detailPods(e *render.GPUEntry) []string {
 
 func formatGaugeLine(label string, ok bool, pct float64, extra, missing string) string {
 	if !ok {
-		na := "n/a"
+		na := gpuDetailNA
 		if missing != "" {
-			na = fmt.Sprintf("n/a (%s)", missing)
+			na = fmt.Sprintf("%s (%s)", gpuDetailNA, missing)
 		}
 
 		return fmt.Sprintf("  %-15s [gray::]%s  %s[-:-:-]\n", label+":", strings.Repeat("░", gpuBarWidth), na)
@@ -507,11 +526,11 @@ func formatGaugeLine(label string, ok bool, pct float64, extra, missing string) 
 func gaugeColor(pct float64) string {
 	switch {
 	case pct >= 70:
-		return "green"
+		return gpuColorGreen
 	case pct >= 30:
-		return "yellow"
+		return gpuColorYellow
 	default:
-		return "aqua"
+		return gpuColorAqua
 	}
 }
 
@@ -553,13 +572,15 @@ func diagnosisColor(e *render.GPUEntry, diag string) string {
 	lower := strings.ToLower(diag)
 	switch {
 	case e.XIDError > 0 || e.ECCDBE > 0 || e.NVLinkErr > 0 || strings.Contains(lower, "fault"):
-		return "red"
-	case e.Zombie || e.Straggler || isThrottled(e) || strings.Contains(lower, "zombie") || strings.Contains(lower, "straggler") || strings.Contains(lower, "small-batch") || strings.Contains(lower, "throttl"):
-		return "yellow"
+		return gpuColorRed
+	case e.Zombie || e.Straggler || isThrottled(e),
+		strings.Contains(lower, "zombie") || strings.Contains(lower, "straggler"),
+		strings.Contains(lower, "small-batch") || strings.Contains(lower, "throttl"):
+		return gpuColorYellow
 	case strings.Contains(lower, "memory-bw") || strings.Contains(lower, "decode"):
-		return "aqua"
+		return gpuColorAqua
 	case strings.Contains(lower, "compute-bound") || strings.Contains(lower, "healthy"):
-		return "green"
+		return gpuColorGreen
 	default:
 		return "white"
 	}
@@ -575,7 +596,7 @@ func formatPeerCell(p *render.GPUEntry, isSelf bool) string {
 		name = "*" + name
 	}
 
-	sm := "n/a"
+	sm := gpuDetailNA
 	switch {
 	case p.HasSM:
 		sm = fmt.Sprintf("%.0f%%", p.SMActive)
@@ -584,20 +605,20 @@ func formatPeerCell(p *render.GPUEntry, isSelf bool) string {
 	}
 
 	badge := "OK"
-	color := "green"
+	color := gpuColorGreen
 	switch {
 	case len(p.Faults) > 0:
 		badge = strings.Join(p.Faults, ",")
-		color = "red"
+		color = gpuColorRed
 		if badge == "THROTTLE" {
-			color = "yellow"
+			color = gpuColorYellow
 		}
 	case p.Straggler:
 		badge = "STRAGGLER"
-		color = "yellow"
+		color = gpuColorYellow
 	case p.Zombie:
 		badge = "ZOMBIE"
-		color = "yellow"
+		color = gpuColorYellow
 	}
 
 	if isSelf {

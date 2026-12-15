@@ -20,7 +20,7 @@ import (
 
 func TestGPUUXTitleFaultsAndModes(t *testing.T) {
 	v := NewGPU(client.GpuGVR).(*GPU)
-	v.stats.Set(gpu.Summary{
+	v.stats.Set(&gpu.Summary{
 		Alloc:      64,
 		Total:      72,
 		Devices:    72,
@@ -47,11 +47,11 @@ func TestGPUUXTitleFaultsAndModes(t *testing.T) {
 
 	// Zero GPUs: concise "no GPUs" without n/a noise
 	v.setGroupMode(gpuGroupDevices)
-	v.stats.Set(gpu.Summary{}, []string{"c1"}, nil, render.DefaultGPULimits())
+	v.stats.Set(&gpu.Summary{}, []string{"c1"}, nil, render.DefaultGPULimits())
 	assert.Equal(t, "0 · no GPUs", v.titleVariants(0)[0])
 
 	// GPUs present without metrics: omits util/idle n/a noise
-	v.stats.Set(gpu.Summary{Alloc: 2, Total: 4, Faults: 1}, nil, nil, render.DefaultGPULimits())
+	v.stats.Set(&gpu.Summary{Alloc: 2, Total: 4, Faults: 1}, nil, nil, render.DefaultGPULimits())
 	assert.Equal(t, "4 · alloc 2/4 · 1 fault · no metrics", v.titleVariants(4)[0])
 }
 
