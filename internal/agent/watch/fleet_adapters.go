@@ -22,6 +22,17 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+const (
+	resPods         = "pods"
+	resDeployments  = "deployments"
+	resStatefulSets = "statefulsets"
+	resDaemonSets   = "daemonsets"
+	resReplicaSets  = "replicasets"
+	resNodes        = "nodes"
+	resJobs         = "jobs"
+	resCronJobs     = "cronjobs"
+)
+
 var coreEvGVR = client.NewGVR("v1/events")
 
 // resolveSessions returns the target fleet sessions for cluster.
@@ -142,7 +153,7 @@ func (s *fleetK8sEventSource) Subscribe(ctx context.Context, spec *Spec) (<-chan
 			send(K8sEvent{
 				Cluster:   clusterName,
 				Namespace: podNS,
-				Resource:  "pods",
+				Resource:  resPods,
 				Name:      podName,
 				Reason:    "Deleted",
 				Message:   fmt.Sprintf("pod %s/%s deleted", podNS, podName),
@@ -274,22 +285,22 @@ func extractK8sEvent(cluster string, obj runtime.Object) (K8sEvent, bool) {
 
 func normalizeKindToResource(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "pod", "pods":
-		return "pods"
-	case "deployment", "deployments":
-		return "deployments"
-	case "statefulset", "statefulsets":
-		return "statefulsets"
-	case "daemonset", "daemonsets":
-		return "daemonsets"
-	case "replicaset", "replicasets":
-		return "replicasets"
-	case "node", "nodes":
-		return "nodes"
-	case "job", "jobs":
-		return "jobs"
-	case "cronjob", "cronjobs":
-		return "cronjobs"
+	case "pod", resPods:
+		return resPods
+	case "deployment", resDeployments:
+		return resDeployments
+	case "statefulset", resStatefulSets:
+		return resStatefulSets
+	case "daemonset", resDaemonSets:
+		return resDaemonSets
+	case "replicaset", resReplicaSets:
+		return resReplicaSets
+	case "node", resNodes:
+		return resNodes
+	case "job", resJobs:
+		return resJobs
+	case "cronjob", resCronJobs:
+		return resCronJobs
 	case "service", "services":
 		return "services"
 	default:
@@ -328,7 +339,7 @@ func NewFleetK8sConditionChecker(f *fleet.Fleet) K8sConditionChecker {
 	return &fleetK8sConditionChecker{fleet: f}
 }
 
-func (c *fleetK8sConditionChecker) CheckCondition(ctx context.Context, spec *Spec) (bool, string, error) {
+func (c *fleetK8sConditionChecker) CheckCondition(ctx context.Context, spec *Spec) (matched bool, details string, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, "", err
 	}
@@ -391,21 +402,21 @@ func (c *fleetK8sConditionChecker) CheckCondition(ctx context.Context, spec *Spe
 
 func resolveWatchGVR(resource string) *client.GVR {
 	switch strings.ToLower(strings.TrimSpace(resource)) {
-	case "", "pod", "pods", "po":
+	case "", "pod", resPods, "po":
 		return client.PodGVR
-	case "deployment", "deployments", "deploy", "dp":
+	case "deployment", resDeployments, "deploy", "dp":
 		return client.DpGVR
-	case "statefulset", "statefulsets", "sts":
+	case "statefulset", resStatefulSets, "sts":
 		return client.StsGVR
-	case "daemonset", "daemonsets", "ds":
+	case "daemonset", resDaemonSets, "ds":
 		return client.DsGVR
-	case "replicaset", "replicasets", "rs":
+	case "replicaset", resReplicaSets, "rs":
 		return client.RsGVR
-	case "node", "nodes", "no":
+	case "node", resNodes, "no":
 		return client.NodeGVR
-	case "job", "jobs":
+	case "job", resJobs:
 		return client.JobGVR
-	case "cronjob", "cronjobs", "cj":
+	case "cronjob", resCronJobs, "cj":
 		return client.CjGVR
 	case "pvc", "persistentvolumeclaim", "persistentvolumeclaims":
 		return client.PvcGVR
@@ -417,7 +428,7 @@ func resolveWatchGVR(resource string) *client.GVR {
 	}
 }
 
-func checkObjectCondition(obj runtime.Object, spec *Spec, cluster string) (bool, string) {
+func checkObjectCondition(obj runtime.Object, spec *Spec, cluster string) (matched bool, details string) {
 	if obj == nil {
 		return false, ""
 	}
@@ -519,7 +530,7 @@ func NewFleetPromEvaluator(f *fleet.Fleet) PromEvaluator {
 	}
 }
 
-func (p *fleetPromEvaluator) EvalScalar(ctx context.Context, cluster, expr string) (float64, bool, error) {
+func (p *fleetPromEvaluator) EvalScalar(ctx context.Context, cluster, expr string) (val float64, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return 0, false, err
 	}

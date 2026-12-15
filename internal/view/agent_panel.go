@@ -39,18 +39,18 @@ func agentStopHint() string { return tcell.KeyNames[agentStopKey] + " to stop" }
 
 // agentHost is what the panel needs from the application around it.
 type agentHost struct {
-	styles    *config.Styles
-	noIcons   bool
-	cluster   clusterTag
-	flash     func(level model.FlashLevel, msg string)
-	queue     func(f func()) // runs f on the UI goroutine, then redraws
-	leave     func()         // Esc: give the keyboard back to the views
-	hints     func()         // the hints of the panel changed
-	preset    func()         // Ctrl-O
-	auditPath string
-	problem   string            // why there is no conversation
-	fix       string            // what to do about the problem
-	status    string            // what is being done to get a conversation
+	styles     *config.Styles
+	noIcons    bool
+	cluster    clusterTag
+	flash      func(level model.FlashLevel, msg string)
+	queue      func(f func()) // runs f on the UI goroutine, then redraws
+	leave      func()         // Esc: give the keyboard back to the views
+	hints      func()         // the hints of the panel changed
+	preset     func()         // Ctrl-O
+	auditPath  string
+	problem    string            // why there is no conversation
+	fix        string            // what to do about the problem
+	status     string            // what is being done to get a conversation
 	autoMode   func()            // Shift-Tab: auto mode on or off
 	slash      func(string) bool // /cmd in the input box; returns true if handled
 	watchCount func() int        // active background watches
