@@ -39,20 +39,29 @@ func agentStopHint() string { return tcell.KeyNames[agentStopKey] + " to stop" }
 
 // agentHost is what the panel needs from the application around it.
 type agentHost struct {
-	styles    *config.Styles
-	noIcons   bool
-	cluster   clusterTag
-	flash     func(level model.FlashLevel, msg string)
-	queue     func(f func()) // runs f on the UI goroutine, then redraws
-	leave     func()         // Esc: give the keyboard back to the views
-	hints     func()         // the hints of the panel changed
-	preset    func()         // Ctrl-O
-	auditPath string
-	problem   string // why there is no conversation
-	fix       string // what to do about the problem
-	status    string // what is being done to get a conversation
-	autoMode  func() // Shift-Tab: auto mode on or off
-	tickEvery time.Duration
+	styles     *config.Styles
+	noIcons    bool
+	cluster    clusterTag
+	flash      func(level model.FlashLevel, msg string)
+	queue      func(f func()) // runs f on the UI goroutine, then redraws
+	leave      func()         // Esc: give the keyboard back to the views
+	hints      func()         // the hints of the panel changed
+	preset     func()         // Ctrl-O
+	auditPath  string
+	problem    string            // why there is no conversation
+	fix        string            // what to do about the problem
+	status     string            // what is being done to get a conversation
+	autoMode   func()            // Shift-Tab: auto mode on or off
+	newSession func()            // Ctrl-L: spawn a new concurrent session
+	slash      func(string) bool // /cmd in the input box; returns true if handled
+	watchCount func() int        // active background watches
+	tickEvery  time.Duration
+}
+
+type inlineApproval struct {
+	ap           *agent.Approval
+	clusterLabel string
+	answer       chan<- agent.Decision
 }
 
 // agentPanel is the chat with the model: the transcript, a status line and the
@@ -73,14 +82,16 @@ type agentPanel struct {
 	lastFlush time.Time
 	closed    bool
 
-	busy     bool
-	stopping bool
-	expand   bool
-	usage    agent.Usage
-	tools    int
-	info     agent.Info
-	spin     int
-	tickStop chan struct{}
+	busy            bool
+	stopping        bool
+	expand          bool
+	usage           agent.Usage
+	tools           int
+	info            agent.Info
+	spin            int
+	tickStop        chan struct{}
+	pendingApproval *inlineApproval
+	queuedPrompts   []string
 }
 
 func newAgentPanel(h *agentHost, conv agent.Conversation) *agentPanel {
@@ -208,10 +219,15 @@ func (p *agentPanel) apply(ev *agent.Event) {
 		p.setBusy(false)
 		if ev.Stop == agent.StopCanceled {
 			p.host.flash(model.FlashInfo, "agent: stopped")
+		} else if len(p.queuedPrompts) > 0 {
+			next := p.queuedPrompts[0]
+			p.queuedPrompts = p.queuedPrompts[1:]
+			p.submitSystem(next)
 		}
 	case agent.EventReset:
 		p.tr.Reset()
 		p.usage, p.tools = agent.Usage{}, 0
+		p.queuedPrompts = nil
 		p.setBusy(false)
 	case agent.EventInfoChanged:
 		p.info = p.conv.Info()
@@ -286,7 +302,54 @@ func (p *agentPanel) notice(problem, fix, status string) {
 // Conversation returns the conversation the panel shows.
 func (p *agentPanel) Conversation() agent.Conversation { return p.conv }
 
+// setPendingApproval shows an inline approval prompt in the panel instead of a
+// focus-stealing modal dialog.
+func (p *agentPanel) setPendingApproval(ap *agent.Approval, clusterLabel string, answer chan<- agent.Decision) {
+	p.pendingApproval = &inlineApproval{
+		ap:           ap,
+		clusterLabel: clusterLabel,
+		answer:       answer,
+	}
+	if p.host.hints != nil {
+		p.host.hints()
+	}
+}
+
+// clearPendingApproval removes any inline approval prompt.
+func (p *agentPanel) clearPendingApproval() {
+	if p.pendingApproval == nil {
+		return
+	}
+	p.pendingApproval = nil
+	if p.host.hints != nil {
+		p.host.hints()
+	}
+}
+
+func (p *agentPanel) resolvePendingApproval(d agent.Decision) {
+	pa := p.pendingApproval
+	if pa == nil {
+		return
+	}
+	p.pendingApproval = nil
+	if p.host.hints != nil {
+		p.host.hints()
+	}
+	select {
+	case pa.answer <- d:
+	default:
+	}
+}
+
 func (p *agentPanel) submit(text string) {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "/") && p.host.slash != nil {
+		p.in.Remember(text)
+		p.in.Clear()
+		p.host.slash(trimmed)
+
+		return
+	}
 	if p.conv == nil {
 		return
 	}
@@ -303,6 +366,48 @@ func (p *agentPanel) submit(text string) {
 		p.setBusy(true)
 	case errors.Is(err, agent.ErrBusy):
 		p.host.flash(model.FlashWarn, "turn in progress — "+agentStopHint())
+	default:
+		p.host.flash(model.FlashErr, err.Error())
+	}
+}
+
+// addNotice appends a one-line notice to the transcript without touching the
+// user's input draft or triggering a model turn.
+func (p *agentPanel) addNotice(level agent.NoticeLevel, text string) {
+	p.tr.Add(&agent.Entry{
+		Kind:  agent.EntryNotice,
+		Level: level,
+		Text:  text,
+	})
+	p.tr.ScrollEnd()
+}
+
+// queueTriage injects a divider into the transcript and queues a 1-turn triage
+// prompt without clobbering any unsent user input draft or context seed.
+func (p *agentPanel) queueTriage(divider, prompt string) {
+	p.addNotice(agent.NoticeWarn, divider)
+	if p.conv == nil {
+		return
+	}
+	if p.busy {
+		p.queuedPrompts = append(p.queuedPrompts, prompt)
+		return
+	}
+	p.submitSystem(prompt)
+}
+
+// submitSystem submits a background prompt (such as a watch triage wakeup)
+// without clearing the user's unsent input draft or seeded context.
+func (p *agentPanel) submitSystem(prompt string) {
+	if p.conv == nil {
+		return
+	}
+	switch err := p.conv.Submit(prompt); {
+	case err == nil:
+		p.tr.ScrollEnd()
+		p.setBusy(true)
+	case errors.Is(err, agent.ErrBusy):
+		p.queuedPrompts = append(p.queuedPrompts, prompt)
 	default:
 		p.host.flash(model.FlashErr, err.Error())
 	}
@@ -326,6 +431,17 @@ func (p *agentPanel) leave() {
 
 // Hints returns the keys the menu shows while the panel has the focus.
 func (p *agentPanel) Hints() model.MenuHints {
+	if pa := p.pendingApproval; pa != nil {
+		hh := model.MenuHints{
+			{Mnemonic: "y", Description: "Approve", Visible: true},
+		}
+		if pa.ap.CanTrust {
+			hh = append(hh, model.MenuHint{Mnemonic: "a", Description: "Trust Cluster", Visible: true})
+		}
+		hh = append(hh, model.MenuHint{Mnemonic: "n", Description: "Deny", Visible: true})
+
+		return hh
+	}
 	hh := model.MenuHints{
 		{Mnemonic: "Enter", Description: "Send", Visible: true},
 		{Mnemonic: "Esc", Description: "Back", Visible: true},
@@ -360,6 +476,27 @@ func (p *agentPanel) Blur() {
 // InputHandler handles the keys of the panel.
 func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive)) {
 	return p.WrapInputHandler(func(evt *tcell.EventKey, setFocus func(tview.Primitive)) {
+		if pa := p.pendingApproval; pa != nil {
+			switch evt.Key() {
+			case tcell.KeyEscape:
+				p.resolvePendingApproval(agent.Deny)
+				return
+			case tcell.KeyRune:
+				switch evt.Rune() {
+				case 'y', 'Y':
+					p.resolvePendingApproval(agent.ApproveOnce)
+					return
+				case 'a', 'A':
+					if pa.ap.CanTrust {
+						p.resolvePendingApproval(agent.ApproveContext)
+						return
+					}
+				case 'n', 'N':
+					p.resolvePendingApproval(agent.Deny)
+					return
+				}
+			}
+		}
 		switch evt.Key() {
 		case tcell.KeyEscape:
 			p.leave()
@@ -386,7 +523,9 @@ func (p *agentPanel) InputHandler() func(*tcell.EventKey, func(tview.Primitive))
 				p.host.preset()
 			}
 		case tcell.KeyCtrlL:
-			if p.conv != nil {
+			if p.host.newSession != nil {
+				p.host.newSession()
+			} else if p.conv != nil {
 				p.conv.Reset()
 			}
 		case tcell.KeyBacktab:
@@ -410,8 +549,14 @@ func (p *agentPanel) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, f
 			setFocus(p)
 
 			return true, nil
-		case tview.MouseScrollUp, tview.MouseScrollDown:
-			return p.tr.MouseHandler()(action, evt, setFocus)
+		case tview.MouseScrollUp:
+			p.tr.ScrollBy(-3)
+
+			return true, nil
+		case tview.MouseScrollDown:
+			p.tr.ScrollBy(3)
+
+			return true, nil
 		}
 
 		return false, nil
@@ -430,16 +575,44 @@ func (p *agentPanel) Draw(screen tcell.Screen) {
 		return
 	}
 	inH := min(p.in.Rows(w), max(h-2, 1))
-	trH := max(h-inH-1, 0)
+	apH := 0
+	if p.pendingApproval != nil && h-inH-1 >= 2 {
+		apH = 2
+	}
+	trH := max(h-inH-1-apH, 0)
 	if trH > 0 {
 		p.tr.SetRect(x, y, w, trH)
 		p.tr.Draw(screen)
 	}
+	if apH > 0 {
+		p.drawApprovalBanner(screen, x, y+trH, w)
+	}
 	if h > inH {
-		p.drawStatus(screen, x, y+trH, w)
+		p.drawStatus(screen, x, y+trH+apH, w)
 	}
 	p.in.SetRect(x, y+h-inH, w, inH)
 	p.in.Draw(screen)
+}
+
+func (p *agentPanel) drawApprovalBanner(screen tcell.Screen, x, y, w int) {
+	pa := p.pendingApproval
+	if pa == nil || pa.ap == nil {
+		return
+	}
+	th := p.th
+	header := fmt.Sprintf("Approve %s %s", oneLine(ui.PlainText(pa.ap.Action.Verb)), oneLine(ui.PlainText(pa.ap.Action.Object)))
+	if pa.clusterLabel != "" {
+		header += " [" + oneLine(ui.PlainText(pa.clusterLabel)) + "]"
+	}
+	if pa.ap.Summary != "" {
+		header += " — " + oneLine(ui.PlainText(pa.ap.Summary))
+	}
+	choices := "[y] Approve  [n] Deny"
+	if pa.ap.CanTrust {
+		choices = "[y] Approve  [a] Trust cluster  [n] Deny"
+	}
+	printAt(screen, x+1, y, w-2, header, th.waiting)
+	printAt(screen, x+1, y+1, w-2, choices, th.bold)
 }
 
 func (p *agentPanel) placeholder() string {
@@ -471,6 +644,19 @@ func (p *agentPanel) title() string {
 	}
 	if !p.info.WritesEnabled {
 		b.WriteString(" [::d]· read-only[-::-]")
+	}
+	if p.host.watchCount != nil {
+		if n := p.host.watchCount(); n > 0 {
+			unit := "watches"
+			if n == 1 {
+				unit = "watch"
+			}
+			icon := "◉"
+			if p.host.noIcons {
+				icon = "*"
+			}
+			fmt.Fprintf(&b, " [::d]·[-::-] [%s::]%s %d %s[-::-]", hi, icon, n, unit)
+		}
 	}
 	if p.busy {
 		fmt.Fprintf(&b, " [%s::]%s[-::-]", hi, p.frame())
@@ -518,7 +704,7 @@ func (p *agentPanel) state() (text string, st tcell.Style) {
 func toolLabel(t *agent.ToolActivity, h *agentHost) string {
 	s := oneLine(ui.PlainText(t.Action.Verb))
 	if s == "" {
-		s = oneLine(ui.PlainText(t.Tool))
+		s = humanToolName(oneLine(ui.PlainText(t.Tool)))
 	}
 	if t.Action.Cluster != "" {
 		label := t.Action.Cluster

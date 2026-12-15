@@ -69,6 +69,11 @@ var (
 	// GPUs...
 	GpuGVR = NewGVR("gpu")
 
+	// Agent...
+	WatchGVR = NewGVR("watches")
+	PermGVR  = NewGVR("perms")
+	AgentGVR = NewGVR("agents")
+
 	// Helm...
 	HmGVR  = NewGVR("helm")
 	HmhGVR = NewGVR("helm-history")
@@ -98,6 +103,9 @@ var reservedGVRs = sets.New(
 	TrafficGVR,
 	FlowGVR,
 	GpuGVR,
+	WatchGVR,
+	PermGVR,
+	AgentGVR,
 	HlpGVR,
 	QGVR,
 	HmGVR,

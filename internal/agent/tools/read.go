@@ -696,8 +696,8 @@ func readView(cc *callCtx) (*output, error) {
 	}
 	ref := (*agent.RowRef).Text
 	m := map[string]any{
-		argCommand: snap.Command, "resource": snap.GVR, "namespace": snap.Namespace,
-		argCluster: snap.Cluster, "filter": snap.Filter, "labels": snap.Labels,
+		argCommand: snap.Command, argResource: snap.GVR, argNamespace: snap.Namespace,
+		argCluster: snap.Cluster, argFilter: snap.Filter, "labels": snap.Labels,
 	}
 	if snap.Selected != nil {
 		m["selected"] = ref(snap.Selected)
@@ -708,6 +708,9 @@ func readView(cc *callCtx) (*output, error) {
 			marked = append(marked, ref(&snap.Marked[i]))
 		}
 		m["marked"] = marked
+	}
+	if snap.Excerpt != "" {
+		m["excerpt"] = scrubText(snap.Excerpt)
 	}
 	for k, v := range m {
 		if s, ok := v.(string); ok && s == "" {

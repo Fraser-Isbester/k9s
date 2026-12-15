@@ -41,7 +41,7 @@ func (f Fields) Equal(ff Fields) bool {
 	if len(f) != len(ff) {
 		return false
 	}
-	if len(f) == 0 || &f[0] == &ff[0] {
+	if len(f) == 0 || &f[0] == &ff[0] { //nolint:gosec // len(f) == len(ff) > 0 checked above.
 		return true
 	}
 

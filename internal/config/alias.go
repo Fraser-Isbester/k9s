@@ -197,6 +197,9 @@ func (a *Aliases) loadDefaultAliases() {
 	a.declare(client.TrafficGVR, "tf")
 	a.declare(client.FlowGVR, "inbound")
 	a.declare(client.GpuGVR, "gpus")
+	a.declare(client.WatchGVR, "watch")
+	a.declare(client.PermGVR, "perm", "permissions")
+	a.declare(client.AgentGVR, "agent-sessions")
 }
 
 // Save alias to disk.

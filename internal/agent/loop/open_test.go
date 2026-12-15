@@ -156,7 +156,7 @@ func TestOpenRunsTheFleetTools(t *testing.T) {
 	assert.Equal(t, "test-model", info.Model)
 	assert.False(t, info.WritesEnabled)
 	assert.Contains(t, info.Endpoint, "127.0.0.1")
-	assert.Equal(t, 13, info.Tools, "twelve reads and the view, no writes")
+	assert.Equal(t, 14, info.Tools, "thirteen reads and the view, no writes")
 
 	ended := make(chan agent.Event, 1)
 	conv.Subscribe(func(ev agent.Event) {
@@ -301,4 +301,50 @@ func (f currentFleet) Current() *fleet.Session {
 	s, _ := f.Get(f.current)
 
 	return s
+}
+
+func TestSystemPromptTerseOps(t *testing.T) {
+	p := loop.SystemPrompt("")
+	assert.Contains(t, p, "3-5 lines")
+	assert.Contains(t, p, "Lead with the answer")
+	assert.Contains(t, p, "No pleasantries")
+}
+
+type fakeNav struct {
+	got agent.NavTarget
+}
+
+func (f *fakeNav) Navigate(_ context.Context, target *agent.NavTarget) error {
+	f.got = *target
+	return nil
+}
+
+func TestOpenWiresNavigateView(t *testing.T) {
+	cfg := &config.Agent{ //nolint:gosec // test fixture env var name.
+		Provider: "anthropic", Model: "claude-test", BaseURL: "http://127.0.0.1:1",
+		APIKeyEnv: "K9S_TEST_NAV_KEY",
+		AuditLog:  filepath.Join(t.TempDir(), "audit.jsonl"),
+	}
+	t.Setenv("K9S_TEST_NAV_KEY", "test-key")
+
+	nav := &fakeNav{}
+	conv, err := loop.Open(context.Background(), agent.Deps{
+		Config:    cfg,
+		Navigator: nav,
+		Approver:  agenttest.Always(agent.Deny),
+		Source:    "panel",
+	})
+	require.NoError(t, err)
+	defer func() { _ = conv.Close() }()
+
+	// With Navigator set, navigate_view is included in the conversation's tool count.
+	convNoNav, err := loop.Open(context.Background(), agent.Deps{
+		Config:   cfg,
+		Approver: agenttest.Always(agent.Deny),
+		Source:   "panel",
+	})
+	require.NoError(t, err)
+	defer func() { _ = convNoNav.Close() }()
+
+	assert.Equal(t, convNoNav.Info().Tools+1, conv.Info().Tools)
 }

@@ -53,7 +53,7 @@ func (Fleet) ColorerFunc() model1.ColorerFunc {
 				return model1.ErrColor
 			}
 		}
-		if strings.Contains(strings.TrimSpace(re.Row.Fields[0]), "(*)") {
+		if strings.Contains(strings.TrimSpace(re.Row.Fields[0]), activeMarker) {
 			return model1.HighlightColor
 		}
 
@@ -79,7 +79,7 @@ func (Fleet) Render(o any, _ string, r *model1.Row) error {
 
 	name := e.Name
 	if e.Active {
-		name += "(*)"
+		name += activeMarker
 	}
 	members := make([]string, len(e.Contexts))
 	for i, c := range e.Contexts {

@@ -54,10 +54,11 @@ type args struct {
 	Command        []string `json:"command"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
 
-	Query string `json:"query"`
-	Start string `json:"start"`
-	End   string `json:"end"`
-	Step  string `json:"step"`
+	Query   string `json:"query"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+	Step    string `json:"step"`
+	Profile string `json:"profile"`
 }
 
 // tool is a tool of the registry.
@@ -96,6 +97,8 @@ const (
 	argPatch     = "patch"
 	argCommand   = "command"
 	argType      = "type"
+	argFilter    = "filter"
+	argView      = "view"
 
 	keyMetadata = "metadata"
 	colName     = "NAME"
@@ -114,8 +117,10 @@ const (
 	toolDriftDiff    = "drift_diff"
 	toolMesh         = "mesh_identity"
 	toolView         = "current_view"
+	toolNavigate     = "navigate_view"
 	toolPromQuery    = "prom_query"
 	toolFleetMetrics = "fleet_metrics"
+	toolCheckPerms   = "check_permissions"
 	toolApply        = "apply_manifest"
 	toolDelete       = "delete_resource"
 	toolScale        = "scale"
@@ -161,7 +166,7 @@ func readTools() []*tool {
 			desc: "List the resource types a cluster serves (name, short names, API version, namespaced, kind), optionally keeping those matching a text. " +
 				"Use it to find custom resources and the exact resource name.",
 			required:   []string{argCluster},
-			props:      withCluster(props{"filter": sStr("Keep the resources whose name, short name, kind or group contains this text, case-insensitive.")}),
+			props:      withCluster(props{argFilter: sStr("Keep the resources whose name, short name, kind or group contains this text, case-insensitive.")}),
 			describe:   func(a *args) (string, string) { return "api-resources", a.Filter },
 			clusterArg: true,
 			read:       readAPIResources,
@@ -181,10 +186,10 @@ func readTools() []*tool {
 			}),
 			describe: func(a *args) (string, string) {
 				if a.Namespace == "" {
-					return "list", a.Resource + " (all namespaces)"
+					return verbList, a.Resource + " (all namespaces)"
 				}
 
-				return "list", a.Resource + " in " + a.Namespace
+				return verbList, a.Resource + " in " + a.Namespace
 			},
 			clusterArg: true,
 			read:       readList,
@@ -346,10 +351,32 @@ func readTools() []*tool {
 			read: readFleetMetrics,
 		},
 		{
-			name:      toolView,
-			desc:      "Say what the user is looking at in k9s: the resource view, namespace, filter, the selected row and the marked rows.",
+			name: toolCheckPerms,
+			desc: "Run a fast parallel RBAC and telemetry permission preflight across one or more clusters. " +
+				"Checks read, debug, remediate, and telemetry (PromQL/GMP) capabilities and groups identical results into a compact summary.",
+			props: props{
+				argClusters:  sStrs(`Optional context names of clusters to check, or ["*"] for all fleet clusters. Default ["*"].`, 1),
+				argNamespace: sStr("Optional namespace for namespaced RBAC checks. Blank checks cluster-wide."),
+				"profile":    sEnum("Capability profile to check. Default all.", "all", "read", "debug", "remediate", "telemetry"),
+			},
+			describe: func(a *args) (string, string) {
+				p := a.Profile
+				if p == "" {
+					p = "all"
+				}
+				if len(a.Clusters) > 0 {
+					return "check permissions", p + " on " + strings.Join(a.Clusters, ", ")
+				}
+				return "check permissions", p + " on all"
+			},
+			read: readCheckPerms,
+		},
+		{
+			name: toolView,
+			desc: "Say what the user is looking at in k9s: the resource view, namespace, filter, " +
+				"the selected row, marked rows, and any redacted visible excerpt (logs/YAML/describe).",
 			props:     props{},
-			describe:  func(*args) (string, string) { return "view", "" },
+			describe:  func(*args) (string, string) { return argView, "" },
 			needsView: true,
 			read:      readView,
 		},
