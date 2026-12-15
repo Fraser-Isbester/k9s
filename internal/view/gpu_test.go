@@ -107,33 +107,33 @@ func TestGPUView(t *testing.T) {
 
 	busy := rows[pathOf("alpha", "a1|0|ml/train")]
 	require.NotNil(t, busy)
-	assert.Equal(t, []string{"a1", "0", "A100", "96%", "39.1/40Gi", "98%", "70°C", "300W", "ml", "train", "", "alpha", busy[12]}, busy)
+	assert.Equal(t, []string{"a1", "0", "A100", "~96%", "", "", "39.1/40G", "70°C", "300W", "ml/train", "", "", "alpha", busy[13]}, busy)
 
 	idle := rows[pathOf("beta", "b1|0|vision/infer")]
 	require.NotNil(t, idle)
-	assert.Equal(t, "infer", idle[9])
-	assert.Equal(t, "idle", idle[10], "allocated, and under the threshold for the whole window")
+	assert.Equal(t, "vision/infer", idle[9])
+	assert.Equal(t, "ZOMBIE", idle[11], "allocated to a running pod and idle over the window")
 
 	made := rows[pathOf("gamma", "g1|#0|batch/job")]
 	require.NotNil(t, made, "%v", rowIDs(b))
-	assert.Equal(t, []string{"g1", "-", "", "", "", "", "", "", "batch", "job", "n/a", "gamma", "n/a"}, made)
+	assert.Equal(t, []string{"g1", "-", "", "", "", "", "", "", "", "batch/job", "", "", "gamma", "n/a"}, made)
 
 	t.Run("title", func(t *testing.T) {
-		assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · no GPU metrics: gamma", g.countText(6))
+		assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · 1 zombie · no GPU metrics: gamma", g.countText(6))
 	})
 
 	t.Run("busiest first, what is not known last", func(t *testing.T) {
-		var utilCol int
+		var smCol int
 		for c := range b.GetColumnCount() {
-			if strings.Contains(b.GetCell(0, c).Text, "UTIL") {
-				utilCol = c
+			if strings.Contains(b.GetCell(0, c).Text, "SM%") {
+				smCol = c
 			}
 		}
-		var utils []string
+		var sms []string
 		for r := 1; r < b.GetRowCount(); r++ {
-			utils = append(utils, b.GetCell(r, utilCol).Text)
+			sms = append(sms, b.GetCell(r, smCol).Text)
 		}
-		assert.Equal(t, []string{"96%", "55%", "2%", "0%", "n/a", "n/a"}, utils)
+		assert.Equal(t, []string{"~96%", "~55%", "~2%", "~0%", "n/a", "n/a"}, sms)
 	})
 }
 
@@ -149,8 +149,8 @@ func TestGPUViewSingleCluster(t *testing.T) {
 	assert.Equal(t, "NODE", hdr[0].Name, "no cluster column")
 	rows := fieldsOf(b)
 	require.Len(t, rows, 2)
-	assert.Equal(t, []string{"a1", "-", "", "", "", "", "", "", "ml", "train", "n/a", "n/a"}, rows["a1|#0|ml/train"])
-	assert.Equal(t, "2 · alloc 1/2 · util n/a · idle n/a · no GPU metrics source configured", g.countText(2))
+	assert.Equal(t, []string{"a1", "-", "", "", "", "", "", "", "", "ml/train", "", "", "n/a"}, rows["a1|#0|ml/train"])
+	assert.Equal(t, "2 · alloc 1/2 · no GPU metrics source configured", g.countText(2))
 }
 
 func TestGPUViewToggles(t *testing.T) {
@@ -171,13 +171,13 @@ func TestGPUViewToggles(t *testing.T) {
 	rows := fieldsOf(b)
 	a1 := rows[pathOf("alpha", "a1")]
 	require.NotNil(t, a1, "%v", rowIDs(b))
-	assert.Equal(t, []string{"a1", "1/2", "A100", "48%", "39.1/80.1Gi", "49%", "70°C", "350W", "ml", "train", "0 idle", "alpha", a1[12]}, a1)
+	assert.Equal(t, []string{"a1", "1/2", "A100", "~48%", "", "", "39.1/80.1G", "70°C", "350W", "ml/train", "", "", "alpha", a1[13]}, a1)
 	assert.Contains(t, g.countText(3), "3 nodes")
 	g1 := rows[pathOf("gamma", "g1")]
 	assert.Empty(t, g1[3], "a node without numbers shows none")
 }
 
-func TestGPUEnterShowsTheHolderOnItsCluster(t *testing.T) {
+func TestGPUEnterOpensDetailView(t *testing.T) {
 	e := gpuFleet(t)
 	g, b := gpuView(t, e, 6)
 	a := e.app
@@ -186,15 +186,10 @@ func TestGPUEnterShowsTheHolderOnItsCluster(t *testing.T) {
 
 	g.enter(a, nil, nil, path)
 
-	top, ok := a.Content.Top().(ResourceViewer)
+	top, ok := a.Content.Top().(*GPUDetail)
 	require.True(t, ok, "%T", a.Content.Top())
-	assert.Equal(t, "Pod", top.Name())
-	ctx := top.GetContextFn()(context.Background())
-	assert.Equal(t, "beta", ctx.Value(internal.KeyClusterPin), "pinned to the holder's cluster")
-	ns, own := browserOf(t, top).ownNamespace()
-	assert.True(t, own)
-	assert.Equal(t, "vision", ns)
-	assert.Equal(t, `(^|\s)infer(\s|$)`, browserOf(t, top).CmdBuff().GetText())
+	assert.Equal(t, "GPU Detail", top.Name())
+	assert.Equal(t, "vision/infer", top.SelectedPod())
 }
 
 func TestGPUEnterRefuses(t *testing.T) {
@@ -202,15 +197,6 @@ func TestGPUEnterRefuses(t *testing.T) {
 	g, _ := gpuView(t, e, 6)
 	a := e.app
 	before := a.Content.Top()
-
-	t.Run("free device", func(t *testing.T) {
-		g.enter(a, nil, nil, pathOf("alpha", "a1|1|"))
-		assert.Equal(t, before, a.Content.Top())
-		m := nextFlash(t, a)
-		assert.Equal(t, model.FlashWarn, m.Level)
-		assert.Contains(t, m.Text, "a1/1")
-		assert.Contains(t, m.Text, "is not allocated to a pod")
-	})
 
 	t.Run("unknown cluster", func(t *testing.T) {
 		g.enter(a, nil, nil, pathOf("nowhere", "n|0|ml/p"))
@@ -296,7 +282,7 @@ func TestGPURowsAreNotCachedAcrossRefreshes(t *testing.T) {
 	eventually(t, "new numbers", func() bool {
 		loadRows(t, b, 1)
 		f := fieldsOf(b)[id]
-		return len(f) > 3 && f[3] == "11%"
+		return len(f) > 3 && f[3] == "~11%"
 	})
-	assert.Equal(t, "96%", before)
+	assert.Equal(t, "~96%", before)
 }

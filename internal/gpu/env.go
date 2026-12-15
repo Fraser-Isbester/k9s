@@ -91,7 +91,9 @@ func EnvFrom(ctx context.Context) (*Env, bool) {
 type Opts struct {
 	// ByNode lists a row per node rather than per device.
 	ByNode bool
-	// IdleOnly keeps the devices that are allocated and idle, or the nodes that have some.
+	// ByDomain lists a row per topology domain rather than per device or node.
+	ByDomain bool
+	// IdleOnly keeps the devices that are allocated and idle, or the nodes/domains that have some.
 	IdleOnly bool
 	// Stats, if set, is told what the last listing found.
 	Stats *Stats

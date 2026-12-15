@@ -20,6 +20,10 @@ type Node struct {
 	Name string
 	// GPUs is the number of GPUs the node can allocate.
 	GPUs int
+	// Labels are the node's Kubernetes labels (used for topology detection).
+	Labels map[string]string
+	// Topology is the detected accelerator topology domain of the node.
+	Topology TopologyDomain
 }
 
 // Pod is a pod of a cluster that has a node.
@@ -30,6 +34,8 @@ type Pod struct {
 	Started         time.Time
 	// GPUs is the number of GPUs the pod asks for.
 	GPUs int
+	// ResourceClaims lists DRA ResourceClaim names referenced by the pod.
+	ResourceClaims []string
 }
 
 // FQN is the path of the pod.
@@ -59,8 +65,12 @@ type Device struct {
 	// NodeName is the node of the cluster that holds the device, blank if
 	// none goes by the name the exporter gave.
 	NodeName string
-	// Pod is the pod that holds the device, as ns/name, blank if none.
+	// Pod is the primary pod that holds the device, as ns/name, blank if none.
 	Pod string
+	// Pods lists all pods sharing this physical GPU, as ns/name (longest-running first).
+	Pods []string
+	// SharingMode is the detected sharing mode ("exclusive", "time-sliced", "mps", "mig", "free").
+	SharingMode string
 	// Shared is the number of other pods that hold the device.
 	Shared int
 	Idle   IdleState
@@ -68,6 +78,18 @@ type Device struct {
 	AllocOnly bool
 	// Seq tells apart the made up devices of a node.
 	Seq int
+	// Topology is the accelerator topology domain of the device's node.
+	Topology TopologyDomain
+	// IsZombie is true when the device is allocated to a Running pod with
+	// near-zero utilization over the configured idle window.
+	IsZombie bool
+	// IsStraggler is true when the device is an outlier (>2σ below peer mean
+	// or hardware-faulted while domain peers are healthy) within its topology domain.
+	IsStraggler bool
+	// Diagnosis is a concise 0-token bottleneck or health diagnosis for the device.
+	Diagnosis string
+	// ResourceClaims lists DRA ResourceClaim names held by the pod(s) on this device.
+	ResourceClaims []string
 }
 
 // Join makes the devices of a cluster out of what its exporter reports, the
@@ -89,29 +111,68 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 	}
 
 	names := make([]string, len(nodes))
+	nodeByName := make(map[string]*Node, len(nodes))
 	for i := range nodes {
 		names[i] = nodes[i].Name
+		nodeByName[nodes[i].Name] = &nodes[i]
 	}
 	idx := count.NewIndex(names)
+	topoOf := func(nodeName string) TopologyDomain {
+		n, ok := nodeByName[nodeName]
+		if !ok {
+			return TopologyDomain{Kind: TopologyUnknown}
+		}
+		if n.Topology.Kind != "" && n.Topology.Kind != TopologyUnknown {
+			return n.Topology
+		}
+		if len(n.Labels) > 0 {
+			return DetectTopologyDomain(n.Labels, nil)
+		}
+		if n.Topology.Kind != "" {
+			return n.Topology
+		}
+
+		return TopologyDomain{Kind: TopologyUnknown}
+	}
 
 	out := make([]Device, 0, len(devs))
 	seen := make(map[string]int, len(nodes))
 	held := make(map[string]int)
 	for i := range devs {
 		d := Device{GPUDevice: devs[i], NodeName: idx.Match(devs[i].Node)}
+		if len(d.Faults) == 0 {
+			d.Faults = d.ComputeFaults()
+		}
 		if d.NodeName != "" {
 			seen[d.NodeName]++
+			d.Topology = topoOf(d.NodeName)
+		} else {
+			d.Topology = TopologyDomain{Kind: TopologyUnknown}
 		}
 		hh := holdersOf(&d, byName)
 		if len(hh) > 0 {
 			d.Pod, d.Shared = hh[0].FQN(), len(hh)-1
+			d.Pods = make([]string, 0, len(hh))
 			for _, h := range hh {
+				d.Pods = append(d.Pods, h.FQN())
 				held[d.NodeName+"|"+h.FQN()]++
+				for _, rc := range h.ResourceClaims {
+					if !slices.Contains(d.ResourceClaims, rc) {
+						d.ResourceClaims = append(d.ResourceClaims, rc)
+					}
+				}
 			}
+			slices.Sort(d.ResourceClaims)
 			d.Idle = IsIdle(&d.GPUDevice, hh[0], spec, now)
+			d.IsZombie = d.Idle == Idle
 		} else {
 			d.Idle = NotIdle
 		}
+		var nodeLbls map[string]string
+		if n, ok := nodeByName[d.NodeName]; ok {
+			nodeLbls = n.Labels
+		}
+		d.SharingMode = detectSharingMode(&d, nodeLbls)
 		out = append(out, d)
 	}
 
@@ -121,19 +182,24 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 		if missing <= 0 {
 			continue
 		}
-		var wants []string
+		var wants []*Pod
 		for _, p := range sortedPods(byNode[n.Name]) {
 			for range max(p.GPUs-held[n.Name+"|"+p.FQN()], 0) {
-				wants = append(wants, p.FQN())
+				wants = append(wants, p)
 			}
 		}
+		topo := topoOf(n.Name)
 		for k := range missing {
-			d := Device{NodeName: n.Name, AllocOnly: true, Seq: k, Idle: IdleUnknown}
+			d := Device{NodeName: n.Name, AllocOnly: true, Seq: k, Idle: IdleUnknown, Topology: topo}
 			d.Node = n.Name
 			if k < len(wants) {
-				d.Pod = wants[k]
+				d.Pod = wants[k].FQN()
+				d.Pods = []string{d.Pod}
+				d.SharingMode = SharingExclusive
+				d.ResourceClaims = slices.Clone(wants[k].ResourceClaims)
 			} else {
 				d.Idle = NotIdle
+				d.SharingMode = SharingFree
 			}
 			out = append(out, d)
 		}
@@ -156,6 +222,11 @@ func Join(devs []client.GPUDevice, nodes []Node, pods []Pod, spec *client.GPUSpe
 
 		return cmp.Or(sortorder.NaturalCompare(a.Instance, b.Instance), cmp.Compare(a.Seq, b.Seq))
 	})
+
+	MarkStragglers(out)
+	for i := range out {
+		out[i].Diagnosis = Diagnose(&out[i])
+	}
 
 	return out
 }

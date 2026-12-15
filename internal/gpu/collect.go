@@ -170,9 +170,14 @@ func limitsOf(s *client.GPUSpec) Limits {
 	return l
 }
 
-// resources are the names of the resources that ask for GPUs.
+// resources are the names of the resources that ask for GPUs and other
+// multi-vendor accelerators (NVIDIA, AMD, Habana Gaudi, Google TPU, Intel).
 func resources() []string {
-	return count.ResourceNames(config.KnownGPUVendors)
+	names := count.ResourceNames(config.KnownGPUVendors)
+	names = append(names, DefaultAcceleratorResources...)
+	slices.Sort(names)
+
+	return slices.Compact(names)
 }
 
 // listAll lists a resource of a cluster as its informer holds it. Its answer is
@@ -210,7 +215,14 @@ func listNodes(f dao.Factory) ([]Node, error) {
 			continue
 		}
 		if n := count.Allocatable(u.Object, res); n > 0 {
-			nodes = append(nodes, Node{Name: u.GetName(), GPUs: n})
+			lbls := u.GetLabels()
+			allocMap := allocatableByResource(u.Object, res)
+			nodes = append(nodes, Node{
+				Name:     u.GetName(),
+				GPUs:     n,
+				Labels:   lbls,
+				Topology: DetectTopologyDomain(lbls, allocMap),
+			})
 		}
 	}
 
@@ -240,7 +252,14 @@ func listPods(f dao.Factory, nodes sets.Set[string]) ([]Pod, error) {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &po); err != nil {
 			return nil, err
 		}
-		p := Pod{Namespace: po.Namespace, Name: po.Name, Node: node, Phase: string(po.Status.Phase), GPUs: count.Requested(u.Object, res)}
+		p := Pod{
+			Namespace:      po.Namespace,
+			Name:           po.Name,
+			Node:           node,
+			Phase:          string(po.Status.Phase),
+			GPUs:           count.Requested(u.Object, res),
+			ResourceClaims: ExtractPodDRAClaims(&po),
+		}
 		if po.Status.StartTime != nil {
 			p.Started = po.Status.StartTime.Time
 		}
@@ -251,4 +270,20 @@ func listPods(f dao.Factory, nodes sets.Set[string]) ([]Pod, error) {
 	})
 
 	return pods, nil
+}
+
+func allocatableByResource(node map[string]any, res []string) map[string]int {
+	v, _, _ := unstructured.NestedFieldNoCopy(node, "status", "allocatable")
+	alloc, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]int, len(res))
+	for _, r := range res {
+		if n := count.Whole(alloc[r]); n > 0 {
+			out[r] = n
+		}
+	}
+
+	return out
 }

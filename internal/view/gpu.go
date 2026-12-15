@@ -6,7 +6,6 @@ package view
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -19,14 +18,39 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
+type gpuGroupMode int32
+
+const (
+	gpuGroupDevices gpuGroupMode = iota
+	gpuGroupNodes
+	gpuGroupDomains
+)
+
 // GPU presents the GPUs of the clusters of the fleet: how busy they are, and
 // which pod holds them.
 type GPU struct {
 	ResourceViewer
 
 	byNode   atomic.Bool
+	byDomain atomic.Bool
 	idleOnly atomic.Bool
 	stats    gpu.Stats
+}
+
+func (g *GPU) setGroupMode(m gpuGroupMode) {
+	g.byNode.Store(m == gpuGroupNodes)
+	g.byDomain.Store(m == gpuGroupDomains)
+}
+
+func (g *GPU) currentGroupMode() gpuGroupMode {
+	switch {
+	case g.byDomain.Load():
+		return gpuGroupDomains
+	case g.byNode.Load():
+		return gpuGroupNodes
+	default:
+		return gpuGroupDevices
+	}
 }
 
 // NewGPU returns a new viewer.
@@ -38,7 +62,7 @@ func NewGPU(gvr *client.GVR) ResourceViewer {
 	g.SetContextFn(g.gpuContext)
 	g.AddBindKeysFn(g.bindKeys)
 	// What works hardest first.
-	g.GetTable().SetSortCol("UTIL", false)
+	g.GetTable().SetSortCol("SM%", false)
 
 	return &g
 }
@@ -56,23 +80,31 @@ func (g *GPU) Init(ctx context.Context) error {
 }
 
 // gpuDropOrder lists the columns to leave out, the first ones first, when the
-// table is wider than the screen.
-var gpuDropOrder = []string{"MODEL", "%MEM", "POWER", "AGE", "NAMESPACE"}
+// table is wider than the screen. Narrow terminals still keep SM%, DRAM%,
+// WORKLOADS, and FAULTS.
+var (
+	gpuDropOrder       = []string{"POWER", "MODEL", "TENSOR%", "TOPOLOGY", "TEMP", "AGE", "HBM"}
+	gpuDomainDropOrder = []string{"POWER", "MODEL", "TENSOR%", "TEMP", "AGE", "HBM"}
+)
 
 // fit leaves out the columns that don't fit the width of the table, the least
 // telling first: a table that scrolls sideways hides the pod that holds a GPU.
 func (g *GPU) fit(data *model1.TableData) {
 	// The frame and its padding take 4 columns. What the table measures itself
 	// to be is not known before it is drawn, and the first draw is to be right.
-	fitColumns(data, g.width()-4, gpuDropOrder)
+	drop := gpuDropOrder
+	if g.currentGroupMode() == gpuGroupDomains {
+		drop = gpuDomainDropOrder
+	}
+	fitColumns(data, g.width()-4, drop)
 }
 
 func (g *GPU) bindKeys(aa *ui.KeyActions) {
 	aa.Bulk(ui.KeyMap{
 		ui.KeyShiftG: ui.NewKeyAction("Group By Node", g.groupCmd, true),
+		ui.KeyShiftT: ui.NewKeyAction("Cycle Grouping", g.cycleGroupCmd, true),
 		ui.KeyI:      ui.NewKeyAction("Toggle Idle Only", g.idleCmd, true),
-		ui.KeyShiftU: ui.NewKeyAction("Sort Util", g.GetTable().SortColCmd("UTIL", false), false),
-		ui.KeyShiftT: ui.NewKeyAction("Sort Temp", g.GetTable().SortColCmd("TEMP", false), false),
+		ui.KeyShiftU: ui.NewKeyAction("Sort SM%", g.GetTable().SortColCmd("SM%", false), false),
 	})
 }
 
@@ -82,6 +114,7 @@ func (g *GPU) gpuContext(ctx context.Context) context.Context {
 
 	return gpu.WithOpts(ctx, &gpu.Opts{
 		ByNode:   g.byNode.Load(),
+		ByDomain: g.byDomain.Load(),
 		IdleOnly: g.idleOnly.Load(),
 		Stats:    &g.stats,
 	})
@@ -125,33 +158,23 @@ func (g *GPU) width() int {
 // titleVariants returns what the title may say, the most telling first.
 func (g *GPU) titleVariants(rows int64) []string {
 	sum, noSource, failed := g.stats.Snapshot()
-	members := g.App().gpuMembers()
+	var members []gpu.Member
+	if g.App() != nil {
+		members = g.App().gpuMembers()
+	}
 
 	unit := ""
-	if g.byNode.Load() {
+	switch g.currentGroupMode() {
+	case gpuGroupNodes:
 		unit = " nodes"
+	case gpuGroupDomains:
+		unit = " domains"
 	}
 	count := render.AsThousands(rows) + unit
 
-	alloc := fmt.Sprintf("alloc %d/%d", sum.Alloc, sum.Total)
-	util, idle := "util n/a", "idle n/a"
-	if u, ok := sum.AvgUtil(); ok {
-		util = fmt.Sprintf("util %.0f%%", u)
-	}
-	if sum.IdleKnown {
-		idle = fmt.Sprintf("idle %d", sum.Idle)
-	}
 	var only string
 	if g.idleOnly.Load() {
 		only = "idle only"
-	}
-
-	var long, short string
-	switch {
-	case len(noSource) > 0 && len(noSource) == len(members):
-		long, short = "no GPU metrics source configured", "no metrics source"
-	case len(noSource) > 0:
-		long, short = "no GPU metrics: "+strings.Join(noSource, ","), fmt.Sprintf("no metrics: %d", len(noSource))
 	}
 
 	var bang, bangShort string
@@ -168,15 +191,61 @@ func (g *GPU) titleVariants(rows int64) []string {
 		bangShort = fmt.Sprintf(" !%d", len(failed))
 	}
 
+	if sum.Total == 0 {
+		return []string{
+			titleJoin(count, "no GPUs", only) + bang,
+			titleJoin(count, only) + bangShort,
+		}
+	}
+
+	alloc := fmt.Sprintf("alloc %d/%d", sum.Alloc, sum.Total)
+	var util, idle string
+	if u, ok := sum.AvgUtil(); ok {
+		util = fmt.Sprintf("util %.0f%%", u)
+		if sum.IdleKnown {
+			idle = fmt.Sprintf("idle %d", sum.Idle)
+		} else {
+			idle = "idle n/a"
+		}
+	}
+	var faults, stragglers, zombies string
+	if sum.Faults > 0 {
+		faults = gpuPlural(sum.Faults, "fault")
+	}
+	if sum.Stragglers > 0 {
+		stragglers = gpuPlural(sum.Stragglers, "straggler")
+	}
+	if sum.Zombies > 0 {
+		zombies = gpuPlural(sum.Zombies, "zombie")
+	}
+
+	var long, short string
+	switch {
+	case len(noSource) > 0 && len(noSource) == len(members):
+		long, short = "no GPU metrics source configured", "no metrics source"
+	case len(noSource) > 0:
+		long, short = "no GPU metrics: "+strings.Join(noSource, ","), fmt.Sprintf("no metrics: %d", len(noSource))
+	case sum.Measured == 0:
+		long, short = "no metrics", "no metrics"
+	}
+
 	return []string{
-		titleJoin(count, alloc, util, idle, only, long) + bang,
+		titleJoin(count, alloc, util, idle, faults, stragglers, zombies, only, long) + bang,
 		// What is not known is the first thing to go.
-		titleJoin(count, alloc, known(util), known(idle), only, long) + bang,
-		titleJoin(count, alloc, known(util), known(idle), only, short) + bang,
-		titleJoin(count, alloc, known(util), known(idle), only) + bang,
-		titleJoin(count, alloc, only, short) + bang,
+		titleJoin(count, alloc, known(util), known(idle), faults, stragglers, zombies, only, long) + bang,
+		titleJoin(count, alloc, known(util), known(idle), faults, stragglers, zombies, only, short) + bang,
+		titleJoin(count, alloc, known(util), known(idle), faults, stragglers, zombies, only) + bang,
+		titleJoin(count, alloc, faults, only, short) + bang,
 		titleJoin(count, only) + bangShort,
 	}
+}
+
+func gpuPlural(n int, singular string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+
+	return fmt.Sprintf("%d %ss", n, singular)
 }
 
 // known is the text of a figure, blank if it is not known.
@@ -200,12 +269,28 @@ func titleJoin(parts ...string) string {
 }
 
 func (g *GPU) groupCmd(*tcell.EventKey) *tcell.EventKey {
-	on := !g.byNode.Load()
-	g.byNode.Store(on)
-	if on {
-		g.App().Flash().Info("Showing a row per node")
-	} else {
+	if g.currentGroupMode() == gpuGroupNodes {
+		g.setGroupMode(gpuGroupDevices)
 		g.App().Flash().Info("Showing a row per GPU")
+	} else {
+		g.setGroupMode(gpuGroupNodes)
+		g.App().Flash().Info("Showing a row per node")
+	}
+	g.Start()
+
+	return nil
+}
+
+func (g *GPU) cycleGroupCmd(*tcell.EventKey) *tcell.EventKey {
+	next := (g.currentGroupMode() + 1) % 3
+	g.setGroupMode(next)
+	switch next {
+	case gpuGroupDevices:
+		g.App().Flash().Info("Showing a row per GPU")
+	case gpuGroupNodes:
+		g.App().Flash().Info("Showing a row per node")
+	case gpuGroupDomains:
+		g.App().Flash().Info("Showing a row per topology domain")
 	}
 	g.Start()
 
@@ -225,12 +310,21 @@ func (g *GPU) idleCmd(*tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
-// enter shows the pod that holds a GPU, or the pods of a node, on the cluster
-// the row is of.
-func (*GPU) enter(app *App, _ ui.Tabular, _ *client.GVR, path string) {
+// enter opens the dedicated GPU detail view for a GPU device row, the pods of
+// a node for a node row, or switches to node grouping filtered to a topology
+// domain for a domain row.
+func (g *GPU) enter(app *App, _ ui.Tabular, _ *client.GVR, path string) {
 	cluster, _ := clusterOf(path)
 	if _, err := app.ref(client.ClusterFQN(cluster, "-")); err != nil {
 		app.Flash().Err(err)
+		return
+	}
+
+	if domain, ok := render.GPUDomain(path); ok {
+		g.setGroupMode(gpuGroupNodes)
+		g.SetFilter(domain, false)
+		app.Flash().Infof("Showing nodes in topology domain %s", domain)
+		g.Start()
 		return
 	}
 
@@ -240,19 +334,55 @@ func (*GPU) enter(app *App, _ ui.Tabular, _ *client.GVR, path string) {
 		return
 	}
 
-	ns, name := render.GPUPod(path)
-	if name == "" {
-		app.Flash().Warnf("GPU %s on %s is not allocated to a pod", gpuName(path), app.clusterLabel(cluster))
+	entry, peers := g.lookupDevice(app, path)
+	if entry == nil {
+		app.Flash().Warnf("GPU %s on %s is no longer available", gpuName(path), app.clusterLabel(cluster))
 		return
 	}
-	v := NewPod(client.PodGVR)
-	v.SetContextFn(pinned(cluster, nil))
-	// The pod's own namespace: the current context's active one is not this row's.
-	v.SetOwnNamespace(ns)
-	v.SetFilter(fmt.Sprintf("(^|\\s)%s(\\s|$)", regexp.QuoteMeta(name)), true)
-	if err := app.inject(v, false); err != nil {
+	detail := NewGPUDetail(app, entry, peers)
+	if err := app.inject(detail, false); err != nil {
 		app.Flash().Err(err)
 	}
+}
+
+// lookupDevice returns the GPUEntry matching row path and all peers sharing
+// the same cluster and topology domain.
+func (*GPU) lookupDevice(app *App, path string) (*render.GPUEntry, []*render.GPUEntry) {
+	ctx := gpu.WithEnv(context.Background(), app.gpuEnv())
+	ctx = gpu.WithOpts(ctx, &gpu.Opts{})
+	oo, err := (&gpu.Devices{}).List(ctx, "")
+	if err != nil {
+		return nil, nil
+	}
+
+	var (
+		all    = make([]*render.GPUEntry, 0, len(oo))
+		target *render.GPUEntry
+	)
+	for _, o := range oo {
+		e, ok := o.(*render.GPUEntry)
+		if !ok {
+			continue
+		}
+		all = append(all, e)
+		if e.RowID() == path {
+			target = e
+		}
+	}
+	if target == nil {
+		return nil, nil
+	}
+
+	var peers []*render.GPUEntry
+	if target.Topology != "" {
+		for _, e := range all {
+			if e.Name == target.Name && e.Topology == target.Topology {
+				peers = append(peers, e)
+			}
+		}
+	}
+
+	return target, peers
 }
 
 // gpuName tells a device of a row path: its node and its index.
