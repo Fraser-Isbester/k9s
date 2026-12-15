@@ -18,11 +18,11 @@ import (
 func TestFitTitleTellsLessToFit(t *testing.T) {
 	g, _ := gpuView(t, gpuFleet(t), 6)
 	sum, _, _ := g.stats.Snapshot()
-	g.stats.Set(sum, []string{"eu-west-1-prod", "eu-west-2-prod"}, nil, render.DefaultGPULimits())
+	g.stats.Set(&sum, []string{"eu-west-1-prod", "eu-west-2-prod"}, nil, render.DefaultGPULimits())
 	vv := g.titleVariants(6)
 	require.Len(t, vv, 6)
 
-	assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · no GPU metrics: eu-west-1-prod,eu-west-2-prod", vv[0])
+	assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · 1 zombie · no GPU metrics: eu-west-1-prod,eu-west-2-prod", vv[0])
 	for _, w := range []int{200, 120, 100, 90, 80, 60, 40} {
 		got := fitTitle(vv, w)
 		if runewidth.StringWidth(got) > w-titleChrome {
@@ -32,7 +32,7 @@ func TestFitTitleTellsLessToFit(t *testing.T) {
 	}
 	assert.Equal(t, vv[0], fitTitle(vv, 200))
 	assert.Equal(t, vv[0], fitTitle(vv, 0), "everything while the width is not known")
-	assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · no metrics: 2", fitTitle(vv, 80))
+	assert.Equal(t, "6 · alloc 3/6 · util 38% · idle 1 · 1 zombie · no metrics: 2", fitTitle(vv, 80))
 }
 
 func TestFitTitleKeepsWhatFailed(t *testing.T) {
@@ -87,8 +87,8 @@ func TestFitColumnsOnTheFirstDraw(t *testing.T) {
 	}{
 		{width: 0},
 		{width: 200},
-		{width: 80, want: []string{"MODEL", "%MEM", "POWER", "AGE"}},
-		{width: 60, want: []string{"MODEL", "%MEM", "POWER", "NAMESPACE", "AGE"}},
+		{width: 80, want: []string{"MODEL", "TENSOR%", "TEMP", "POWER", "TOPOLOGY"}},
+		{width: 60, want: []string{"MODEL", "TENSOR%", "HBM", "TEMP", "POWER", "TOPOLOGY", "AGE"}},
 	} {
 		data := gpuTable(t, g)
 		fitColumns(data, tc.width, gpuDropOrder)

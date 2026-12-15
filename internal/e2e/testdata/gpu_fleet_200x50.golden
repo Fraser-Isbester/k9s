@@ -1,20 +1,20 @@
- Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-g> Group By Node                                                                                                     ____  __ ________
- Current: alpha                                    <?>       Help                                                                                                             |    |/  /   __   \______
- K9s Rev: ~ver                                     <i>       Toggle Idle Only                                                                                                 |       /\____    /  ___/
- CPU:     0% (2/3)                                                                                                                                                            |    \   \  /    /\___  \
- MEM:     0% (2/3)                                                                                                                                                            |____|\__ \/____//____  /
+ Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-t> Cycle Grouping                                                                                                    ____  __ ________
+ Current: alpha                                    <shift-g> Group By Node                                                                                                    |    |/  /   __   \______
+ K9s Rev: ~ver                                     <?>       Help                                                                                                             |       /\____    /  ___/
+ CPU:     0% (1/3)                                 <i>       Toggle Idle Only                                                                                                 |    \   \  /    /\___  \
+ MEM:     0% (1/3)                                                                                                                                                            |____|\__ \/____//____  /
  GPU:     alloc 6/8 · util 60% · 1 idle                                                                                                                                                \/           \/
- Metrics: prom 2 · ms 1
-┌─────────────────────────────────────────────────────────────── gpu(all)[8 · alloc 6/8 · util 60% · idle 1 · no GPU metrics: charlie] ────────────────────────────────────────────────────────────────┐
-│ NODE                   GPU MODEL                 UTIL↓                MEM         %MEM         TEMP         POWER NAMESPACE         POD                  IDLE          CLUSTER                  AGE  │
-│ gpu-a1                   0 A100                    96%          37.1/40Gi          93%         71°C          310W ml                train-alpha                        alpha                     ~age │
-│ gpu-a1                   1 A100                    88%          35.2/40Gi          88%         69°C          290W ml                train-alpha                        alpha                     ~age │
-│ gpu-b1                   1 L4                      55%         8.8/22.5Gi          39%         60°C           70W                                                      bravo                     ~age │
-│ gpu-b1                   0 L4                       2%         0.1/22.6Gi           1%         41°C           32W vision            infer-bravo          idle          bravo                     ~age │
-│ gpu-c1                   -                         n/a                n/a          n/a          n/a           n/a                                                      charlie                  n/a  │
-│ gpu-c1                   -                         n/a                n/a          n/a          n/a           n/a batch             job-charlie          n/a           charlie                  n/a  │
-│ gpu-c1                   -                         n/a                n/a          n/a          n/a           n/a batch             job-charlie          n/a           charlie                  n/a  │
-│ gpu-c1                   -                         n/a                n/a          n/a          n/a           n/a batch             job-charlie          n/a           charlie                  n/a  │
+ Metrics: prom 1 · ms 1 · pending 1 (bravo)
+┌────────────────────────────────────────────────────────── gpu(all)[8 · alloc 6/8 · util 60% · idle 1 · 1 zombie · no GPU metrics: charlie] ──────────────────────────────────────────────────────────┐
+│ NODE                GPU MODEL             SM%↓       TENSOR%       DRAM%             HBM       TEMP       POWER WORKLOADS                 TOPOLOGY        FAULTS         CLUSTER                AGE  │
+│ gpu-a1                0 A100              ~96%           n/a         n/a        37.1/40G       71°C        310W ml/train-alpha                                           alpha                   ~age │
+│ gpu-a1                1 A100              ~88%           n/a         n/a        35.2/40G       69°C        290W ml/train-alpha                                           alpha                   ~age │
+│ gpu-b1                1 L4                ~55%           n/a         n/a       8.8/22.5G       60°C         70W free                                                     bravo                   ~age │
+│ gpu-b1                0 L4                 ~2%           n/a         n/a       0.1/22.6G       41°C         32W vision/infer-bravo                        ZOMBIE         bravo                   ~age │
+│ gpu-c1                -                    n/a           n/a         n/a             n/a        n/a         n/a free                                                     charlie                n/a  │
+│ gpu-c1                -                    n/a           n/a         n/a             n/a        n/a         n/a batch/job-charlie                                        charlie                n/a  │
+│ gpu-c1                -                    n/a           n/a         n/a             n/a        n/a         n/a batch/job-charlie                                        charlie                n/a  │
+│ gpu-c1                -                    n/a           n/a         n/a             n/a        n/a         n/a batch/job-charlie                                        charlie                n/a  │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │
 │                                                                                                                                                                                                      │

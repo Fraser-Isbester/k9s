@@ -5,6 +5,7 @@ package render
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,18 +21,20 @@ import (
 )
 
 const (
-	colGPU   = "GPU"
-	colUtil  = "UTIL"
-	colMem   = "MEM"
-	colMemP  = "%MEM"
-	colTemp  = "TEMP"
-	colPower = "POWER"
-	colPod   = "POD"
-	colIdle  = "IDLE"
-	colNode  = "NODE"
-	colModel = "MODEL"
+	colNode      = "NODE"
+	colGPU       = "GPU"
+	colModel     = "MODEL"
+	colSM        = "SM%"
+	colTensor    = "TENSOR%"
+	colDRAM      = "DRAM%"
+	colHBM       = "HBM"
+	colTemp      = "TEMP"
+	colPower     = "POWER"
+	colWorkloads = "WORKLOADS"
+	colTopology  = "TOPOLOGY"
+	colFaults    = "FAULTS"
 
-	gpuIdleText = "idle"
+	gpuFreeText = "free"
 )
 
 // GPUIdle tells if a device that is allocated to a pod does any work.
@@ -86,6 +89,17 @@ type GPUEntry struct {
 	Util              float64
 	MemUsed, MemTotal int64
 	TempC, PowerW     float64
+	// DCGM profiling efficiency & interconnect telemetry.
+	SMActive     float64
+	HasSM        bool
+	TensorActive float64
+	HasTensor    bool
+	DRAMActive   float64
+	HasDRAM      bool
+	NVLinkRxGBs  float64
+	NVLinkTxGBs  float64
+	PCIeRxGBs    float64
+	PCIeTxGBs    float64
 	// Sampled is when the exporter reported last. Zero if never.
 	Sampled time.Time
 	Age     time.Duration
@@ -93,20 +107,47 @@ type GPUEntry struct {
 	Namespace, Pod string
 	// Shared is the number of other pods that hold the device.
 	Shared int
-	Idle   GPUIdle
+	// SharingMode describes how the physical GPU is shared:
+	// "exclusive", "time-sliced", "mps", "mig", or "free".
+	SharingMode string
+	// Pods lists all pods ("ns/name") sharing this physical GPU.
+	Pods []string
+	// Diagnosis is a 0-token bottleneck/health diagnosis string.
+	Diagnosis string
+	// Hardware fault details for the GPU detail view.
+	XIDError  int
+	XIDDesc   string
+	ECCDBE    int64
+	NVLinkErr int64
+	Idle      GPUIdle
 	// AllocOnly is true for a device that is made up from the node's capacity:
 	// nothing is known of it but who holds it.
 	AllocOnly bool
 
-	// Group is true for an entry that stands for the GPUs of a node.
-	Group     bool
+	// Topology is the detected topology domain (e.g. clique:nvl72-a, block:b12).
+	Topology string
+	// Faults lists active hardware fault badges (e.g. XID:79, ECC:DBE, NVLINK, THROTTLE).
+	Faults []string
+	// Straggler is true when the device underperforms its topology domain peers.
+	Straggler bool
+	// Zombie is true when the device is allocated to a Running pod with near-zero util.
+	Zombie bool
+
+	// Group is true for an entry that stands for the GPUs of a node or topology domain.
+	Group bool
+	// ByDomain is true when Group stands for a topology domain rather than a single node.
+	ByDomain  bool
+	Nodes     int
 	Devices   int
 	Allocated int
 	IdleCount int
 	// IdleUnknown is the number of allocated devices that can't be told yet.
-	IdleUnknown int
-	Namespaces  int
-	Pods        int
+	IdleUnknown    int
+	Namespaces     int
+	PodCount       int
+	FaultCount     int
+	StragglerCount int
+	ZombieCount    int
 }
 
 // GetObjectKind returns a schema object.
@@ -115,6 +156,14 @@ func (*GPUEntry) GetObjectKind() schema.ObjectKind { return nil }
 // DeepCopyObject returns a copy.
 func (e *GPUEntry) DeepCopyObject() runtime.Object {
 	c := *e
+	if e.Faults != nil {
+		c.Faults = make([]string, len(e.Faults))
+		copy(c.Faults, e.Faults)
+	}
+	if e.Pods != nil {
+		c.Pods = make([]string, len(e.Pods))
+		copy(c.Pods, e.Pods)
+	}
 
 	return &c
 }
@@ -130,7 +179,7 @@ type GPU struct {
 // Header returns a header row. The cluster column is for entries of a fleet,
 // which the rows rendered before it tell. It goes before the age.
 func (g *GPU) Header(string) model1.Header {
-	h := make(model1.Header, 0, 14)
+	h := make(model1.Header, 0, 16)
 	// A reading that is not known is blank in the cell and shown as n/a. It
 	// sorts after the readings that are known, whichever way they are sorted.
 	right := model1.Attrs{Align: tview.AlignRight, Decorator: naIfBlank, NALast: true}
@@ -139,14 +188,15 @@ func (g *GPU) Header(string) model1.Header {
 		model1.HeaderColumn{Name: colNode},
 		model1.HeaderColumn{Name: colGPU, Attrs: right},
 		model1.HeaderColumn{Name: colModel},
-		model1.HeaderColumn{Name: colUtil, Attrs: right},
-		model1.HeaderColumn{Name: colMem, Attrs: right},
-		model1.HeaderColumn{Name: colMemP, Attrs: right},
+		model1.HeaderColumn{Name: colSM, Attrs: right},
+		model1.HeaderColumn{Name: colTensor, Attrs: right},
+		model1.HeaderColumn{Name: colDRAM, Attrs: right},
+		model1.HeaderColumn{Name: colHBM, Attrs: right},
 		model1.HeaderColumn{Name: colTemp, Attrs: right},
 		model1.HeaderColumn{Name: colPower, Attrs: right},
-		model1.HeaderColumn{Name: colNamespace},
-		model1.HeaderColumn{Name: colPod},
-		model1.HeaderColumn{Name: colIdle},
+		model1.HeaderColumn{Name: colWorkloads},
+		model1.HeaderColumn{Name: colTopology},
+		model1.HeaderColumn{Name: colFaults},
 	)
 	if g.fleet.Load() {
 		h = append(h, model1.HeaderColumn{Name: model1.ClusterColName})
@@ -165,7 +215,7 @@ func (g *GPU) Render(o any, _ string, r *model1.Row) error {
 
 	r.ID = client.ClusterFQN(e.clusterKey(), e.id())
 	r.Age = e.Sampled
-	r.Fields = make(model1.Fields, 0, 13)
+	r.Fields = make(model1.Fields, 0, 15)
 	if e.Fleet {
 		r.Cluster = e.Name
 	}
@@ -175,31 +225,24 @@ func (g *GPU) Render(o any, _ string, r *model1.Row) error {
 	}
 
 	if e.Group {
+		if e.ByDomain {
+			node = count(e.Nodes, "nodes", e.Node)
+		}
 		r.Fields = append(r.Fields, node, fmt.Sprintf("%d/%d", e.Allocated, e.Devices), e.Model,
-			gpuPercent(e.Have&client.GPUUtil != 0, e.Util), gpuMem(e), gpuMemPercent(e),
-			gpuTemp(e), gpuPower(e), count(e.Namespaces, "ns", e.Namespace), count(e.Pods, "pods", e.Pod),
-			groupIdle(e))
+			gpuSM(e), gpuPercent(e.HasTensor, e.TensorActive), gpuPercent(e.HasDRAM, e.DRAMActive),
+			gpuHBM(e), gpuTemp(e), gpuPower(e), gpuWorkloads(e), e.Topology, gpuFaults(e))
 		g.finish(r, e)
 
 		return nil
 	}
 
-	pod := e.Pod
-	if pod != "" && e.Shared > 0 {
-		pod += fmt.Sprintf(" +%d", e.Shared)
-	}
 	idx := e.Index
 	if idx == "" {
 		idx = "-"
 	}
-	idle := idleText(e.Idle)
-	if e.AllocOnly && idle == "?" {
-		// Nothing is known of such a device, which is not a question to be asked.
-		idle = NAValue
-	}
 	r.Fields = append(r.Fields, node, idx, e.Model,
-		gpuPercent(e.Have&client.GPUUtil != 0, e.Util), gpuMem(e), gpuMemPercent(e),
-		gpuTemp(e), gpuPower(e), e.Namespace, pod, idle)
+		gpuSM(e), gpuPercent(e.HasTensor, e.TensorActive), gpuPercent(e.HasDRAM, e.DRAMActive),
+		gpuHBM(e), gpuTemp(e), gpuPower(e), gpuWorkloads(e), e.Topology, gpuFaults(e))
 	g.finish(r, e)
 
 	return nil
@@ -233,21 +276,29 @@ func GPUColorer(limits func() GPULimits) model1.ColorerFunc {
 			return ""
 		}
 
-		util, utilOK := leadingNumber(cell(colUtil))
+		faults := cell(colFaults)
+		sm, smOK := leadingNumber(cell(colSM))
 		temp, tempOK := leadingNumber(cell(colTemp))
 		switch {
-		case !utilOK && !tempOK, !re.Row.Age.IsZero() && time.Since(re.Row.Age) > l.StaleAfter:
+		case hasErrorFault(faults):
+			return model1.ErrColor
+		case !smOK && !tempOK, !re.Row.Age.IsZero() && time.Since(re.Row.Age) > l.StaleAfter:
 			return model1.CompletedColor
 		case tempOK && temp >= l.TempCrit:
 			return model1.ErrColor
-		case utilOK && util >= l.UtilHot, tempOK && temp >= l.TempWarn:
+		case hasWarnFault(faults):
 			return model1.PendingColor
-		case cell(colIdle) == gpuIdleText:
-			return model1.HighlightColor
+		case smOK && sm >= l.UtilHot, tempOK && temp >= l.TempWarn:
+			return model1.PendingColor
 		}
 
 		return model1.DefaultColorer(ns, h, re)
 	}
+}
+
+// RowID returns the table row ID of this GPU entry.
+func (e *GPUEntry) RowID() string {
+	return client.ClusterFQN(e.clusterKey(), e.id())
 }
 
 // clusterKey qualifies the path of an entry of a fleet with its cluster.
@@ -260,9 +311,14 @@ func (e *GPUEntry) clusterKey() string {
 }
 
 // id is the row path of an entry within its cluster: for a node, its name; for
-// a device, its node, its index and the pod that holds it.
+// a topology domain, "domain|" + its topology; for a device, its node, its
+// index and the pod that holds it.
 func (e *GPUEntry) id() string {
 	if e.Group {
+		if e.ByDomain {
+			return "domain|" + e.Topology
+		}
+
 		return e.Node
 	}
 	idx := e.Index
@@ -275,6 +331,13 @@ func (e *GPUEntry) id() string {
 	}
 
 	return e.Node + "|" + idx + "|" + pod
+}
+
+// GPUDomain returns the topology domain a domain-grouped row path is of.
+func GPUDomain(path string) (string, bool) {
+	p := client.PlainPath(path)
+
+	return strings.CutPrefix(p, "domain|")
 }
 
 // GPUPod returns the namespace and name of the pod a device row is of, or
@@ -297,39 +360,12 @@ func GPUNode(path string) string {
 	return n
 }
 
-// groupIdle tells how many devices of a node idle. It is a question mark where
-// none of the allocated ones can be told yet, and the number is followed by one
-// where some can't.
-func groupIdle(e *GPUEntry) string {
-	switch {
-	case e.IdleUnknown > 0 && e.IdleUnknown == e.Allocated:
-		return "?"
-	case e.IdleUnknown > 0:
-		return strconv.Itoa(e.IdleCount) + "? " + gpuIdleText
-	default:
-		return strconv.Itoa(e.IdleCount) + " " + gpuIdleText
-	}
-}
-
 func naIfBlank(s string) string {
 	if s == "" {
 		return NAValue
 	}
 
 	return s
-}
-
-func idleText(i GPUIdle) string {
-	switch i {
-	case GPUIdling:
-		return gpuIdleText
-	case GPUIdleUnknown:
-		return "?"
-	case GPUBusy:
-		return ""
-	}
-
-	return ""
 }
 
 // count shows a number of things, or the thing itself where it is alone.
@@ -344,12 +380,87 @@ func count(n int, unit, one string) string {
 	}
 }
 
+func gpuSM(e *GPUEntry) string {
+	if e.HasSM {
+		return fmt.Sprintf("%.0f%%", e.SMActive)
+	}
+	if e.Have&client.GPUUtil != 0 {
+		return fmt.Sprintf("~%.0f%%", e.Util)
+	}
+
+	return ""
+}
+
 func gpuPercent(ok bool, v float64) string {
 	if !ok {
 		return ""
 	}
 
 	return fmt.Sprintf("%.0f%%", v)
+}
+
+func gpuWorkloads(e *GPUEntry) string {
+	if e.Group {
+		if e.PodCount == 0 {
+			return gpuFreeText
+		}
+		one := e.Pod
+		if e.Namespace != "" && e.Pod != "" {
+			one = e.Namespace + "/" + e.Pod
+		}
+
+		return count(e.PodCount, "pods", one)
+	}
+
+	primary := ""
+	if len(e.Pods) > 0 {
+		primary = e.Pods[0]
+	} else if e.Pod != "" {
+		if e.Namespace != "" {
+			primary = e.Namespace + "/" + e.Pod
+		} else {
+			primary = e.Pod
+		}
+	}
+	n := len(e.Pods)
+	if n == 0 && e.Pod != "" {
+		n = 1 + e.Shared
+	}
+
+	switch e.SharingMode {
+	case gpuFreeText:
+		return gpuFreeText
+	case "mig":
+		if primary == "" {
+			return "MIG · " + gpuFreeText
+		}
+
+		return "MIG · " + primary
+	case "mps":
+		if n == 0 {
+			return gpuFreeText
+		}
+
+		return fmt.Sprintf("%d pods (MPS)", n)
+	case "time-sliced":
+		if n > 1 {
+			return fmt.Sprintf("%d pods (TS)", n)
+		}
+		if primary != "" {
+			return primary + " (TS)"
+		}
+
+		return gpuFreeText
+	default:
+		if n > 1 {
+			return fmt.Sprintf("%d pods (TS)", n)
+		}
+		if primary != "" {
+			return primary
+		}
+
+		return gpuFreeText
+	}
 }
 
 func gpuTemp(e *GPUEntry) string {
@@ -376,30 +487,21 @@ func gpuAge(e *GPUEntry) string {
 	return duration.HumanDuration(e.Age)
 }
 
-// gpuMem is the memory in use out of the total, with the unit once: 12.3/24Gi.
-func gpuMem(e *GPUEntry) string {
+// gpuHBM is the compact HBM memory in use out of the total: 73/80G.
+func gpuHBM(e *GPUEntry) string {
 	used, total := e.Have&client.GPUMemUsed != 0, e.Have&client.GPUMemTotal != 0
 	switch {
 	case used && total:
-		u, unit := scaleBytes(e.MemTotal)
+		u, unit := scaleBytesCompact(e.MemTotal)
 
 		return fmt.Sprintf("%s/%s%s", compact(float64(e.MemUsed)/u), compact(float64(e.MemTotal)/u), unit)
 	case used:
-		u, unit := scaleBytes(e.MemUsed)
+		u, unit := scaleBytesCompact(e.MemUsed)
 
 		return compact(float64(e.MemUsed)/u) + unit
 	default:
 		return ""
 	}
-}
-
-func gpuMemPercent(e *GPUEntry) string {
-	both := client.GPUMemUsed | client.GPUMemTotal
-	if e.Have&both != both || e.MemTotal <= 0 {
-		return ""
-	}
-
-	return fmt.Sprintf("%.0f%%", 100*float64(e.MemUsed)/float64(e.MemTotal))
 }
 
 // scaleBytes returns the unit that shows b in a few digits.
@@ -416,6 +518,20 @@ func scaleBytes(b int64) (div float64, unit string) {
 	}
 }
 
+// scaleBytesCompact returns a single-letter unit for compact HBM display (73/80G).
+func scaleBytesCompact(b int64) (div float64, unit string) {
+	switch {
+	case b >= 1<<40:
+		return 1 << 40, "T"
+	case b >= 1<<30:
+		return 1 << 30, "G"
+	case b >= 1<<20:
+		return 1 << 20, "M"
+	default:
+		return 1 << 10, "K"
+	}
+}
+
 // compact prints a number with one decimal below 100, none above.
 func compact(v float64) string {
 	if v >= 100 {
@@ -425,8 +541,9 @@ func compact(v float64) string {
 	return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0")
 }
 
-// leadingNumber reads the number a cell starts with: 87% is 87, 71°C is 71.
+// leadingNumber reads the number a cell starts with: 87% is 87, ~84% is 84, 71°C is 71.
 func leadingNumber(s string) (float64, bool) {
+	s = strings.TrimPrefix(s, "~")
 	end := 0
 	for end < len(s) && (s[end] >= '0' && s[end] <= '9' || s[end] == '.') {
 		end++
@@ -437,4 +554,71 @@ func leadingNumber(s string) (float64, bool) {
 	v, err := strconv.ParseFloat(s[:end], 64)
 
 	return v, err == nil
+}
+
+// gpuFaults renders the FAULTS column: on device rows, comma-separated badges
+// (XID:79, ECC:DBE, NVLINK, THROTTLE, STRAGGLER, ZOMBIE); on grouped rows,
+// summarized counts.
+func gpuFaults(e *GPUEntry) string {
+	if e.Group {
+		var parts []string
+		if e.FaultCount > 0 {
+			parts = append(parts, pluralCount(e.FaultCount, "fault"))
+		}
+		if e.StragglerCount > 0 {
+			parts = append(parts, pluralCount(e.StragglerCount, "straggler"))
+		}
+		if e.ZombieCount > 0 {
+			parts = append(parts, pluralCount(e.ZombieCount, "zombie"))
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, ", ")
+		}
+	}
+
+	badges := make([]string, 0, len(e.Faults)+2)
+	for _, f := range e.Faults {
+		if f != "" && !slices.Contains(badges, f) {
+			badges = append(badges, f)
+		}
+	}
+	if e.Straggler && !slices.Contains(badges, "STRAGGLER") {
+		badges = append(badges, "STRAGGLER")
+	}
+	if e.Zombie && !slices.Contains(badges, "ZOMBIE") {
+		badges = append(badges, "ZOMBIE")
+	}
+
+	return strings.Join(badges, ",")
+}
+
+func pluralCount(n int, singular string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+
+	return fmt.Sprintf("%d %ss", n, singular)
+}
+
+func hasErrorFault(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	return strings.Contains(s, "XID:") ||
+		strings.Contains(s, "ECC:") ||
+		strings.Contains(s, "NVLINK") ||
+		strings.Contains(s, "fault")
+}
+
+func hasWarnFault(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	return strings.Contains(s, "THROTTLE") ||
+		strings.Contains(s, "STRAGGLER") ||
+		strings.Contains(s, "ZOMBIE") ||
+		strings.Contains(s, "straggler") ||
+		strings.Contains(s, "zombie")
 }

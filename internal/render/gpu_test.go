@@ -43,21 +43,91 @@ func renderGPU(t *testing.T, g *render.GPU, e *render.GPUEntry) model1.Row {
 
 func TestGPUDeviceRow(t *testing.T) {
 	var g render.GPU
-	r := renderGPU(t, &g, busyGPU())
+	e := busyGPU()
+	e.HasSM, e.SMActive = true, 89.2
+	e.HasTensor, e.TensorActive = true, 74.1
+	e.HasDRAM, e.DRAMActive = true, 81.4
+	r := renderGPU(t, &g, e)
 
 	assert.Equal(t, "use1\x1fn1|3|ml/train-1", r.ID)
 	assert.Equal(t, "use1", r.Cluster)
 	assert.Equal(t, model1.Fields{
-		"n1", "3", "A100-SXM4-80GB", "87%", "12.3/24Gi", "51%", "71°C", "215W", "ml", "train-1", "", "us-east", "7s",
+		"n1", "3", "A100-SXM4-80GB", "89%", "74%", "81%", "12.3/24G", "71°C", "215W", "ml/train-1", "", "", "us-east", "7s",
 	}, r.Fields)
 
 	h := g.Header("")
 	require.Len(t, h, len(r.Fields))
 	assert.Equal(t, model1.ClusterColName, h[len(h)-2].Name, "before the age")
-	for _, c := range []string{"GPU", "UTIL", "MEM", "%MEM", "TEMP", "POWER", "AGE"} {
+	for _, c := range []string{"WORKLOADS", "TOPOLOGY", "FAULTS"} {
+		_, ok := h.IndexOf(c, true)
+		require.True(t, ok, c)
+	}
+	for _, c := range []string{"GPU", "SM%", "TENSOR%", "DRAM%", "HBM", "TEMP", "POWER", "AGE"} {
 		i, ok := h.IndexOf(c, true)
 		require.True(t, ok, c)
 		assert.Equal(t, tview.AlignRight, h[i].Align, "%s is right aligned", c)
+	}
+}
+
+func TestGPUSMFallbackWhenProfilingOff(t *testing.T) {
+	var g render.GPU
+	e := busyGPU()
+	e.Util = 84.2
+	r := renderGPU(t, &g, e)
+
+	assert.Equal(t, "~84%", r.Fields[3], "coarse GPU_UTIL gets ~ prefix")
+	assert.Empty(t, r.Fields[4], "TENSOR% blank -> decorated as n/a")
+	assert.Empty(t, r.Fields[5], "DRAM% blank -> decorated as n/a")
+}
+
+func TestGPUWorkloadsSharingModes(t *testing.T) {
+	var g render.GPU
+
+	cases := []struct {
+		name string
+		mut  func(*render.GPUEntry)
+		want string
+	}{
+		{
+			name: "exclusive pod",
+			mut:  func(e *render.GPUEntry) { e.SharingMode = "exclusive"; e.Pods = []string{"ml/train-1"} },
+			want: "ml/train-1",
+		},
+		{
+			name: "time-sliced 3 pods",
+			mut: func(e *render.GPUEntry) {
+				e.SharingMode = "time-sliced"
+				e.Pods = []string{"infer/vllm-0", "infer/embed-2", "eval/runner-9"}
+			},
+			want: "3 pods (TS)",
+		},
+		{
+			name: "mps 4 pods",
+			mut: func(e *render.GPUEntry) {
+				e.SharingMode = "mps"
+				e.Pods = []string{"a/p1", "a/p2", "a/p3", "a/p4"}
+			},
+			want: "4 pods (MPS)",
+		},
+		{
+			name: "mig pod",
+			mut:  func(e *render.GPUEntry) { e.SharingMode = "mig"; e.Pods = []string{"infer/qwen-0"} },
+			want: "MIG · infer/qwen-0",
+		},
+		{
+			name: "free device",
+			mut:  func(e *render.GPUEntry) { e.SharingMode = "free"; e.Namespace, e.Pod, e.Pods = "", "", nil },
+			want: "free",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := busyGPU()
+			tc.mut(e)
+			r := renderGPU(t, &g, e)
+			assert.Equal(t, tc.want, r.Fields[9])
+		})
 	}
 }
 
@@ -80,17 +150,17 @@ func TestGPUUnknownIsNeverZero(t *testing.T) {
 	r := renderGPU(t, &g, e)
 
 	assert.Equal(t, "c\x1fn9|#2|ml/job", r.ID)
-	assert.Equal(t, model1.Fields{"n9?", "-", "", "", "", "", "", "", "ml", "job +2", "n/a", "c", "n/a"}, r.Fields)
+	assert.Equal(t, model1.Fields{"n9?", "-", "", "", "", "", "", "", "", "3 pods (TS)", "", "", "c", "n/a"}, r.Fields)
 
 	e.Have = client.GPUMemUsed
 	e.MemUsed = 3 << 30
-	assert.Equal(t, "3Gi", renderGPU(t, &g, e).Fields[4], "a total that is not known is not made up")
+	assert.Equal(t, "3G", renderGPU(t, &g, e).Fields[6], "a total that is not known is not made up")
 }
 
 func TestGPUUnknownIsBlankAndShownAsNA(t *testing.T) {
 	var g render.GPU
 	h := g.Header("")
-	for _, c := range []string{"UTIL", "MEM", "%MEM", "TEMP", "POWER"} {
+	for _, c := range []string{"SM%", "TENSOR%", "DRAM%", "HBM", "TEMP", "POWER"} {
 		i, ok := h.IndexOf(c, true)
 		require.True(t, ok, c)
 		require.NotNil(t, h[i].Decorator, c)
@@ -104,12 +174,12 @@ func TestGPUMemoryUnits(t *testing.T) {
 		used, total int64
 		e           string
 	}{
-		"gi":         {12<<30 + 300<<20, 24 << 30, "12.3/24Gi"},
-		"zero":       {0, 80 << 30, "0/80Gi"},
-		"large used": {112 << 30, 141 << 30, "112/141Gi"},
-		"mi":         {512 << 20, 1000 << 20, "512/1000Mi"},
-		"ti":         {1 << 40, 2 << 40, "1/2Ti"},
-		"fraction":   {1<<30 + 100<<20, 40 << 30, "1.1/40Gi"},
+		"g":          {12<<30 + 300<<20, 24 << 30, "12.3/24G"},
+		"zero":       {0, 80 << 30, "0/80G"},
+		"large used": {112 << 30, 141 << 30, "112/141G"},
+		"m":          {512 << 20, 1000 << 20, "512/1000M"},
+		"t":          {1 << 40, 2 << 40, "1/2T"},
+		"fraction":   {1<<30 + 100<<20, 40 << 30, "1.1/40G"},
 	}
 
 	for k, u := range uu {
@@ -117,7 +187,7 @@ func TestGPUMemoryUnits(t *testing.T) {
 			var g render.GPU
 			e := busyGPU()
 			e.MemUsed, e.MemTotal = u.used, u.total
-			assert.Equal(t, u.e, renderGPU(t, &g, e).Fields[4])
+			assert.Equal(t, u.e, renderGPU(t, &g, e).Fields[6])
 		})
 	}
 }
@@ -126,7 +196,7 @@ func TestGPUGroupRow(t *testing.T) {
 	var g render.GPU
 	e := &render.GPUEntry{
 		Name: "use1", Cluster: "us-east", Fleet: true, Node: "n1", Group: true, Model: "A100",
-		Devices: 8, Allocated: 6, IdleCount: 2, Namespaces: 2, Pods: 3,
+		Devices: 8, Allocated: 6, IdleCount: 2, Namespaces: 2, PodCount: 3,
 		Have: allReadings, Util: 41.5, MemUsed: 100 << 30, MemTotal: 640 << 30, TempC: 77, PowerW: 1800,
 		Sampled: time.Now(), Age: 2 * time.Minute,
 	}
@@ -134,21 +204,46 @@ func TestGPUGroupRow(t *testing.T) {
 
 	assert.Equal(t, "use1\x1fn1", r.ID)
 	assert.Equal(t, model1.Fields{
-		"n1", "6/8", "A100", "42%", "100/640Gi", "16%", "77°C", "1800W", "2 ns", "3 pods", "2 idle", "us-east", "2m",
+		"n1", "6/8", "A100", "~42%", "", "", "100/640G", "77°C", "1800W", "3 pods", "", "", "us-east", "2m",
 	}, r.Fields)
 }
 
-func TestGPUGroupIdle(t *testing.T) {
+func TestGPUTopologyAndFaults(t *testing.T) {
 	var g render.GPU
-	idle := func(e render.GPUEntry) string {
-		e.Group, e.Node = true, "n"
-		return renderGPU(t, &g, &e).Fields[10]
-	}
 
-	assert.Equal(t, "2 idle", idle(render.GPUEntry{Allocated: 4, IdleCount: 2}))
-	assert.Equal(t, "0 idle", idle(render.GPUEntry{}), "nothing is allocated: nothing idles")
-	assert.Equal(t, "?", idle(render.GPUEntry{Allocated: 2, IdleUnknown: 2}), "no telling")
-	assert.Equal(t, "1? idle", idle(render.GPUEntry{Allocated: 4, IdleCount: 1, IdleUnknown: 1}))
+	t.Run("device badges", func(t *testing.T) {
+		e := busyGPU()
+		e.Topology = "clique:nvl72-a"
+		e.Faults = []string{"XID:79", "NVLINK"}
+		e.Straggler = true
+		e.Zombie = true
+		r := renderGPU(t, &g, e)
+
+		assert.Equal(t, "clique:nvl72-a", r.Fields[10])
+		assert.Equal(t, "XID:79,NVLINK,STRAGGLER,ZOMBIE", r.Fields[11])
+	})
+
+	t.Run("domain group row", func(t *testing.T) {
+		e := &render.GPUEntry{
+			Name: "use1", Cluster: "us-east", Fleet: true,
+			Group: true, ByDomain: true, Nodes: 4, Topology: "ultraserver:us-4",
+			Model: "H100", Devices: 32, Allocated: 28, IdleCount: 1,
+			Namespaces: 2, PodCount: 5, FaultCount: 2, StragglerCount: 1, ZombieCount: 1,
+			Have: allReadings, Util: 78, MemUsed: 1000 << 30, MemTotal: 2560 << 30, TempC: 72, PowerW: 12000,
+			Sampled: time.Now(), Age: time.Minute,
+		}
+		r := renderGPU(t, &g, e)
+
+		assert.Equal(t, "use1\x1fdomain|ultraserver:us-4", r.ID)
+		assert.Equal(t, "4 nodes", r.Fields[0])
+		assert.Equal(t, "28/32", r.Fields[1])
+		assert.Equal(t, "ultraserver:us-4", r.Fields[10])
+		assert.Equal(t, "2 faults, 1 straggler, 1 zombie", r.Fields[11])
+
+		dom, ok := render.GPUDomain(r.ID)
+		assert.True(t, ok)
+		assert.Equal(t, "ultraserver:us-4", dom)
+	})
 }
 
 func TestGPUColorer(t *testing.T) {
@@ -156,17 +251,23 @@ func TestGPUColorer(t *testing.T) {
 		mut func(*render.GPUEntry)
 		e   tcell.Color
 	}{
-		"normal":      {func(*render.GPUEntry) {}, model1.StdColor},
-		"hot":         {func(e *render.GPUEntry) { e.Util = 93 }, model1.PendingColor},
-		"just hot":    {func(e *render.GPUEntry) { e.Util = 90 }, model1.PendingColor},
-		"just not":    {func(e *render.GPUEntry) { e.Util = 89 }, model1.StdColor},
-		"warm":        {func(e *render.GPUEntry) { e.TempC = 80 }, model1.PendingColor},
-		"overheating": {func(e *render.GPUEntry) { e.TempC = 91 }, model1.ErrColor},
-		"idle":        {func(e *render.GPUEntry) { e.Idle = render.GPUIdling; e.Util = 0 }, model1.HighlightColor},
-		"stale":       {func(e *render.GPUEntry) { e.Sampled = time.Now().Add(-time.Hour); e.TempC = 95 }, model1.CompletedColor},
-		"no numbers": {func(e *render.GPUEntry) {
-			e.Have, e.Sampled, e.AllocOnly = 0, time.Time{}, true
-		}, model1.CompletedColor},
+		"normal":          {func(*render.GPUEntry) {}, model1.StdColor},
+		"hot coarse":      {func(e *render.GPUEntry) { e.Util = 93 }, model1.PendingColor},
+		"hot true sm":     {func(e *render.GPUEntry) { e.HasSM = true; e.SMActive = 92 }, model1.PendingColor},
+		"just hot":        {func(e *render.GPUEntry) { e.Util = 90 }, model1.PendingColor},
+		"just not":        {func(e *render.GPUEntry) { e.Util = 89 }, model1.StdColor},
+		"warm":            {func(e *render.GPUEntry) { e.TempC = 80 }, model1.PendingColor},
+		"overheating":     {func(e *render.GPUEntry) { e.TempC = 91 }, model1.ErrColor},
+		"stale":           {func(e *render.GPUEntry) { e.Sampled = time.Now().Add(-time.Hour); e.TempC = 95 }, model1.CompletedColor},
+		"no numbers":      {func(e *render.GPUEntry) { e.Have, e.Sampled, e.AllocOnly = 0, time.Time{}, true }, model1.CompletedColor},
+		"xid fault":       {func(e *render.GPUEntry) { e.Faults = []string{"XID:79"} }, model1.ErrColor},
+		"ecc fault":       {func(e *render.GPUEntry) { e.Faults = []string{"ECC:DBE"} }, model1.ErrColor},
+		"nvlink fault":    {func(e *render.GPUEntry) { e.Faults = []string{"NVLINK"} }, model1.ErrColor},
+		"throttle warn":   {func(e *render.GPUEntry) { e.Faults = []string{"THROTTLE"} }, model1.PendingColor},
+		"straggler warn":  {func(e *render.GPUEntry) { e.Straggler = true }, model1.PendingColor},
+		"zombie warn":     {func(e *render.GPUEntry) { e.Zombie = true; e.Idle = render.GPUIdling; e.Util = 0 }, model1.PendingColor},
+		"group fault err": {func(e *render.GPUEntry) { e.Group = true; e.FaultCount = 1 }, model1.ErrColor},
+		"group straggler": {func(e *render.GPUEntry) { e.Group = true; e.StragglerCount = 2 }, model1.PendingColor},
 	}
 
 	var g render.GPU
@@ -188,6 +289,14 @@ func TestGPUColorer(t *testing.T) {
 	})
 }
 
+func TestGPUDeepCopyCopiesPods(t *testing.T) {
+	e := busyGPU()
+	e.Pods = []string{"ml/a", "ml/b"}
+	cp := e.DeepCopyObject().(*render.GPUEntry)
+	cp.Pods[0] = "changed"
+	assert.Equal(t, "ml/a", e.Pods[0])
+}
+
 // A refresh is made up anew: the cells follow the utilization, with nothing
 // kept from the previous one.
 func TestGPURefreshesFollowTheNumbers(t *testing.T) {
@@ -201,9 +310,9 @@ func TestGPURefreshesFollowTheNumbers(t *testing.T) {
 
 	assert.Equal(t, first.ID, second.ID, "the same device")
 	assert.NotEqual(t, first.Fields, second.Fields)
-	assert.Equal(t, "12%", second.Fields[3])
-	assert.Equal(t, "40°C", second.Fields[6])
-	assert.Equal(t, "1/24Gi", second.Fields[4])
+	assert.Equal(t, "~12%", second.Fields[3])
+	assert.Equal(t, "40°C", second.Fields[7])
+	assert.Equal(t, "1/24G", second.Fields[6])
 }
 
 func TestGPUPaths(t *testing.T) {

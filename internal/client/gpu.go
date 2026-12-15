@@ -6,13 +6,14 @@ package client
 import (
 	"context"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/derailed/k9s/internal/client/prom"
 )
 
 // GPUField is a set of the readings a GPUDevice carries.
-type GPUField uint8
+type GPUField uint16
 
 const (
 	// GPUUtil is the utilization.
@@ -27,6 +28,24 @@ const (
 	GPUPower
 	// GPUWindow is the utilization over the idle window.
 	GPUWindow
+	// GPUXID is the last XID error code.
+	GPUXID
+	// GPUECCDBE is the uncorrectable double-bit ECC error count.
+	GPUECCDBE
+	// GPUNVLinkErr is the NVLink replay/CRC error count.
+	GPUNVLinkErr
+	// GPUThrottle is thermal or power throttling violation.
+	GPUThrottle
+	// GPUSMActive is true SM occupancy from DCGM_FI_PROF_SM_ACTIVE.
+	GPUSMActive
+	// GPUTensorActive is tensor core pipeline activity from DCGM_FI_PROF_PIPE_TENSOR_ACTIVE.
+	GPUTensorActive
+	// GPUDRAMActive is HBM/DRAM bandwidth activity from DCGM_FI_PROF_DRAM_ACTIVE.
+	GPUDRAMActive
+	// GPUNVLinkBW is NVLink Rx/Tx throughput from DCGM_FI_PROF_NVLINK_*_BYTES.
+	GPUNVLinkBW
+	// GPUPCIeBW is PCIe Rx/Tx throughput from DCGM_FI_PROF_PCIE_*_BYTES.
+	GPUPCIeBW
 )
 
 // GPUHolder is a container the exporter says uses a device.
@@ -42,10 +61,48 @@ type GPUDevice struct {
 	Util              float64 // %
 	MemUsed, MemTotal int64   // bytes
 	TempC, PowerW     float64
+	// Profiling telemetry readings (optional DCGM PROF_* metrics).
+	SMActive     float64 // % (0-100)
+	TensorActive float64 // % (0-100)
+	DRAMActive   float64 // % (0-100)
+	NVLinkRxGBs  float64 // GB/s
+	NVLinkTxGBs  float64 // GB/s
+	PCIeRxGBs    float64 // GB/s
+	PCIeTxGBs    float64 // GB/s
+	// Hardware fault telemetry readings.
+	XIDError         int
+	ECCDBE           int64
+	NVLinkReplayErr  int64
+	NVLinkCRCErr     int64
+	PowerViolation   float64
+	ThermalViolation float64
+	// Faults lists structured active hardware fault badges (e.g. "XID:79", "ECC:DBE", "NVLINK", "THROTTLE").
+	Faults []string
 	// MaxUtil and Samples describe GPUSpec.IdleWindow.
 	MaxUtil   float64
 	Samples   int
 	SampledAt time.Time
+}
+
+// ComputeFaults derives structured hardware fault badges from the device's
+// telemetry readings (XID errors, uncorrectable ECC, NVLink replay/CRC errors,
+// power/thermal throttling violations).
+func (d *GPUDevice) ComputeFaults() []string {
+	var faults []string
+	if d.XIDError > 0 {
+		faults = append(faults, "XID:"+strconv.Itoa(d.XIDError))
+	}
+	if d.ECCDBE > 0 {
+		faults = append(faults, "ECC:DBE")
+	}
+	if d.NVLinkReplayErr > 0 || d.NVLinkCRCErr > 0 {
+		faults = append(faults, "NVLINK")
+	}
+	if d.PowerViolation > 0 || d.ThermalViolation > 0 {
+		faults = append(faults, "THROTTLE")
+	}
+
+	return faults
 }
 
 // Key identifies the device within a cluster.
@@ -164,6 +221,46 @@ func newGPUDevice(s *prom.DeviceSample, unit int64) GPUDevice {
 	if v, ok := s.Values[prom.FieldPower]; ok {
 		d.PowerW, d.Have = v, d.Have|GPUPower
 	}
+	if v, ok := s.Values[prom.FieldXID]; ok {
+		d.XIDError, d.Have = int(math.Round(v)), d.Have|GPUXID
+	}
+	if v, ok := s.Values[prom.FieldECCDBE]; ok {
+		d.ECCDBE, d.Have = int64(math.Round(v)), d.Have|GPUECCDBE
+	}
+	if v, ok := s.Values[prom.FieldNVLinkReplay]; ok {
+		d.NVLinkReplayErr, d.Have = int64(math.Round(v)), d.Have|GPUNVLinkErr
+	}
+	if v, ok := s.Values[prom.FieldNVLinkCRC]; ok {
+		d.NVLinkCRCErr, d.Have = int64(math.Round(v)), d.Have|GPUNVLinkErr
+	}
+	if v, ok := s.Values[prom.FieldPowerViolation]; ok {
+		d.PowerViolation, d.Have = v, d.Have|GPUThrottle
+	}
+	if v, ok := s.Values[prom.FieldThermalViolation]; ok {
+		d.ThermalViolation, d.Have = v, d.Have|GPUThrottle
+	}
+	if v, ok := s.Values[prom.FieldSMActive]; ok {
+		d.SMActive, d.Have = profPercent(v), d.Have|GPUSMActive
+	}
+	if v, ok := s.Values[prom.FieldTensorActive]; ok {
+		d.TensorActive, d.Have = profPercent(v), d.Have|GPUTensorActive
+	}
+	if v, ok := s.Values[prom.FieldDRAMActive]; ok {
+		d.DRAMActive, d.Have = profPercent(v), d.Have|GPUDRAMActive
+	}
+	if v, ok := s.Values[prom.FieldNVLinkRx]; ok {
+		d.NVLinkRxGBs, d.Have = bytesPerSecToGBs(v), d.Have|GPUNVLinkBW
+	}
+	if v, ok := s.Values[prom.FieldNVLinkTx]; ok {
+		d.NVLinkTxGBs, d.Have = bytesPerSecToGBs(v), d.Have|GPUNVLinkBW
+	}
+	if v, ok := s.Values[prom.FieldPCIeRx]; ok {
+		d.PCIeRxGBs, d.Have = bytesPerSecToGBs(v), d.Have|GPUPCIeBW
+	}
+	if v, ok := s.Values[prom.FieldPCIeTx]; ok {
+		d.PCIeTxGBs, d.Have = bytesPerSecToGBs(v), d.Have|GPUPCIeBW
+	}
+	d.Faults = d.ComputeFaults()
 	if s.HasWindow {
 		d.Have |= GPUWindow
 	}
@@ -173,4 +270,28 @@ func newGPUDevice(s *prom.DeviceSample, unit int64) GPUDevice {
 
 func bytesOf(v float64, unit int64) int64 {
 	return int64(math.Round(v * float64(unit)))
+}
+
+// profPercent normalizes DCGM PROF_*_ACTIVE readings to 0-100%.
+// DCGM publishes ratios in [0.0, 1.0]; values > 1.0 are treated as already in percent.
+func profPercent(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v <= 1.0 {
+		return v * 100
+	}
+	if v > 100 {
+		return 100
+	}
+
+	return v
+}
+
+func bytesPerSecToGBs(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+
+	return v / 1e9
 }

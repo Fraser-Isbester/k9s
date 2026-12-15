@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/derailed/k9s/internal/client/prom"
 	"github.com/xeipuuv/gojsonschema"
 )
 
@@ -54,11 +55,14 @@ type args struct {
 	Command        []string `json:"command"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
 
-	Query   string `json:"query"`
-	Start   string `json:"start"`
-	End     string `json:"end"`
-	Step    string `json:"step"`
-	Profile string `json:"profile"`
+	Query      string `json:"query"`
+	Start      string `json:"start"`
+	End        string `json:"end"`
+	Step       string `json:"step"`
+	Profile    string `json:"profile"`
+	Engine     string `json:"engine"`
+	Model      string `json:"model"`
+	OnlyIssues bool   `json:"onlyIssues"`
 }
 
 // tool is a tool of the registry.
@@ -106,31 +110,33 @@ const (
 
 // Tool names.
 const (
-	toolListClusters = "list_clusters"
-	toolListAPI      = "list_api_resources"
-	toolList         = "list_resources"
-	toolGet          = "get_resource"
-	toolDescribe     = "describe_resource"
-	toolLogs         = "get_logs"
-	toolEvents       = "list_events"
-	toolDrift        = "fleet_drift"
-	toolDriftDiff    = "drift_diff"
-	toolMesh         = "mesh_identity"
-	toolView         = "current_view"
-	toolNavigate     = "navigate_view"
-	toolPromQuery    = "prom_query"
-	toolFleetMetrics = "fleet_metrics"
-	toolCheckPerms   = "check_permissions"
-	toolApply        = "apply_manifest"
-	toolDelete       = "delete_resource"
-	toolScale        = "scale"
-	toolRestart      = "restart"
-	toolPatch        = "patch_resource"
-	toolLabel        = "label_resource"
-	toolAnnotate     = "annotate_resource"
-	toolExec         = "exec"
-	namespacedHint   = "Namespace. Required for namespaced resources; ignored for cluster-scoped ones."
-	resourceHint     = "Resource type: plural, singular, short name or kind, such as pods, deploy, sts or Deployment. " +
+	toolListClusters     = "list_clusters"
+	toolListAPI          = "list_api_resources"
+	toolList             = "list_resources"
+	toolGet              = "get_resource"
+	toolDescribe         = "describe_resource"
+	toolLogs             = "get_logs"
+	toolEvents           = "list_events"
+	toolDrift            = "fleet_drift"
+	toolDriftDiff        = "drift_diff"
+	toolMesh             = "mesh_identity"
+	toolView             = "current_view"
+	toolNavigate         = "navigate_view"
+	toolPromQuery        = "prom_query"
+	toolFleetMetrics     = "fleet_metrics"
+	toolCheckPerms       = "check_permissions"
+	toolGPUSummary       = "gpu_summary"
+	toolInferenceMetrics = "inference_metrics"
+	toolApply            = "apply_manifest"
+	toolDelete           = "delete_resource"
+	toolScale            = "scale"
+	toolRestart          = "restart"
+	toolPatch            = "patch_resource"
+	toolLabel            = "label_resource"
+	toolAnnotate         = "annotate_resource"
+	toolExec             = "exec"
+	namespacedHint       = "Namespace. Required for namespaced resources; ignored for cluster-scoped ones."
+	resourceHint         = "Resource type: plural, singular, short name or kind, such as pods, deploy, sts or Deployment. " +
 		"Use list_api_resources to see what the cluster serves."
 	maxLimit          = 500
 	defaultListLimit  = 100
@@ -346,7 +352,7 @@ func readTools() []*tool {
 				if len(a.Clusters) > 0 {
 					return "fleet metrics", strings.Join(a.Clusters, ", ")
 				}
-				return "fleet metrics", "all"
+				return "fleet metrics", scopeAll
 			},
 			read: readFleetMetrics,
 		},
@@ -357,12 +363,12 @@ func readTools() []*tool {
 			props: props{
 				argClusters:  sStrs(`Optional context names of clusters to check, or ["*"] for all fleet clusters. Default ["*"].`, 1),
 				argNamespace: sStr("Optional namespace for namespaced RBAC checks. Blank checks cluster-wide."),
-				"profile":    sEnum("Capability profile to check. Default all.", "all", "read", "debug", "remediate", "telemetry"),
+				"profile":    sEnum("Capability profile to check. Default all.", scopeAll, "read", "debug", "remediate", "telemetry"),
 			},
 			describe: func(a *args) (string, string) {
 				p := a.Profile
 				if p == "" {
-					p = "all"
+					p = scopeAll
 				}
 				if len(a.Clusters) > 0 {
 					return "check permissions", p + " on " + strings.Join(a.Clusters, ", ")
@@ -370,6 +376,56 @@ func readTools() []*tool {
 				return "check permissions", p + " on all"
 			},
 			read: readCheckPerms,
+		},
+		{
+			name: toolGPUSummary,
+			desc: "Summarize GPU and accelerator inventory, utilization, hardware faults (XID, ECC DBE, NVLink, thermal/power throttling), " +
+				"stragglers, and zombie GPUs across one cluster or multiple clusters, grouped by topology domain " +
+				"(NVL72/IMEX clique, GKE block, AWS UltraServer, rack, nodepool, or zone).",
+			props: props{
+				argCluster:   sStr("Context name of one cluster to inspect. Omit when using clusters."),
+				argClusters:  sStrs(`Context names of clusters to inspect, or ["*"] for all fleet clusters. Default ["*"].`, 1),
+				"onlyIssues": sBool("Only include topology domains and devices with hardware faults, stragglers, or zombie GPUs."),
+			},
+			describe: func(a *args) (string, string) {
+				if a.Cluster != "" {
+					return labelGPUSummary, a.Cluster
+				}
+				if len(a.Clusters) > 0 {
+					return labelGPUSummary, strings.Join(a.Clusters, ", ")
+				}
+				return labelGPUSummary, scopeAll
+			},
+			read: readGPUSummary,
+		},
+		{
+			name: toolInferenceMetrics,
+			desc: "Evaluate declarative LLM inference engine telemetry packs (vLLM, SGLang, TensorRT-LLM: KV-cache usage, waiting queue, " +
+				"preemptions, TTFT p99, ITL/TPOT p99, token throughput) across one cluster or multiple clusters. " +
+				`Pass engine "auto" to probe all built-in packs and return active engines. ` +
+				"Honors cluster isolation matchers on shared Prometheus/GMP sources and rejects stale answers.",
+			props: props{
+				"engine":     sEnum(`Inference engine pack to evaluate. Default "auto".`, "auto", prom.EngineVLLM, prom.EngineSGLang, prom.EngineTRTLLM),
+				argCluster:   sStr("Context name of one cluster to query. Omit when using clusters."),
+				argClusters:  sStrs(`Context names of clusters to query, or ["*"] for all fleet clusters. Default ["*"].`, 1),
+				argNamespace: sStr("Optional namespace label filter."),
+				"model":      sStr("Optional model name label filter."),
+				argLimit:     sInt("Maximum series to return per metric. Default 50.", 1, maxLimit),
+			},
+			describe: func(a *args) (string, string) {
+				eng := a.Engine
+				if eng == "" {
+					eng = "auto"
+				}
+				if a.Cluster != "" {
+					return labelInferenceMetrics, eng + " on " + a.Cluster
+				}
+				if len(a.Clusters) > 0 {
+					return labelInferenceMetrics, eng + " on " + strings.Join(a.Clusters, ", ")
+				}
+				return labelInferenceMetrics, eng + " on all"
+			},
+			read: readInferenceMetrics,
 		},
 		{
 			name: toolView,

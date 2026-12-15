@@ -16,12 +16,14 @@ func TestGPUQueriesGolden(t *testing.T) {
 	m := prom.DefaultGPUMetrics()
 	w := 10 * time.Minute
 
-	assert.Equal(t,
-		`{__name__=~"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_FB_FREE|DCGM_FI_DEV_GPU_TEMP|DCGM_FI_DEV_POWER_USAGE"}`,
-		prom.GPUCurrent(m, ""))
-	assert.Equal(t,
-		`{__name__=~"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_FB_FREE|DCGM_FI_DEV_GPU_TEMP|DCGM_FI_DEV_POWER_USAGE",cluster="a"}`,
-		prom.GPUCurrent(m, `cluster="a"`))
+	const wantAll = `DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_FB_FREE|DCGM_FI_DEV_GPU_TEMP|DCGM_FI_DEV_POWER_USAGE|DCGM_FI_DEV_XID_ERRORS|DCGM_FI_DEV_ECC_DBE_VOL_TOTAL|DCGM_FI_DEV_NVLINK_REPLAY_ERROR_COUNT|DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_COUNT_TOTAL|DCGM_FI_DEV_POWER_VIOLATION|DCGM_FI_DEV_THERMAL_VIOLATION|DCGM_FI_PROF_SM_ACTIVE|DCGM_FI_PROF_PIPE_TENSOR_ACTIVE|DCGM_FI_PROF_DRAM_ACTIVE|DCGM_FI_PROF_NVLINK_RX_BYTES|DCGM_FI_PROF_NVLINK_TX_BYTES|DCGM_FI_PROF_PCIE_RX_BYTES|DCGM_FI_PROF_PCIE_TX_BYTES`
+	const wantFaults = `DCGM_FI_DEV_XID_ERRORS|DCGM_FI_DEV_ECC_DBE_VOL_TOTAL|DCGM_FI_DEV_NVLINK_REPLAY_ERROR_COUNT|DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_COUNT_TOTAL|DCGM_FI_DEV_POWER_VIOLATION|DCGM_FI_DEV_THERMAL_VIOLATION`
+
+	assert.Equal(t, `{__name__=~"`+wantAll+`"}`, prom.GPUCurrent(m, ""))
+	assert.Equal(t, `{__name__=~"`+wantAll+`",cluster="a"}`, prom.GPUCurrent(m, `cluster="a"`))
+	assert.Equal(t, `{__name__=~"`+wantFaults+`"}`, prom.GPUFaults(m, ""))
+	assert.Equal(t, `{__name__=~"`+wantFaults+`",cluster="a"}`, prom.GPUFaults(m, `cluster="a"`))
+	assert.Empty(t, prom.GPUFaults(prom.GPUMetrics{}, ""))
 	assert.Equal(t, `timestamp(DCGM_FI_DEV_GPU_UTIL)`, prom.GPUSampleTime(m, ""))
 	assert.Equal(t, `timestamp(DCGM_FI_DEV_GPU_UTIL{cluster="a"})`, prom.GPUSampleTime(m, `cluster="a"`))
 	assert.Equal(t, `max_over_time(DCGM_FI_DEV_GPU_UTIL[10m])`, prom.GPUWindowMax(m, "", w))
@@ -144,4 +146,56 @@ func TestDeviceSamplesDeviceWithoutIdentity(t *testing.T) {
 
 func TestDeviceSamplesNothing(t *testing.T) {
 	assert.Empty(t, prom.DeviceSamples(prom.DefaultGPUMetrics(), prom.DefaultGPULabels(), nil, nil, nil, nil))
+}
+
+func TestDeviceSamplesHardwareFaults(t *testing.T) {
+	lbl := map[string]string{"Hostname": "gpu-n1", "UUID": "GPU-fault", "gpu": "0", "modelName": "NVIDIA H100 80GB HBM3"}
+	cur := prom.Vector{
+		sample("DCGM_FI_DEV_GPU_UTIL", lbl, 42),
+		sample("DCGM_FI_DEV_GPU_TEMP", lbl, 84),
+		sample("DCGM_FI_DEV_XID_ERRORS", lbl, 79),
+		sample("DCGM_FI_DEV_ECC_DBE_VOL_TOTAL", lbl, 3),
+		sample("DCGM_FI_DEV_NVLINK_REPLAY_ERROR_COUNT", lbl, 12),
+		sample("DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_COUNT_TOTAL", lbl, 2),
+		sample("DCGM_FI_DEV_POWER_VIOLATION", lbl, 1),
+		sample("DCGM_FI_DEV_THERMAL_VIOLATION", lbl, 5),
+	}
+
+	dd := prom.DeviceSamples(prom.DefaultGPUMetrics(), prom.DefaultGPULabels(), cur, nil, nil, nil)
+	require.Len(t, dd, 1)
+	d := dd[0]
+	assert.InDelta(t, 42, d.Values[prom.FieldUtil], 0)
+	assert.InDelta(t, 84, d.Values[prom.FieldTemp], 0)
+	assert.InDelta(t, 79, d.Values[prom.FieldXID], 0)
+	assert.InDelta(t, 3, d.Values[prom.FieldECCDBE], 0)
+	assert.InDelta(t, 12, d.Values[prom.FieldNVLinkReplay], 0)
+	assert.InDelta(t, 2, d.Values[prom.FieldNVLinkCRC], 0)
+	assert.InDelta(t, 1, d.Values[prom.FieldPowerViolation], 0)
+	assert.InDelta(t, 5, d.Values[prom.FieldThermalViolation], 0)
+}
+
+func TestDeviceSamplesProfilingMetrics(t *testing.T) {
+	lbl := map[string]string{"Hostname": "gpu-n1", "UUID": "GPU-prof", "gpu": "0", "modelName": "NVIDIA H100 80GB HBM3"}
+	cur := prom.Vector{
+		sample("DCGM_FI_DEV_GPU_UTIL", lbl, 92),
+		sample("DCGM_FI_PROF_SM_ACTIVE", lbl, 0.89),
+		sample("DCGM_FI_PROF_PIPE_TENSOR_ACTIVE", lbl, 0.76),
+		sample("DCGM_FI_PROF_DRAM_ACTIVE", lbl, 0.68),
+		sample("DCGM_FI_PROF_NVLINK_RX_BYTES", lbl, 310e9),
+		sample("DCGM_FI_PROF_NVLINK_TX_BYTES", lbl, 295e9),
+		sample("DCGM_FI_PROF_PCIE_RX_BYTES", lbl, 12.5e9),
+		sample("DCGM_FI_PROF_PCIE_TX_BYTES", lbl, 8.2e9),
+	}
+
+	dd := prom.DeviceSamples(prom.DefaultGPUMetrics(), prom.DefaultGPULabels(), cur, nil, nil, nil)
+	require.Len(t, dd, 1)
+	d := dd[0]
+	assert.InDelta(t, 92, d.Values[prom.FieldUtil], 0)
+	assert.InDelta(t, 0.89, d.Values[prom.FieldSMActive], 1e-9)
+	assert.InDelta(t, 0.76, d.Values[prom.FieldTensorActive], 1e-9)
+	assert.InDelta(t, 0.68, d.Values[prom.FieldDRAMActive], 1e-9)
+	assert.InDelta(t, 310e9, d.Values[prom.FieldNVLinkRx], 1e-3)
+	assert.InDelta(t, 295e9, d.Values[prom.FieldNVLinkTx], 1e-3)
+	assert.InDelta(t, 12.5e9, d.Values[prom.FieldPCIeRx], 1e-3)
+	assert.InDelta(t, 8.2e9, d.Values[prom.FieldPCIeTx], 1e-3)
 }

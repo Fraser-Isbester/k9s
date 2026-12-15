@@ -296,7 +296,7 @@ func TestListByNode(t *testing.T) {
 	assert.InDelta(t, 91, n1.TempC, 0)
 	assert.InDelta(t, 380+62+55+200, n1.PowerW, 0)
 	assert.Equal(t, 1, n1.Namespaces)
-	assert.Equal(t, 2, n1.Pods)
+	assert.Equal(t, 2, n1.PodCount)
 	assert.Equal(t, "A100-SXM4-80GB", n1.Model)
 	assert.Equal(t, int64(71210)<<20, n1.MemUsed)
 	assert.Less(t, n1.Age, time.Minute, "a node is as old as its freshest device: one that stopped reporting does not dim it")

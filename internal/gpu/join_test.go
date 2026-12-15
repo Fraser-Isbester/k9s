@@ -195,6 +195,10 @@ func TestSummaryTellsWhatItDoesNotKnow(t *testing.T) {
 
 	_, ok := s.AvgUtil()
 	assert.False(t, ok)
-	assert.Equal(t, "alloc 2/4 · util n/a · idle n/a", s.Text(), "unknown is not zero")
-	assert.Equal(t, "alloc 0/0 · util n/a · idle n/a", gpu.Summarize().Text())
+	assert.Equal(t, "alloc 2/4 · no metrics", s.Text(), "omits util/idle n/a noise when unmeasured")
+	empty := gpu.Summarize()
+	assert.Equal(t, "no GPUs", empty.Text())
+
+	withFault := gpu.Summary{Alloc: 2, Total: 4, Faults: 1, Zombies: 1}
+	assert.Equal(t, "alloc 2/4 · no metrics · 1 fault · 1 zombie", withFault.Text())
 }

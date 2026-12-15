@@ -13,18 +13,36 @@ import (
 
 // Names of the DeviceSample.Values entries.
 const (
-	FieldUtil     = "Util"
-	FieldMemUsed  = "MemUsed"
-	FieldMemFree  = "MemFree"
-	FieldMemTotal = "MemTotal"
-	FieldTemp     = "Temp"
-	FieldPower    = "Power"
+	FieldUtil             = "Util"
+	FieldMemUsed          = "MemUsed"
+	FieldMemFree          = "MemFree"
+	FieldMemTotal         = "MemTotal"
+	FieldTemp             = "Temp"
+	FieldPower            = "Power"
+	FieldXID              = "XID"
+	FieldECCDBE           = "ECCDBE"
+	FieldNVLinkReplay     = "NVLinkReplay"
+	FieldNVLinkCRC        = "NVLinkCRC"
+	FieldPowerViolation   = "PowerViolation"
+	FieldThermalViolation = "ThermalViolation"
+	FieldSMActive         = "SMActive"
+	FieldTensorActive     = "TensorActive"
+	FieldDRAMActive       = "DRAMActive"
+	FieldNVLinkRx         = "NVLinkRx"
+	FieldNVLinkTx         = "NVLinkTx"
+	FieldPCIeRx           = "PCIeRx"
+	FieldPCIeTx           = "PCIeTx"
 )
 
 // GPUMetrics names the series an exporter publishes. An empty name means the
 // exporter has no such series.
 type GPUMetrics struct {
 	Util, MemUsed, MemFree, MemTotal, Temp, Power string
+	// Hardware fault telemetry series (DCGM or equivalent).
+	XID, ECCDBE, NVLinkReplay, NVLinkCRC, PowerViolation, ThermalViolation string
+	// Profiling telemetry series (DCGM PROF_* metrics, optional).
+	SMActive, TensorActive, DRAMActive string
+	NVLinkRx, NVLinkTx, PCIeRx, PCIeTx string
 	// MemUnit is the number of bytes per unit of MemUsed/MemFree/MemTotal: 1<<20 for DCGM.
 	MemUnit int64
 }
@@ -36,12 +54,25 @@ type GPULabels struct{ GPU, UUID, Model, Node, Namespace, Pod, Container, Instan
 // DefaultGPUMetrics returns the DCGM exporter series.
 func DefaultGPUMetrics() GPUMetrics {
 	return GPUMetrics{
-		Util:    "DCGM_FI_DEV_GPU_UTIL",
-		MemUsed: "DCGM_FI_DEV_FB_USED",
-		MemFree: "DCGM_FI_DEV_FB_FREE",
-		Temp:    "DCGM_FI_DEV_GPU_TEMP",
-		Power:   "DCGM_FI_DEV_POWER_USAGE",
-		MemUnit: 1 << 20,
+		Util:             "DCGM_FI_DEV_GPU_UTIL",
+		MemUsed:          "DCGM_FI_DEV_FB_USED",
+		MemFree:          "DCGM_FI_DEV_FB_FREE",
+		Temp:             "DCGM_FI_DEV_GPU_TEMP",
+		Power:            "DCGM_FI_DEV_POWER_USAGE",
+		XID:              "DCGM_FI_DEV_XID_ERRORS",
+		ECCDBE:           "DCGM_FI_DEV_ECC_DBE_VOL_TOTAL",
+		NVLinkReplay:     "DCGM_FI_DEV_NVLINK_REPLAY_ERROR_COUNT",
+		NVLinkCRC:        "DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_COUNT_TOTAL",
+		PowerViolation:   "DCGM_FI_DEV_POWER_VIOLATION",
+		ThermalViolation: "DCGM_FI_DEV_THERMAL_VIOLATION",
+		SMActive:         "DCGM_FI_PROF_SM_ACTIVE",
+		TensorActive:     "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE",
+		DRAMActive:       "DCGM_FI_PROF_DRAM_ACTIVE",
+		NVLinkRx:         "DCGM_FI_PROF_NVLINK_RX_BYTES",
+		NVLinkTx:         "DCGM_FI_PROF_NVLINK_TX_BYTES",
+		PCIeRx:           "DCGM_FI_PROF_PCIE_RX_BYTES",
+		PCIeTx:           "DCGM_FI_PROF_PCIE_TX_BYTES",
+		MemUnit:          1 << 20,
 	}
 }
 
@@ -64,6 +95,20 @@ func (m GPUMetrics) fields() []struct{ field, name string } { //nolint:gocritic 
 	return []struct{ field, name string }{
 		{FieldUtil, m.Util}, {FieldMemUsed, m.MemUsed}, {FieldMemFree, m.MemFree},
 		{FieldMemTotal, m.MemTotal}, {FieldTemp, m.Temp}, {FieldPower, m.Power},
+		{FieldXID, m.XID}, {FieldECCDBE, m.ECCDBE},
+		{FieldNVLinkReplay, m.NVLinkReplay}, {FieldNVLinkCRC, m.NVLinkCRC},
+		{FieldPowerViolation, m.PowerViolation}, {FieldThermalViolation, m.ThermalViolation},
+		{FieldSMActive, m.SMActive}, {FieldTensorActive, m.TensorActive}, {FieldDRAMActive, m.DRAMActive},
+		{FieldNVLinkRx, m.NVLinkRx}, {FieldNVLinkTx, m.NVLinkTx},
+		{FieldPCIeRx, m.PCIeRx}, {FieldPCIeTx, m.PCIeTx},
+	}
+}
+
+func (m GPUMetrics) faultFields() []struct{ field, name string } { //nolint:gocritic // a value keeps call sites simple.
+	return []struct{ field, name string }{
+		{FieldXID, m.XID}, {FieldECCDBE, m.ECCDBE},
+		{FieldNVLinkReplay, m.NVLinkReplay}, {FieldNVLinkCRC, m.NVLinkCRC},
+		{FieldPowerViolation, m.PowerViolation}, {FieldThermalViolation, m.ThermalViolation},
 	}
 }
 
@@ -72,6 +117,23 @@ func (m GPUMetrics) fields() []struct{ field, name string } { //nolint:gocritic 
 func GPUCurrent(m GPUMetrics, matchers string) string { //nolint:gocritic // a value keeps call sites simple.
 	var names []string
 	for _, f := range m.fields() {
+		if f.name != "" {
+			names = append(names, regexp.QuoteMeta(f.name))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+
+	return `{__name__=~` + Quote(strings.Join(names, "|")) + moreMatchers(matchers) + `}`
+}
+
+// GPUFaults selects the latest value of every configured hardware fault series
+// (XID errors, uncorrectable ECC, NVLink replay/CRC errors, power/thermal
+// throttling violations). matchers are extra label matchers, without braces.
+func GPUFaults(m GPUMetrics, matchers string) string { //nolint:gocritic // a value keeps call sites simple.
+	var names []string
+	for _, f := range m.faultFields() {
 		if f.name != "" {
 			names = append(names, regexp.QuoteMeta(f.name))
 		}
