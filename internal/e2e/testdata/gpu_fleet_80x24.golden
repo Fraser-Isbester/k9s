@@ -1,16 +1,16 @@
  Fleet:   ad-hoc [RW] (3/3 ready)                  <shift-t> Cycle Grouping
  Current: alpha                                    <shift-g> Group By Node
  K9s Rev: ~ver                                     <?>       Help
- CPU:     0% (1/3)                                 <i>       Toggle Idle Only
- MEM:     0% (1/3)
+ CPU:     0% (2/3)                                 <i>       Toggle Idle Only
+ MEM:     0% (2/3)
  GPU:     alloc 6/8 · util 60% · 1 idle
- Metrics: prom 1 · ms 1 · pending 1 (bravo)
+ Metrics: prom 2 · ms 1
 ┌─── gpu(all)[8 · alloc 6/8 · util 60% · idle 1 · 1 zombie · no metrics: 1] ───┐
 │ NODE    GPU SM%↓ DRAM%       HBM WORKLOADS           FAULTS  CLUSTER    AGE  │
-│ gpu-a1    0 ~96%   n/a  37.1/40G ml/train-alpha              alpha       ~age │
-│ gpu-a1    1 ~88%   n/a  35.2/40G ml/train-alpha              alpha       ~age │
-│ gpu-b1    1 ~55%   n/a 8.8/22.5G free                        bravo       ~age │
-│ gpu-b1    0  ~2%   n/a 0.1/22.6G vision/infer-bravo  ZOMBIE  bravo       ~age │
+│ gpu-a1    0 ~96%   n/a  37.1/40G ml/train-alpha              alpha      ~age │
+│ gpu-a1    1 ~88%   n/a  35.2/40G ml/train-alpha              alpha      ~age │
+│ gpu-b1    1 ~55%   n/a 8.8/22.5G free                        bravo      ~age │
+│ gpu-b1    0  ~2%   n/a 0.1/22.6G vision/infer-bravo  ZOMBIE  bravo      ~age │
 │ gpu-c1    -  n/a   n/a       n/a free                        charlie    n/a  │
 │ gpu-c1    -  n/a   n/a       n/a batch/job-charlie           charlie    n/a  │
 │ gpu-c1    -  n/a   n/a       n/a batch/job-charlie           charlie    n/a  │
