@@ -97,6 +97,9 @@ func TestGPUView(t *testing.T) {
 			h.WaitFor("job-charlie")
 			s := h.WaitFor(regexp.MustCompile(`no (GPU )?metrics:`))
 			assert.Contains(t, s, "alloc 6/8", "the GPUs the pods ask for, out of those the nodes have")
+			// bravo's source can still be pending here, so compare once both
+			// Prometheus clusters report rather than against whichever comes first.
+			h.WaitFor("Metrics: prom 2 · ms 1", 2*time.Minute)
 			h.Golden(sz.name)
 		})
 	}

@@ -115,6 +115,12 @@ func run(*cobra.Command, []string) error {
 	})))
 
 	slog.Info("🐶 K9s starting up...")
+
+	// Exec credential plugins inherit os.Stderr and would paint over the UI, so log it.
+	termStderr := os.Stderr
+	os.Stderr = logFile
+	defer func() { os.Stderr = termStderr }()
+
 	cfg, err := loadConfiguration()
 	if cfg == nil {
 		// Fleet selection errors can't be recovered from.
