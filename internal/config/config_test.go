@@ -247,6 +247,15 @@ func TestFavNamespaces(t *testing.T) {
 	}
 }
 
+// contextPath returns the expected path under the mock contexts dir.
+func contextPath(p string) string {
+	if p == "" {
+		return ""
+	}
+
+	return filepath.Join(config.AppContextsDir, p)
+}
+
 func TestContextAliasesPath(t *testing.T) {
 	uu := map[string]struct {
 		ct string
@@ -267,11 +276,7 @@ func TestContextAliasesPath(t *testing.T) {
 		t.Run(k, func(t *testing.T) {
 			c := mock.NewMockConfig(t)
 			_, _ = c.K9s.ActivateContext(u.ct)
-			e := u.e
-			if e != "" {
-				e = filepath.Join(config.AppContextsDir, e)
-			}
-			assert.Equal(t, e, c.ContextAliasesPath())
+			assert.Equal(t, contextPath(u.e), c.ContextAliasesPath())
 		})
 	}
 }
@@ -303,11 +308,7 @@ func TestContextPluginsPath(t *testing.T) {
 			if err != nil {
 				assert.Equal(t, u.err, err)
 			}
-			e := u.e
-			if e != "" {
-				e = filepath.Join(config.AppContextsDir, e)
-			}
-			assert.Equal(t, e, s)
+			assert.Equal(t, contextPath(u.e), s)
 		})
 	}
 }
