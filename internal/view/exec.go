@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	goruntime "runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -167,7 +168,15 @@ func run(a *App, opts *shellOpts) (ok bool, errC chan error, outC chan string) {
 	}), errChan, statusChan
 }
 
-func shellQuote(s string) string {
+func shellQuote(goos, s string) string {
+	// Windows paths are full of backslashes, so only quote a path with
+	// spaces, which cmd /C would otherwise split; backslashes stay as is.
+	if goos == windowsOS {
+		if !strings.ContainsAny(s, " \t") {
+			return s
+		}
+		return `"` + s + `"`
+	}
 	if !strings.ContainsAny(s, " \t\n\"'\\") {
 		return s
 	}
@@ -214,7 +223,7 @@ func execute(opts *shellOpts, statusChan chan<- string) error {
 			if bin, err := exec.LookPath(binTokens[0]); err == nil {
 				binTokens[0] = bin
 				for i := range binTokens {
-					binTokens[i] = shellQuote(binTokens[i])
+					binTokens[i] = shellQuote(goruntime.GOOS, binTokens[i])
 				}
 				cmd.Env = append(os.Environ(), fmt.Sprintf("KUBE_EDITOR=%s", strings.Join(binTokens, " ")))
 			}
