@@ -91,7 +91,9 @@ func TestTrafficColumnsFitSmallScreens(t *testing.T) {
 			h := startFleet(t, e2e.Options{Seed: seedMesh, Cols: sz.cols, Rows: sz.rows})
 			allReady(h)
 			h.Type(":traffic shop\n")
-			s := h.WaitFor("traffic(shop)[2/3]")
+			h.WaitFor("traffic(shop)[2/3]")
+			// The title can be drawn a frame before the rows, so wait for a row too.
+			s := h.WaitFor(regexp.MustCompile(`web +alpha`))
 
 			assert.Regexp(t, `NAME +CLUSTERS +ENDPOINTS +FAILOVER +FLAGS`, s)
 			assert.Regexp(t, `web +alpha\|bravo\|charlie +3/3\|2/3\|0/1 +locality\|locality\|none`, s)

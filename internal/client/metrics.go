@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"sync"
 	"time"
@@ -283,7 +284,13 @@ func ToPercentage(v, dv int64) int {
 		return 0
 	}
 
-	return int(math.Floor((float64(v) / float64(dv)) * 100))
+	// Integer math avoids float rounding errors, e.g. 0.29*100 == 28.999...
+	if v <= math.MaxInt64/100 && v >= math.MinInt64/100 {
+		return int(v * 100 / dv)
+	}
+	// Fleet-wide byte totals can make v*100 overflow int64.
+	p := new(big.Int).Mul(big.NewInt(v), big.NewInt(100))
+	return int(p.Quo(p, big.NewInt(dv)).Int64())
 }
 
 // ToPercentageStr computes percentage, but if v2 is 0, it will return NAValue instead of 0.
