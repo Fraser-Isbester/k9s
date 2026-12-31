@@ -27,6 +27,9 @@ func TestToPercentage(t *testing.T) {
 		{58, 100, 58},
 		{145, 250, 58},
 		{570, 1000, 57},
+		// Fleet-wide byte totals: v*100 would overflow int64.
+		{1 << 57, 1 << 58, 50},
+		{1<<62 + 1<<61, 1 << 62, 150},
 	}
 
 	for _, u := range uu {
